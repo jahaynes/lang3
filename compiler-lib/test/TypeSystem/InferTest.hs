@@ -133,6 +133,43 @@ tests = testGroup "Infer"
         typesTo [ ("main", "inc 1 + 1"), ("inc", "\\n. n + 1") ]
                 [ ("main", "Int"), ("inc", "Int -> Int") ]
 
+    , testCase "a signature fixes a polymorphic definition's type" $
+        typesSignedTo [("id", "Int -> Int")] [("id", "\\x. x"), ("main", "id 1")]
+                      [("id", "Int -> Int"), ("main", "Int")]
+
+    , testCase "a signature's annotations reach every node" $
+        annotatesSignedTo [("id", "Int -> Int")] [("id", "\\x. x")] "id" $
+            Lam (TyArr [typeInt] typeInt) ["x"] (Term (Var typeInt "x"))
+
+    , testCase "a definition that contradicts its signature is rejected" $
+        failsSignedWith [("f", "Int -> Bool")] [("f", "\\x. x + 1")] "Unification fail"
+
+    , testCase "a definition less polymorphic than its signature is rejected" $
+        failsSignedWith [("f", "a -> a")] [("f", "\\x. x + 1")] "less polymorphic"
+
+    , testCase "a signature's type variables are distinct" $
+        failsSignedWith [("k", "a -> b -> a")] [("k", "\\x y. y")] "less polymorphic"
+
+    , testCase "a signature's arity is checked" $
+        failsSignedWith [("k", "a -> b -> a")] [("k", "\\x. \\y. x")] "arity mismatch"
+
+    , testCase "a signed function is polymorphic in its own recursion" $
+        typesSignedTo [("f", "a -> Int")]
+                      [("f", "\\x. let g = f 1 in let h = f True in 0")]
+                      [("f", "a0 -> Int")]
+
+    , testCase "a signed function is used at its declared type" $
+        failsSignedWith [("f", "Int -> Int")] [("f", "\\x. x"), ("main", "f True")] "Unification fail"
+
+    , testCase "a signature for an undefined function is rejected" $
+        failsSignedWith [("g", "Int")] [("main", "1")] "not defined"
+
+    , testCase "duplicate signatures are rejected" $
+        failsSignedWith [("main", "Int"), ("main", "Int")] [("main", "1")] "duplicate type signature"
+
+    , testCase "a signature's type constructors must exist" $
+        failsSignedWith [("main", "Foo")] [("main", "1")] "unknown type Foo"
+
     , testCase "pipeline runs on a typed module" $
         case compile =<< parseModule [("id", "\\x. x"), ("main", "id 1")] of
             Left err -> assertFailure (C8.unpack err)
@@ -174,6 +211,35 @@ failsWith defs msg =
 failsModuleWith :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> String -> Assertion
 failsModuleWith dataDefns defs msg =
     case inferModule (Module dataDefns [] [ Fun n e | (n, e) <- defs ]) of
+        Left err | msg `isInfixOf` C8.unpack err -> pure ()
+                 | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
+        Right md -> assertFailure $ "expected a type error, got: "
+                                 <> show [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ]
+
+-- | Signatures, given as source, and definitions.
+signedModule :: [(ByteString, ByteString)] -> [(ByteString, ByteString)]
+             -> Either ByteString (Module (Expr () ByteString) ByteString)
+signedModule sigs defs = do
+    md <- parseModule defs
+    ts <- traverse (\(n, t) -> runModule (n <> " : " <> t)) sigs
+    pure md { getTypeSigs = concatMap getTypeSigs ts }
+
+typesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
+typesSignedTo sigs defs expected =
+    case inferModule =<< signedModule sigs defs of
+        Left err -> assertFailure (C8.unpack err)
+        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
+
+annotatesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> ByteString
+                  -> Expr (Type ByteString) ByteString -> Assertion
+annotatesSignedTo sigs defs name expected =
+    case inferModule =<< signedModule sigs defs of
+        Left err -> assertFailure (C8.unpack err)
+        Right md -> lookup name [ (n, e) | Fun n e <- getFunDefns md ] @?= Just expected
+
+failsSignedWith :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> String -> Assertion
+failsSignedWith sigs defs msg =
+    case inferModule =<< signedModule sigs defs of
         Left err | msg `isInfixOf` C8.unpack err -> pure ()
                  | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
         Right md -> assertFailure $ "expected a type error, got: "

@@ -2,8 +2,8 @@ module TypeSystem.InferModule ( inferModule
                               ) where
 
 import Core.Expression             (Expr)
-import Core.Module                 (Fun (..), Module (..))
-import TypeSystem.CallGraph        (createPlan)
+import Core.Module                 (Fun (..), Module (..), TypeSig (..))
+import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver
 import TypeSystem.InferExpression
@@ -29,6 +29,12 @@ import           Data.String.Interpolate          (iii)
 --
 -- Functions are inferred in dependency order, one binding group (a set of
 -- mutually recursive functions) at a time: see 'createPlan'.
+--
+-- A function with a type signature has its declared type from the start:
+-- every use of it (its own recursive calls included) instantiates the
+-- signature, so nothing needs its definition inferred first, and it's
+-- checked on its own, against the signature (see 'checkSigned'). Its type
+-- variables are implicitly quantified.
 inferModule :: (IsString s, Ord s, Show s)
             => Module (Expr () s) s
             -> Either s (Module (Expr (Type s) s) s)
@@ -43,13 +49,25 @@ inferModule md = do
 
     ctorEnv <- foldM dataDefnToType mempty dataDefns
 
-    let plan = createPlan (buildModuleGraph md)
+    sigs <- checkTypeSigs dataDefns (M.keysSet untyped) (getTypeSigs md)
 
-        step (env, done) grp = do
-            (envDelta, typed) <- inferGroup env [ (n, untyped M.! n) | n <- S.toList grp ]
-            pure (envDelta `M.union` env, M.fromList typed `M.union` done)
+    let sigEnv = M.map (\t -> Forall (S.toList (freeInType t)) t) sigs
 
-    (_, typed) <- evalStateT (foldM step (ctorEnv, mempty) plan) (GroupState 0)
+        -- A reference to a signed function doesn't depend on its
+        -- definition, so a signed function is always a group of its own.
+        CallGraph cg = buildModuleGraph md
+        plan = createPlan (CallGraph (M.map (S.\\ M.keysSet sigs) cg))
+
+        step (env, done) grp =
+            case [ (n, untyped M.! n) | n <- S.toList grp ] of
+                [(n, e)] | Just sig <- M.lookup n sigEnv -> do
+                    e' <- checkSigned env n sig e
+                    pure (env, M.insert n e' done)
+                defs -> do
+                    (envDelta, typed) <- inferGroup env defs
+                    pure (envDelta `M.union` env, M.fromList typed `M.union` done)
+
+    (_, typed) <- evalStateT (foldM step (sigEnv `M.union` ctorEnv, mempty) plan) (GroupState 0)
 
     pure md { getFunDefns = [ Fun n (typed M.! n) | Fun n _ <- funDefns ] }
 
@@ -88,6 +106,79 @@ dataDefnToType env (DataDefn typeName params dcons) =
                      undeclared type variable(s) #{unwords (map renderName (S.toList escaping))}
                      in constructor #{renderName dc} of data type #{renderName typeName}
                  |]
+
+-- | Each signature is for a function defined in the module, there's at
+-- most one per function, and it only uses type constructors that exist,
+-- each applied to as many arguments as it has parameters.
+checkTypeSigs :: (IsString s, Ord s, Show s) => [DataDefn s]
+                                             -> Set s
+                                             -> [TypeSig s]
+                                             -> Either s (Map s (Type s))
+checkTypeSigs dataDefns defined = foldM add mempty
+
+    where
+    add acc (TypeSig n t)
+        | n `M.member` acc       = failS [iii|duplicate type signature for #{renderName n}|]
+        | not (S.member n defined) = failS [iii|type signature for #{renderName n}, which is not defined|]
+        | otherwise              = M.insert n t acc <$ checkKinds n t
+
+    tyArities = M.fromList $ [ (c, 0) | TyCon c <- [typeInt, typeBool, typeString] ]
+                          <> [ (c, length ps) | DataDefn c ps _ <- dataDefns ]
+
+    checkKinds n = go []
+        where
+        go args = \case
+            TyApp f x  -> go [] x *> go (x : args) f
+            TyArr ps r -> mapM_ (go []) (r : ps) *> noArgs
+            TyVar _    -> pure ()
+            TyCon c    -> case M.lookup c tyArities of
+                Nothing -> failS [iii|unknown type #{renderName c} in the type signature for #{renderName n}|]
+                Just k | k == length args -> pure ()
+                       | otherwise -> failS [iii|
+                             type #{renderName c} takes #{k :: Int} argument(s), but is given
+                             #{length args} in the type signature for #{renderName n}
+                         |]
+            where
+            noArgs | null args = pure ()
+                   | otherwise = failS [iii|a function type is applied to arguments in the type signature for #{renderName n}|]
+
+-- | Check a function's definition against its declared type. The declared
+-- type's variables are rigid: the definition has to work for every type
+-- they could stand for, so solving mustn't fix any of them to a particular
+-- type, or two of them to each other.
+checkSigned :: (IsString s, Ord s, Show s) => Env s
+                                           -> s
+                                           -> Polytype s
+                                           -> Expr () s
+                                           -> Infer s (Expr (Type s) s)
+checkSigned env n (Forall vs declared) e = do
+
+    rigid <- traverse (const freshTVar) vs
+    let declared' = substituteType (Subst (M.fromList (zip vs rigid))) declared
+
+    (cs, e') <- inferExpr env e
+    solved   <- lift (solveGroup (Equal declared' (typeOf e') : cs))
+
+    let images = map (substituteType solved) rigid
+        clash  = [ (v, t) | (v, t) <- zip vs images
+                          , case t of
+                                TyVar _ -> length (filter (== t) images) > 1
+                                _       -> True ]
+
+    case clash of
+        [] -> pure (generalise solved e')
+        (v, t) : _ -> lift . Left $ fromString [iii|
+            #{renderName n} is less polymorphic than its type signature
+            #{renderType declared}: type variable #{renderName v} would have to be
+            #{describe t}
+        |]
+
+    where
+    describe (TyVar _) = "the same type as another of its type variables"
+    describe t         = renderType t
+
+failS :: IsString s => String -> Either s a
+failS = Left . fromString
 
 inferGroup :: (IsString s, Ord s, Show s) => Env s
                                           -> [(s, Expr () s)]
