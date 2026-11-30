@@ -1,7 +1,9 @@
 module Core.Expression ( Expr (..)
+                       , LitTypes (..)
                        , Op (..)
                        , Pattern (..)
                        , Term (..)
+                       , atomType
                        , patternVars
                        ) where
 
@@ -14,6 +16,21 @@ data Expr t s
     | Case !t !(Expr t s) ![(Pattern s, Expr t s)]
     | BinOp !t !Op !(Expr t s) !(Expr t s)
         deriving (Eq, Show)
+
+class LitTypes t where
+    litIntType, litBoolType, litStringType :: t
+
+instance LitTypes () where
+    litIntType    = ()
+    litBoolType   = ()
+    litStringType = ()
+
+atomType :: LitTypes t => Term t s -> t
+atomType = \case
+    Var t _     -> t
+    LitInt _    -> litIntType
+    LitBool _   -> litBoolType
+    LitString _ -> litStringType
 
 data Op = Plus | Times | Equals | And | Or
     deriving (Eq, Ord, Show)

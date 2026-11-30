@@ -8,6 +8,7 @@ import Transform.Monomorphise
 import TypeSystem.InferModule
 
 import           Data.ByteString       (ByteString)
+import           Data.Char             (isUpper)
 import qualified Data.ByteString.Char8 as C8
 import           Data.List             (intercalate)
 
@@ -109,5 +110,6 @@ shape = \case
 -- (A copy's type always renders with a space; eta's own names never do.)
 unSpec :: ByteString -> ByteString
 unSpec n =
-    let (base, rest) = C8.break (== '$') n
-    in if C8.elem ' ' rest then base else n
+    case C8.break (== '$') n of
+        (base, rest) | Just (c, _) <- C8.uncons (C8.drop 1 rest), isUpper c -> base
+        _                                                                -> n

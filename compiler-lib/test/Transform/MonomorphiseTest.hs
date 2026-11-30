@@ -28,29 +28,33 @@ tests = testGroup "Monomorphise"
     , testCase "generic is specialised once per instantiation" $
         monosTo [ ("id", "\\x. x"), ("k", "\\x y. x"), ("main", "k (id 1) (id True)") ]
                 [ ("main", "Int")
-                , ("k$(Int, Bool) -> Int", "(Int, Bool) -> Int")
-                , ("id$Int -> Int", "Int -> Int")
-                , ("id$Bool -> Bool", "Bool -> Bool") ]
+                , ("k$Int_Bool", "(Int, Bool) -> Int")
+                , ("id$Int", "Int -> Int")
+                , ("id$Bool", "Bool -> Bool") ]
+
+    , testCase "arrow type argument is flattened into the name" $
+        monosTo [ ("id", "\\x. x"), ("main", "(id (\\y. y)) 1") ]
+                [ ("main", "Int"), ("id$Fn_Int_Int", "(Int -> Int) -> Int -> Int") ]
 
     , testCase "repeated use at one instantiation shares a copy" $
         monosTo [ ("id", "\\x. x"), ("main", "id (id 1)") ]
-                [ ("main", "Int"), ("id$Int -> Int", "Int -> Int") ]
+                [ ("main", "Int"), ("id$Int", "Int -> Int") ]
 
     , testCase "generic root's own uses follow its defaulting" $
         monosTo [ ("k", "\\x y. x"), ("main", "k 1") ]
-                [ ("main", "Int -> Int"), ("k$(Int, Int) -> Int", "(Int, Int) -> Int") ]
+                [ ("main", "Int -> Int"), ("k$Int_Int", "(Int, Int) -> Int") ]
 
     , testCase "self-recursive generic refers to its own specialisation" $ do
         monosTo [ ("loop", "\\x. loop x"), ("main", "loop 1") ]
-                [ ("main", "Int"), ("loop$Int -> Int", "Int -> Int") ]
+                [ ("main", "Int"), ("loop$Int_Int", "Int -> Int") ]
         refersTo [ ("loop", "\\x. loop x"), ("main", "loop 1") ]
-                 "loop$Int -> Int" ["loop$Int -> Int"]
+                 "loop$Int_Int" ["loop$Int_Int"]
 
     , testCase "mutually recursive generics specialise together" $
         monosTo [ ("ping", "\\n. pong n"), ("pong", "\\n. ping n"), ("main", "ping 1") ]
                 [ ("main", "Int")
-                , ("pong$Int -> Int", "Int -> Int")
-                , ("ping$Int -> Int", "Int -> Int") ]
+                , ("pong$Int_Int", "Int -> Int")
+                , ("ping$Int_Int", "Int -> Int") ]
 
     , testCase "lambda-bound name hides a generic top level" $
         monosTo [ ("id", "\\x. x"), ("main", "(\\id. id 1) (\\y. y)") ]

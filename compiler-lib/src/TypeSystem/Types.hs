@@ -16,6 +16,8 @@ module TypeSystem.Types ( DataDefn (..)
                         , typeString
                         ) where
 
+import Core.Expression (LitTypes (..))
+
 import Data.List   (intercalate)
 import Data.String (IsString)
 
@@ -117,3 +119,8 @@ typeBool, typeInt, typeString :: IsString s => Type s
 typeBool   = TyCon "Bool"
 typeInt    = TyCon "Int"
 typeString = TyCon "String"
+
+instance IsString s => LitTypes (MType s) where
+    litIntType    = MTyCon "Int"
+    litBoolType   = MTyCon "Bool"
+    litStringType = MTyCon "String"

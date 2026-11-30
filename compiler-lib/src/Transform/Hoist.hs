@@ -5,7 +5,7 @@ module Transform.Hoist ( HExpr (..)
                        , hoist
                        ) where
 
-import Core.Expression          (Op, Pattern, Term (..), patternVars)
+import Core.Expression          (LitTypes, Op, Pattern, Term (..), atomType, patternVars)
 import Core.Module              (Fun (..), Module (..))
 import Transform.Class
 import Transform.ClosureConvert (CCExpr (..))
@@ -20,7 +20,7 @@ import           Data.String                    (IsString (..))
 type H t s m a =
     RWST (Map s s) [HFun t s] Int m a
 
-hoist :: (Monad m, Ord s, IsString s)
+hoist :: (Monad m, Ord s, IsString s, LitTypes t)
       => Module (CCExpr t s) s
       -> m (HModule t s)
 hoist md = do
@@ -29,7 +29,7 @@ hoist md = do
                               0
     pure $ HModule (funs <> fs')
 
-hFun :: (Monad m, Ord s, IsString s)
+hFun :: (Monad m, Ord s, IsString s, LitTypes t)
      => Fun (CCExpr t s) s
      -> H t s m (HFun t s)
 hFun (Fun name e) =
@@ -37,11 +37,11 @@ hFun (Fun name e) =
     case e of
 
         -- Top level function
-        CCClosure _ty env ps body ->
-            HFun name env ps <$> shadow ps (hExpr body)
+        CCClosure _ env ps body ->
+            HFun name (ccTypeOf e) env ps <$> shadow ps (hExpr body)
 
         _nonFunction ->
-            HFun name mempty [] <$> hExpr e
+            HFun name (ccTypeOf e) mempty [] <$> hExpr e
 
 hExpr :: (Hoist a, Monad m, Ord s, IsString s)
       => CCExpr t s
@@ -63,16 +63,16 @@ hExpr e =
 
         CCClosure ty env ps body -> do
             k <- fresh
-            emit k env ps body
+            emit k ty env ps body
             pure $ mkClo ty env k
 
         CCLet bs body
 
             | Just lams <- traverse liftable bs -> do
-                let names = map (\(n, _, _, _) -> n) lams
+                let names = map (\(n, _, _, _, _) -> n) lams
                 names' <- traverse (const fresh) names
                 withRenames (zip names names') $ do
-                    mapM_ (\(k, (_, env, ps, b)) -> emit k env ps b)
+                    mapM_ (\(k, (_, ty, env, ps, b)) -> emit k ty env ps b)
                           (zip names' lams)
                     hExpr body
 
@@ -96,18 +96,29 @@ hExpr e =
     hAlt (pat, body) =
         (,) pat <$> shadow (patternVars pat) (hExpr body)
 
-    liftable (_, n, CCClosure _ env ps b) | S.null env = Just (n, env, ps, b)
+    liftable (_, n, CCClosure ty env ps b) | S.null env = Just (n, ty, env, ps, b)
     liftable _                                         = Nothing
 
 emit :: (Monad m, Ord s, IsString s)
      => s
+     -> t
      -> Set s
      -> [s]
      -> CCExpr t s
      -> H t s m ()
-emit k env ps body = do
+emit k ty env ps body = do
     body' <- shadow (S.toList env <> ps) (hExpr body)
-    tell [HFun k env ps body']
+    tell [HFun k ty env ps body']
+
+ccTypeOf :: LitTypes t => CCExpr t s -> t
+ccTypeOf = \case
+    CCTerm a           -> atomType a
+    CCApp t _ _        -> t
+    CCClosure t _ _ _  -> t
+    CCLet _ body       -> ccTypeOf body
+    CCDataCon t _ _    -> t
+    CCCase t _ _       -> t
+    CCBinOp t _ _ _    -> t
 
 fresh :: (Monad m, IsString s) => H t s m s
 fresh = do
@@ -126,7 +137,7 @@ newtype HModule t s =
         deriving Show
 
 data HFun t s =
-    HFun !s !(Set s) ![s] !(HExpr t s)
+    HFun !s !t !(Set s) ![s] !(HExpr t s)
         deriving (Eq, Show)
 
 data HExpr t s

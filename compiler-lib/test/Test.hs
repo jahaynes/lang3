@@ -2,6 +2,7 @@ module Main (main) where
 
 import qualified Parse.ExpressionTest
 import qualified Parse.ModuleTest
+import qualified Pretty.AnfTest
 import qualified Transform.AnfTest
 import qualified Transform.ClosureConvertTest
 import qualified Transform.EtaSaturateTest
@@ -21,4 +22,5 @@ main = defaultMain $ testGroup "compiler-lib"
     , Transform.ClosureConvertTest.tests
     , Transform.HoistTest.tests
     , Transform.AnfTest.tests
+    , Pretty.AnfTest.tests
     ]

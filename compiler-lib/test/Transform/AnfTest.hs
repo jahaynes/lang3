@@ -260,7 +260,7 @@ eVar :: ByteString -> Expr () ByteString
 eVar = Term . Var ()
 
 fun :: ByteString -> [ByteString] -> [ByteString] -> NExpr () ByteString -> NFun () ByteString
-fun name env = NFun name (S.fromList env)
+fun name env = NFun name () (S.fromList env)
 
 var :: ByteString -> Term () ByteString
 var = Var ()

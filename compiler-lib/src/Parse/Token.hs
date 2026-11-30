@@ -50,4 +50,5 @@ data Token = TLet
 
            | TCase
            | TOf
+           | TWild
                deriving (Eq, Read, Show)

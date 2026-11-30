@@ -192,7 +192,7 @@ eLam :: [ByteString] -> Expr () ByteString -> Expr () ByteString
 eLam = Lam ()
 
 fun :: ByteString -> [ByteString] -> [ByteString] -> HExpr () ByteString -> HFun () ByteString
-fun name env = HFun name (S.fromList env)
+fun name env = HFun name () (S.fromList env)
 
 var :: ByteString -> HExpr () ByteString
 var = HTerm . Var ()

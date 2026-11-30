@@ -28,8 +28,10 @@ library
                       Parse.Parser
                       Parse.Token
                       Pipeline
+                      Pretty.Anf
                       Pretty.Class
                       Pretty.Expression
+                      Pretty.Module
                       Transform.Class
                       Transform.Anf
                       Transform.ClosureConvert
@@ -54,6 +56,7 @@ test-suite compiler-lib-test
     main-is:          Test.hs
     other-modules:    Parse.ExpressionTest
                       Parse.ModuleTest
+                      Pretty.AnfTest
                       Transform.AnfTest
                       Transform.ClosureConvertTest
                       Transform.EtaSaturateTest

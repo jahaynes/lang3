@@ -11,6 +11,7 @@ import Parse.Token
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.Foldable         (toList)
 import           Data.Functor ((<&>))
 import           Data.Vector           ((!?))
 
@@ -88,7 +89,7 @@ parseProduct = do
                 _    -> Nothing
 
 parseApply :: Parser ParseState (Expr () ByteString)
-parseApply = parseApp
+parseApply = parseCase <|> parseApp
 
     where
     parseApp =
@@ -97,6 +98,42 @@ parseApply = parseApp
                 if null xs
                     then f
                     else App () f xs
+
+parseCase :: Parser ParseState (Expr () ByteString)
+parseCase = do
+    scrut     <- token TCase *> parseExpr <* token TOf
+    (a, alts) <- parseWhileColumns1 NotLeft parseAlt
+    pure $ Case () scrut (a : alts)
+
+    where
+    parseAlt = do
+        p <- parsePattern
+        e <- token TArr *> parseExpr
+        pure (p, e)
+
+parsePattern :: Parser ParseState (Pattern ByteString)
+parsePattern = conApp <|> parseAtomicPattern
+    where
+    conApp = do
+        c  <- parseUpperStart
+        ps <- many parseAtomicPattern
+        pure $ PDataCon c (toList ps)
+
+parseAtomicPattern :: Parser ParseState (Pattern ByteString)
+parseAtomicPattern = wild
+                 <|> (PVar <$> parseLowerStart)
+                 <|> (PDataCon <$> parseUpperStart <*> pure [])
+                 <|> literal
+                 <|> (token TLParen *> parsePattern <* token TRParen)
+    where
+    wild = PWild <$ token TWild
+
+    literal = do
+        lit <- parseLiteral
+        case lit of
+            Term (LitInt n)  -> pure (PLitInt n)
+            Term (LitBool b) -> pure (PLitBool b)
+            _                -> Parser (const (Left "not a pattern literal"))
 
 parseNonApply :: Parser ParseState (Expr () ByteString)
 parseNonApply = parseLet

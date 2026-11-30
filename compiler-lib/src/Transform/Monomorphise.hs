@@ -14,6 +14,7 @@ import           Control.Monad                (foldM)
 import           Control.Monad.Trans.Class    (lift)
 import           Control.Monad.Trans.RWS.CPS  (RWST, asks, evalRWST, get, put, tell)
 import           Data.Foldable                (toList)
+import           Data.List                    (intercalate)
 import           Data.Map.Strict              (Map)
 import qualified Data.Map.Strict as M
 import           Data.Sequence                (Seq)
@@ -74,6 +75,8 @@ type Mono s = RWST -- Reader: the module's top-level functions by name, with
 
                    (Either s)
 
+-- | Specialise every reference to a generic top level. A lambda-, let- or
+-- pattern-bound name hides a top level of the same name, so is left alone.
 specExpr :: (IsString s, Ord s, Show s) => Expr (Type s) s -> Mono s (Expr (Type s) s)
 specExpr = go S.empty
 
@@ -115,6 +118,11 @@ specExpr = go S.empty
         BinOp t op a b ->
             BinOp t op <$> go bound a <*> go bound b
 
+-- | Get-or-create the specialisation of a generic function's body at one
+-- concrete instantiation. The memo entry is recorded before recursing into
+-- the specialised body, so a generic that calls itself (or a function in
+-- its own binding group) at the same instantiation resolves back to the
+-- copy already being built, instead of looping forever.
 specialise :: (IsString s, Ord s, Show s) => s
                                           -> Set s
                                           -> Expr (Type s) s
@@ -133,7 +141,9 @@ specialise origName qs body concreteTy = do
             matched <- lift (matchInstantiation qs (typeOf body) concreteTy)
 
             let subst    = totalise qs matched
-                specName = fromString (renderName origName ++ "$" ++ renderType concreteTy)
+                taken    = S.fromList (M.elems memo)
+                specName = specialisationName taken origName
+                               [ subst M.! v | v <- typeVarsInOrder qs (typeOf body) ]
 
             put $! M.insert (origName, concreteTy) specName memo
 
@@ -145,6 +155,48 @@ specialise origName qs body concreteTy = do
 
             pure specName
 
+specialisationName :: (IsString s, Ord s, Show s) => Set s -> s -> [Type s] -> s
+specialisationName taken origName args =
+    pick (fromString base) 2
+
+    where
+    base = renderName origName ++ "$" ++ argsPart
+
+    argsPart | null args = "_"
+             | otherwise = intercalate "_" (map mangle args)
+
+    pick n i | n `S.member` taken = pick (fromString (base ++ "$" ++ show i)) (i + 1 :: Int)
+             | otherwise          = n
+
+    mangle = \case
+        TyVar v    -> renderName v
+        TyCon c    -> renderName c
+        t@TyApp {} -> intercalate "_" (map mangle (spine t []))
+        TyArr ps r -> intercalate "_" ("Fn" : map mangle (ps <> [r]))
+
+    spine (TyApp f x) acc = spine f (x : acc)
+    spine t           acc = t : acc
+
+-- | The quantified variables of a type, in order of first appearance.
+typeVarsInOrder :: Ord s => Set s -> Type s -> [s]
+typeVarsInOrder qs = nubOrd . go
+    where
+    go = \case
+        TyVar v | v `S.member` qs -> [v]
+        TyVar _    -> []
+        TyCon _    -> []
+        TyApp f x  -> go f <> go x
+        TyArr ps r -> concatMap go ps <> go r
+
+    nubOrd = goN S.empty
+    goN _ [] = []
+    goN seen (x : xs)
+        | x `S.member` seen = goN seen xs
+        | otherwise         = x : goN (S.insert x seen) xs
+
+-- | Match a generalised function's own type against one concrete
+-- instantiation of it, recovering the substitution from each quantified
+-- variable to the concrete type it stands for at that use.
 matchInstantiation :: (IsString s, Ord s, Show s) => Set s
                                                   -> Type s
                                                   -> Type s
@@ -181,6 +233,11 @@ matchInstantiation qs generalised concrete = go generalised concrete
             at #{renderType concrete}
         |]
 
+-- | Bind whatever 'matchInstantiation' left out: a quantified variable that
+-- doesn't occur in the function's own type, so no use of the function can
+-- pin it down (or, for a root, every quantified variable). Every such
+-- variable defaults to the same placeholder -- which one doesn't matter,
+-- since nothing ever observes a value of that type.
 totalise :: (IsString s, Ord s) => Set s -> Map s (Type s) -> Map s (Type s)
 totalise qs matched =
     matched <> M.fromSet (const typeInt) (qs S.\\ M.keysSet matched)

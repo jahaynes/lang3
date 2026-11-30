@@ -66,6 +66,21 @@ tests = testGroup "Parse.Expression"
             (Let [((), "y", BinOp () Times (var "x") (int 2))]
                  (BinOp () Plus (var "y") (int 1)))
 
+    , testCase "case with constructor, literal, variable and wildcard patterns" $
+        parsesTo "case xs of\n  Cons (Just y) _ -> y\n  Nil -> -1\n  (-2) -> 0\n  n -> n"
+            (Case () (var "xs")
+                [ (PDataCon "Cons" [PDataCon "Just" [PVar "y"], PWild], var "y")
+                , (PDataCon "Nil" [], int (-1))
+                , (PLitInt (-2), int 0)
+                , (PVar "n", var "n") ])
+
+    , testCase "nested case alternatives stop at the outer column" $
+        parsesTo "case a of\n  0 -> case b of\n         True -> 1\n         False -> 2\n  _ -> 3"
+            (Case () (var "a")
+                [ (PLitInt 0, Case () (var "b")
+                                  [ (PLitBool True, int 1), (PLitBool False, int 2) ])
+                , (PWild, int 3) ])
+
     , testCase "literal booleans" $
         parsesTo "True && False"
             (BinOp () And (Term (LitBool True)) (Term (LitBool False)))

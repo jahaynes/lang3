@@ -20,7 +20,7 @@ newtype NModule t s =
         deriving Show
 
 data NFun t s =
-    NFun !s !(Set s) ![s] !(NExpr t s)
+    NFun !s !t !(Set s) ![s] !(NExpr t s)
         deriving (Eq, Show)
 
 data NExpr t s
@@ -50,13 +50,13 @@ anf :: (Monad m, Ord s, IsString s) => HModule t s -> m (NModule t s)
 anf (HModule fs) =
     NModule . fst <$> evalRWST (traverse (nFun globals) fs) M.empty (NState 0 S.empty)
     where
-    globals = S.fromList [n | HFun n _ _ _ <- fs]
+    globals = S.fromList [n | HFun n _ _ _ _ <- fs]
 
 nFun :: (Monad m, Ord s, IsString s)
      => Set s -> HFun t s -> Anf s m (NFun t s)
-nFun globals (HFun n fvs vs expr) = do
+nFun globals (HFun n t fvs vs expr) = do
     modify $ \st -> st { used = S.unions [globals, fvs, S.fromList vs] }
-    NFun n fvs vs <$> normalise expr
+    NFun n t fvs vs <$> normalise expr
 
 normalise :: (Monad m, Ord s, IsString s) => HExpr t s -> Anf s m (NExpr t s)
 normalise expr = asAnfExpr expr (pure . valueExpr)

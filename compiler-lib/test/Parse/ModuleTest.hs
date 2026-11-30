@@ -3,6 +3,7 @@ module Parse.ModuleTest (tests) where
 import Core.Expression
 import Core.Module
 import Parse.LexAndParse
+import Pretty.Class
 import TypeSystem.Types
 
 import           Data.ByteString         (ByteString)
@@ -85,6 +86,16 @@ tests = testGroup "Parse.Module"
         case runModule "  f = 1" of
             Left _   -> pure ()
             Right pm -> assertFailure $ "expected a parse error, got " <> show pm
+
+    , testCase "pretty-printed module reparses to the same module" $
+        roundTrips "List a = Nil | Cons a (List a)\n\
+                   \Pair a b = Pair a b\n\
+                   \len : List a -> Int\n\
+                   \len xs = 0\n\
+                   \apply : (a -> b) -> a -> (Int -> b)\n\
+                   \apply f x = f x\n\
+                   \main = let a = 1 in let b = a + 2 in apply (len a) b + b\n\
+                   \orphan : Pair Int (List Bool)"
     ]
 
 parsed :: ByteString -> (Module (Expr () ByteString) ByteString -> Assertion) -> Assertion
@@ -92,6 +103,13 @@ parsed src k =
     case runModule src of
         Left err -> assertFailure $ "parse error: " <> C8.unpack err
         Right pm -> k pm
+
+roundTrips :: ByteString -> Assertion
+roundTrips src = parsed src $ \pm ->
+    case runModule (prettyModule pm) of
+        Left err  -> assertFailure $ "reparse error: " <> C8.unpack err
+                                  <> "\nprinted:\n" <> C8.unpack (prettyModule pm)
+        Right pm' -> pm' @?= pm
 
 funsAre :: ByteString -> [Fun (Expr () ByteString) ByteString] -> Assertion
 funsAre src expected = parsed src $ \pm -> getFunDefns pm @?= expected

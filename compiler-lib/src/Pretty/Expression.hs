@@ -1,4 +1,5 @@
 module Pretty.Expression ( buildExpr
+                         , buildExprAt
                          , buildPattern
                          , buildTerm
                          ) where
@@ -14,7 +15,10 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.List                        (intersperse)
 
 buildExpr :: (s -> ByteString) -> Expr t s -> Builder
-buildExpr toBS e = evalState (go e) 0
+buildExpr = buildExprAt 0
+
+buildExprAt :: Int -> (s -> ByteString) -> Expr t s -> Builder
+buildExprAt col toBS e = evalState (go e) col
 
     where
     go = \case
@@ -29,10 +33,19 @@ buildExpr toBS e = evalState (go e) 0
         Lam _ xs body ->
             cat [str "\\", names xs, str " -> ", go body]
 
+        Let [(_, f, e1)] body -> do
+            c <- get
+            let (binder, rhs) = letParts f e1
+            if multiline rhs
+                then cat [ str "let ", binder, str " =", newline (c + 2), go rhs
+                         , newline c, str "in", newline c, go body ]
+                else cat [ str "let ", binder, str " = ", go rhs, str " in"
+                         , newline c, go body ]
+
         Let bs body -> do
             c <- get
             cat [ str "let ", sepBy (newline (c + 4)) (map binding bs)
-                , newline c, str "in ", go body ]
+                , newline c, str "in", newline c, go body ]
 
         DataCon _ c xs ->
             cat $ str (toBS c) : map arg xs
@@ -50,7 +63,10 @@ buildExpr toBS e = evalState (go e) 0
     arg x = cat [str " ", parensIf (needsParensArg x) (go x)]
 
     alt c (p, body) =
-        cat [newline c, str (patternBS toBS p), str " -> ", go body]
+        cat [newline c, str (altPattern p), str " -> ", go body]
+
+    altPattern p@(PLitInt n) | n < 0 = "(" <> patternBS toBS p <> ")"
+    altPattern p                     = patternBS toBS p
 
     binding (_, f, e1) =
         let (binder, rhs) = letParts f e1
@@ -115,6 +131,16 @@ sepBy sep = cat . intersperse sep
 parensIf :: Bool -> State Int Builder -> State Int Builder
 parensIf True  b = cat [str "(", b, str ")"]
 parensIf False b = b
+
+multiline :: Expr t s -> Bool
+multiline = \case
+    Term _          -> False
+    App _ f xs      -> any multiline (f : xs)
+    Lam _ _ b       -> multiline b
+    Let {}          -> True
+    DataCon _ _ xs  -> any multiline xs
+    Case {}         -> True
+    BinOp _ _ a b   -> multiline a || multiline b
 
 needsParensFun :: Expr t s -> Bool
 needsParensFun = \case

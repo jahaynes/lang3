@@ -55,6 +55,7 @@ parseToken = keyword
           <|> positioned TErr  (string "error" <* notFollowedBy isAlphaNum)
           <|> positioned TCase (string "case"  <* notFollowedBy isAlphaNum)
           <|> positioned TOf   (string "of"    <* notFollowedBy isAlphaNum)
+          <|> positioned TWild (string "_"     <* notFollowedBy isAlphaNum)
 
     operator :: Parser LexState Token
     operator = positioned TEqEq     (string "==")
@@ -145,6 +146,8 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TNegate = TNegate
         f TAnd    = TNegate
         f TOr     = TNegate
+        f TOf     = TNegate
+        f TArr    = TNegate
 
         f TRParen         = TMinus
         f (TLitInt _)     = TMinus
@@ -157,12 +160,11 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f (TUpperStart _) = TAmbiguous
         f TPipe           = TAmbiguous
         f TColon          = TAmbiguous
-        f TArr            = TAmbiguous
         f TAmbiguous      = TAmbiguous
         f TPlusPlus       = TAmbiguous
         f TDollar         = TAmbiguous -- check
         f TCase           = TAmbiguous -- check
-        f TOf             = TAmbiguous -- check
+        f TWild           = TAmbiguous
         f TErr            = TAmbiguous -- check
 
 pDropWhile :: (Char -> Bool) -> Parser LexState ()
