@@ -87,6 +87,24 @@ tests = testGroup "Parse.Module"
             Left _   -> pure ()
             Right pm -> assertFailure $ "expected a parse error, got " <> show pm
 
+    , testCase "lets chain without staircasing" $
+        printsAs "main = let a = 1 in let b = let c = a in c in a + b"
+            [ "main = let a = 1 in"
+            , "       let b ="
+            , "         let c = a in"
+            , "         c"
+            , "       in"
+            , "       a + b" ]
+
+    , testCase "case alternatives line up under the case" $
+        printsAs "main = let a = case x of\n             0 -> 1\n             n -> n in a"
+            [ "main = let a ="
+            , "         case x of"
+            , "           0 -> 1"
+            , "           n -> n"
+            , "       in"
+            , "       a" ]
+
     , testCase "pretty-printed module reparses to the same module" $
         roundTrips "List a = Nil | Cons a (List a)\n\
                    \Pair a b = Pair a b\n\
@@ -95,6 +113,13 @@ tests = testGroup "Parse.Module"
                    \apply : (a -> b) -> a -> (Int -> b)\n\
                    \apply f x = f x\n\
                    \main = let a = 1 in let b = a + 2 in apply (len a) b + b\n\
+                   \first xs = let h = let y = xs in y in let g = \\x. let z = x in z in g h\n\
+                   \second xs = let h = case xs of\n\
+                   \                       Cons y (Cons _ Nil) -> y\n\
+                   \                       Cons 0 _ -> case len xs of\n\
+                   \                                     -1 -> 0\n\
+                   \                                     n -> n\n\
+                   \                       _ -> -2 in h + 1\n\
                    \orphan : Pair Int (List Bool)"
     ]
 
@@ -110,6 +135,10 @@ roundTrips src = parsed src $ \pm ->
         Left err  -> assertFailure $ "reparse error: " <> C8.unpack err
                                   <> "\nprinted:\n" <> C8.unpack (prettyModule pm)
         Right pm' -> pm' @?= pm
+
+printsAs :: ByteString -> [ByteString] -> Assertion
+printsAs src expected = parsed src $ \pm ->
+    C8.lines (prettyModule pm) @?= expected
 
 funsAre :: ByteString -> [Fun (Expr () ByteString) ByteString] -> Assertion
 funsAre src expected = parsed src $ \pm -> getFunDefns pm @?= expected
