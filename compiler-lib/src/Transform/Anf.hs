@@ -5,7 +5,7 @@ module Transform.Anf ( CExpr (..)
                      , anf
                      ) where
 
-import Core.Expression (Op, Pattern (..), Term (..), patternVars)
+import Core.Expression (Op (..), Pattern (..), Term (..), patternVars)
 import Transform.Hoist (HExpr (..), HFun (..), HModule (..))
 
 import           Control.Monad.Trans.RWS.Strict (RWST, ask, asks, evalRWST, get, gets, local, modify, put)
@@ -99,10 +99,23 @@ asAnfExpr expr k =
                 alts' <- traverse nAlt alts
                 k (Complex $ CCase ty scrut' alts')
 
+        HBinOp ty And a b ->
+            asAnfExpr (HCase ty a [ (true, b), (false, bool ty "False") ]) k
+
+        HBinOp ty Or a b ->
+            asAnfExpr (HCase ty a [ (true, bool ty "True"), (false, b) ]) k
+
         HBinOp ty op a b ->
             asAtomicExpr a $ \a' ->
                 asAtomicExpr b $ \b' ->
                     k (Complex $ CBinOp ty op a' b')
+
+true, false :: IsString s => Pattern s
+true  = PDataCon "True"  []
+false = PDataCon "False" []
+
+bool :: t -> s -> HExpr t s
+bool ty c = HDataCon ty c []
 
 nAlt :: (Monad m, Ord s, IsString s)
      => (Pattern s, HExpr t s)

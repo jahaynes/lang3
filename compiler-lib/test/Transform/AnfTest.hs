@@ -169,6 +169,34 @@ tests = testGroup "Anf"
             (BinOp () Plus (eVar "x") (Term (LitInt 1)))
             [ fun "main" [] [] (cbinOp Plus (var "x") (int 1)) ]
 
+    , testCase "&& short-circuits into a case" $
+        normsExprTo
+            (BinOp () And (eVar "a") (eVar "b"))
+            [ fun "main" [] []
+                (ccase (var "a")
+                    [ (PDataCon "True"  [], atom (var "b"))
+                    , (PDataCon "False" [], cdataCon "False" []) ])
+            ]
+
+    , testCase "|| short-circuits into a case" $
+        normsExprTo
+            (BinOp () Or (eVar "a") (eVar "b"))
+            [ fun "main" [] []
+                (ccase (var "a")
+                    [ (PDataCon "True"  [], cdataCon "True" [])
+                    , (PDataCon "False" [], atom (var "b")) ])
+            ]
+
+    , testCase "short-circuited operand is only evaluated in its branch" $
+        normsExprTo
+            (BinOp () And (App () (eVar "f") [eVar "x"]) (App () (eVar "g") [eVar "y"]))
+            [ fun "main" [] []
+                (nlet "anf_0" (capp (var "f") [var "x"])
+                    (ccase (var "anf_0")
+                        [ (PDataCon "True"  [], capp (var "g") [var "y"])
+                        , (PDataCon "False" [], cdataCon "False" []) ]))
+            ]
+
     , testCase "binop operands are let-bound left to right" $
         normsExprTo
             (BinOp () Times (App () (eVar "f") [eVar "a"]) (App () (eVar "g") [eVar "b"]))
