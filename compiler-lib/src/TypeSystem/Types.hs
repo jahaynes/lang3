@@ -122,5 +122,4 @@ typeString = TyCon "String"
 
 instance IsString s => LitTypes (MType s) where
     litIntType    = MTyCon "Int"
-    litBoolType   = MTyCon "Bool"
     litStringType = MTyCon "String"

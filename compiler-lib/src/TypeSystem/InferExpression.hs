@@ -111,7 +111,6 @@ inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term () s -> Infer s (Term 
 inferTerm env = \case
     Var () x    -> (`Var` x) <$> (instantiate =<< lookupVar env x)
     LitInt n    -> pure (LitInt n)
-    LitBool b   -> pure (LitBool b)
     LitString s -> pure (LitString s)
 
 -- Each sub-pattern's own type is threaded up through its parent constructor's
@@ -124,9 +123,6 @@ inferPattern :: (IsString s, Ord s, Show s) => Env s
                         , Env s )
 inferPattern _ (PLitInt _) =
     pure ([], typeInt, mempty)
-
-inferPattern _ (PLitBool _) =
-    pure ([], typeBool, mempty)
 
 inferPattern _ (PVar v) = do
     tv <- freshTVar

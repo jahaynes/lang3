@@ -78,12 +78,20 @@ tests = testGroup "Parse.Expression"
         parsesTo "case a of\n  0 -> case b of\n         True -> 1\n         False -> 2\n  _ -> 3"
             (Case () (var "a")
                 [ (PLitInt 0, Case () (var "b")
-                                  [ (PLitBool True, int 1), (PLitBool False, int 2) ])
+                                  [ (PDataCon "True" [], int 1), (PDataCon "False" [], int 2) ])
                 , (PWild, int 3) ])
 
-    , testCase "literal booleans" $
+    , testCase "booleans are constructors" $
         parsesTo "True && False"
-            (BinOp () And (Term (LitBool True)) (Term (LitBool False)))
+            (BinOp () And (DataCon () "True" []) (DataCon () "False" []))
+
+    , testCase "a constructor takes the arguments that follow it as fields" $
+        parsesTo "Cons 1 (Cons x Nil)"
+            (DataCon () "Cons" [int 1, DataCon () "Cons" [var "x", DataCon () "Nil" []]])
+
+    , testCase "a constructor in argument position is nullary" $
+        parsesTo "f Nil 1"
+            (App () (var "f") [DataCon () "Nil" [], int 1])
     ]
 
 parsesTo :: ByteString -> Expr () ByteString -> Assertion

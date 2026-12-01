@@ -3,6 +3,7 @@ module Pipeline ( compile
 
 import Core.Expression          (Expr)
 import Core.Module              (Module)
+import Library.Core             (withCore)
 import Transform.Anf            (NModule, anf)
 import Transform.ClosureConvert (closureConvert)
 import Transform.EtaSaturate    (etaSaturate)
@@ -11,13 +12,12 @@ import Transform.Monomorphise   (monomorphise)
 import TypeSystem.InferModule   (inferModule)
 import TypeSystem.Types         (MType)
 
-import Data.String (IsString)
+import Data.ByteString (ByteString)
 
-compile :: (IsString s, Ord s, Show s)
-        => Module (Expr () s) s
-        -> Either s (NModule (MType s) s)
+compile :: Module (Expr () ByteString) ByteString
+        -> Either ByteString (NModule (MType ByteString) ByteString)
 compile md = do
-    typed   <- inferModule md
+    typed   <- inferModule (withCore md)
     mono    <- monomorphise typed
     sat     <- etaSaturate mono
     cc      <- closureConvert sat

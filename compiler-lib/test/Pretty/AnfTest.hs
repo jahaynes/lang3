@@ -79,8 +79,8 @@ tests = testGroup "Pretty.Anf"
             , "  ev 4" ]
 
     , testCase "functions are separated by a blank line" $
-        printsAs [ fun "a" int (AExpr (LitInt 1)), fun "b" bool (AExpr (LitBool True)) ]
-            [ "a : Int", "a =", "  1", "", "b : Bool", "b =", "  True" ]
+        printsAs [ fun "a" int (AExpr (LitInt 1)), fun "b" int (AExpr (LitInt 2)) ]
+            [ "a : Int", "a =", "  1", "", "b : Int", "b =", "  2" ]
     ]
 
 printsAs :: [NFun (MType ByteString) ByteString] -> [ByteString] -> Assertion

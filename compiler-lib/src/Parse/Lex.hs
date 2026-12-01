@@ -39,7 +39,6 @@ lexer = do
 parseToken :: Parser LexState Token
 parseToken = keyword
          <|> operator
-         <|> litBool
          <|> litInt
          <|> (TLitString <$> litString)
          <|> variable
@@ -80,9 +79,6 @@ parseToken = keyword
            <|> positioned TOr       (string "||")
            <|> positioned TPipe     (string "|")
 
-    litBool :: Parser LexState Token
-    litBool = TLitBool <$> boolean
-
     litInt :: Parser LexState Token
     litInt = TLitInt <$> integer -- TODO not followed by ., etc.
 
@@ -91,18 +87,6 @@ parseToken = keyword
 
     constructor :: Parser LexState Token
     constructor = TUpperStart <$> upperStart
-
-    {- keyword
-         <|> operator
-         <|> litBool
-         <|> litInt
-         <|> (TLitString <$> litString)
-         <|> variable
-         <|> constructor -}
-
-boolean :: Parser LexState Bool
-boolean = positioned True  (string "True"  <* notFollowedBy isAlphaNum)
-      <|> positioned False (string "False" <* notFollowedBy isAlphaNum)
 
 nextPositionedToken :: Parser LexState (Int, Token)
 nextPositionedToken = do
@@ -155,7 +139,6 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
 
         f TLet            = TAmbiguous
         f TLambda         = TAmbiguous
-        f (TLitBool _)    = TAmbiguous
         f (TLitString _)  = TAmbiguous
         f (TUpperStart _) = TAmbiguous
         f TPipe           = TAmbiguous

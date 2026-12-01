@@ -95,9 +95,10 @@ parseApply = parseCase <|> parseApp
     parseApp =
         parseWhileColumns1 MoreRight parseNonApply <&>
             \(f, xs) ->
-                if null xs
-                    then f
-                    else App () f xs
+                case (f, xs) of
+                    (_, [])              -> f
+                    (DataCon () c [], _) -> DataCon () c xs
+                    _                    -> App () f xs
 
 parseCase :: Parser ParseState (Expr () ByteString)
 parseCase = do
@@ -132,7 +133,6 @@ parseAtomicPattern = wild
         lit <- parseLiteral
         case lit of
             Term (LitInt n)  -> pure (PLitInt n)
-            Term (LitBool b) -> pure (PLitBool b)
             _                -> Parser (const (Left "not a pattern literal"))
 
 parseNonApply :: Parser ParseState (Expr () ByteString)
@@ -157,11 +157,10 @@ parseLambda = do
     pure $ Lam () (v:vs) body
 
 parseTerm :: Parser ParseState (Expr () ByteString)
-parseTerm = parseLiteral <|> parseVariable
+parseTerm = parseLiteral <|> parseVariable <|> parseConstructor
 
 parseLiteral :: Parser ParseState (Expr () ByteString)
 parseLiteral = Term <$> parseLitString
-                    <|> parseLitBool
                     <|> parseLitInt
 
     where
@@ -170,12 +169,6 @@ parseLiteral = Term <$> parseLitString
         where
         f (TLitString s) = Just (LitString s)
         f _              = Nothing
-
-    parseLitBool :: Parser ParseState (Term () ByteString)
-    parseLitBool = parseSatisfy "boolean" f
-        where
-        f (TLitBool b) = Just (LitBool b)
-        f _            = Nothing
 
     parseLitInt :: Parser ParseState (Term () ByteString)
     parseLitInt = pos <|> neg
@@ -200,6 +193,9 @@ parseLiteral = Term <$> parseLitString
 
 parseVariable :: Parser ParseState (Expr () ByteString)
 parseVariable = Term . Var () <$> parseLowerStart
+
+parseConstructor :: Parser ParseState (Expr () ByteString)
+parseConstructor = (\c -> DataCon () c []) <$> parseUpperStart
 
 parseParen :: Parser ParseState (Expr () ByteString)
 parseParen = token TLParen *> parseExpr <* token TRParen

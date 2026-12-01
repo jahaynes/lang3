@@ -2,6 +2,7 @@ module TypeSystem.InferTest ( tests ) where
 
 import Core.Expression
 import Core.Module
+import Library.Core           (withCore)
 import Parse.LexAndParse
 import Pipeline               (compile)
 import TypeSystem.Common      (typeOf)
@@ -170,8 +171,8 @@ tests = testGroup "Infer"
     , testCase "a signature's type constructors must exist" $
         failsSignedWith [("main", "Foo")] [("main", "1")] "unknown type Foo"
 
-    , testCase "pipeline runs on a typed module" $
-        case compile =<< parseModule [("id", "\\x. x"), ("main", "id 1")] of
+    , testCase "pipeline runs on a typed module, with Core in scope" $
+        case compile =<< runModule "id x = x\nmain = case id True of\n  True -> 1\n  False -> 2" of
             Left err -> assertFailure (C8.unpack err)
             Right _  -> pure ()
     ]
@@ -182,7 +183,7 @@ listDefn = DataDefn "List" ["a"]
     , DCon "Cons" [TyVar "a", TyApp (TyCon "List") (TyVar "a")] ]
 
 parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule defs = Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+parseModule defs = withCore . Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
 
 typesTo :: [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
 typesTo defs expected =
@@ -192,7 +193,7 @@ typesTo defs expected =
 
 typesModuleTo :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> [(ByteString, String)] -> Assertion
 typesModuleTo dataDefns defs expected =
-    case inferModule (Module dataDefns [] [ Fun n e | (n, e) <- defs ]) of
+    case inferModule (withCore (Module dataDefns [] [ Fun n e | (n, e) <- defs ])) of
         Left err -> assertFailure $ "type error: " <> C8.unpack err
         Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
 
@@ -210,7 +211,7 @@ failsWith defs msg =
 
 failsModuleWith :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> String -> Assertion
 failsModuleWith dataDefns defs msg =
-    case inferModule (Module dataDefns [] [ Fun n e | (n, e) <- defs ]) of
+    case inferModule (withCore (Module dataDefns [] [ Fun n e | (n, e) <- defs ])) of
         Left err | msg `isInfixOf` C8.unpack err -> pure ()
                  | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
         Right md -> assertFailure $ "expected a type error, got: "

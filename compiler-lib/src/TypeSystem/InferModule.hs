@@ -122,7 +122,7 @@ checkTypeSigs dataDefns defined = foldM add mempty
         | not (S.member n defined) = failS [iii|type signature for #{renderName n}, which is not defined|]
         | otherwise              = M.insert n t acc <$ checkKinds n t
 
-    tyArities = M.fromList $ [ (c, 0) | TyCon c <- [typeInt, typeBool, typeString] ]
+    tyArities = M.fromList $ [ (c, 0) | TyCon c <- [typeInt, typeString] ]
                           <> [ (c, length ps) | DataDefn c ps _ <- dataDefns ]
 
     checkKinds n = go []

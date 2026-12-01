@@ -18,18 +18,16 @@ data Expr t s
         deriving (Eq, Show)
 
 class LitTypes t where
-    litIntType, litBoolType, litStringType :: t
+    litIntType, litStringType :: t
 
 instance LitTypes () where
     litIntType    = ()
-    litBoolType   = ()
     litStringType = ()
 
 atomType :: LitTypes t => Term t s -> t
 atomType = \case
     Var t _     -> t
     LitInt _    -> litIntType
-    LitBool _   -> litBoolType
     LitString _ -> litStringType
 
 data Op = Plus | Times | Equals | And | Or
@@ -38,13 +36,11 @@ data Op = Plus | Times | Equals | And | Or
 data Term t s
     = Var !t !s
     | LitInt !Int
-    | LitBool !Bool
     | LitString !s
         deriving (Eq, Show)
 
 data Pattern s
     = PLitInt !Int
-    | PLitBool !Bool
     | PVar !s
     | PDataCon !s ![Pattern s]
     | PWild

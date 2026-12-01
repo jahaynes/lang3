@@ -70,7 +70,6 @@ termType :: IsString s => Term (Type s) s -> Type s
 termType = \case
     Var t _     -> t
     LitInt _    -> typeInt
-    LitBool _   -> typeBool
     LitString _ -> typeString
 
 -- | The 'MType' counterpart of 'typeOf'.
@@ -88,7 +87,6 @@ mTypeOf = \case
     mTermType = \case
         Var t _     -> t
         LitInt _    -> MTyCon "Int"
-        LitBool _   -> MTyCon "Bool"
         LitString _ -> MTyCon "String"
 
 mapExprType :: (t -> u) -> Expr t s -> Expr u s
@@ -110,7 +108,6 @@ traverseExprType f = go
     goTerm = \case
         Var t x     -> (`Var` x) <$> f t
         LitInt n    -> pure (LitInt n)
-        LitBool b   -> pure (LitBool b)
         LitString s -> pure (LitString s)
 
 exprTypes :: Expr t s -> [t]

@@ -16,7 +16,6 @@ data Token = TLet
            | TLParen
            | TRParen
 
-           | TLitBool Bool
            | TLitInt Integer
            | TLitString ByteString
 

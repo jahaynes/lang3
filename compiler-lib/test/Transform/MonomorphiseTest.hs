@@ -2,9 +2,10 @@ module Transform.MonomorphiseTest ( tests ) where
 
 import Core.Expression
 import Core.Module
+import Library.Core              (withCore)
 import Parse.LexAndParse
 import Transform.Monomorphise
-import TypeSystem.Common        (mTypeOf)
+import TypeSystem.Common         (mTypeOf)
 import TypeSystem.InferModule
 import TypeSystem.Types
 import TypeSystem.TypesCallGraph (freeVars)
@@ -66,7 +67,7 @@ tests = testGroup "Monomorphise"
     ]
 
 parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule defs = Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+parseModule defs = withCore . Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
 
 runMono :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr (MType ByteString) ByteString) ByteString)
 runMono defs = monomorphise =<< inferModule =<< parseModule defs
