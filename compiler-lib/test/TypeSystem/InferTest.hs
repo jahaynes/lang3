@@ -105,8 +105,23 @@ tests = testGroup "Infer"
                                                              , DataCon () "Nil" [] ] ]) ]
             "arity mismatch"
 
-    , testCase "constructor field count is checked" $
-        failsModuleWith [listDefn] [("main", DataCon () "Cons" [int 1])] "expects 2 field(s)"
+    , testCase "too many constructor fields are rejected" $
+        failsModuleWith [listDefn]
+            [("main", DataCon () "Cons" [int 1, DataCon () "Nil" [], DataCon () "Nil" []])]
+            "expects 2 field(s)"
+
+    , testCase "a constructor given no fields is a function" $
+        typesModuleTo [listDefn] [("main", DataCon () "Cons" [])]
+            [("main", "(a0, List a0) -> List a0")]
+
+    , testCase "a constructor given some fields is a function over the rest" $
+        typesModuleTo [listDefn] [("main", DataCon () "Cons" [int 1])]
+            [("main", "List Int -> List Int")]
+
+    , testCase "constructor pattern field count is checked" $
+        failsModuleWith [listDefn]
+            [("main", eCase (DataCon () "Nil" []) [(PDataCon "Cons" [PVar "x"], eVar "x")])]
+            "expects 2 field(s)"
 
     , testCase "arithmetic is on Ints" $
         typesTo [("main", "\\x y. x + y * 2")] [("main", "(Int, Int) -> Int")]

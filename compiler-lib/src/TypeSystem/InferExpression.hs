@@ -69,7 +69,7 @@ inferExpr env expr =
         DataCon () c xs -> do
             (cs, xs')        <- mapAndUnzipM (inferExpr env) xs
             ct               <- instantiate =<< lookupCon env c
-            (fieldCs, resTy) <- constructorApp c ct (map typeOf xs')
+            (fieldCs, resTy) <- constructorExpr c ct (map typeOf xs')
             pure ( concat cs ++ fieldCs
                  , DataCon resTy c xs' )
 
@@ -162,10 +162,24 @@ mergeBindings = foldM step mempty
                          variable #{renderName v} is bound more than once in a pattern
                      |]
 
+-- | A data constructor (whose instantiated type is given) in an expression,
+-- given some of its fields: given all of them, it has the constructed
+-- value's type; given fewer, it's a function over the rest, (Pair 1 has
+-- type b -> Pair Int b), which 'Transform.EtaSaturate' turns into a lambda.
+-- It can't be given more. Returns the constraints on the fields given, and
+-- the expression's type.
+constructorExpr :: (IsString s, Show s) => s -> Type s -> [Type s] -> Infer s ([Constraint s], Type s)
+constructorExpr c ct ts =
+    case ct of
+        TyArr fields r | length ts <= length fields ->
+            pure ( zipWith Equal fields ts
+                 , tyArr (drop (length ts) fields) r )
+        _ ->
+            constructorApp c ct ts
+
 -- | A data constructor (whose instantiated type is given) applied to
--- exactly its fields: constructors aren't first-class, so they can't be
--- partially applied, and must be given every field. Returns the
--- constraints on the fields, and the constructed value's type.
+-- exactly its fields, as a pattern must be. Returns the constraints on the
+-- fields, and the constructed value's type.
 constructorApp :: (IsString s, Show s) => s -> Type s -> [Type s] -> Infer s ([Constraint s], Type s)
 constructorApp c ct ts =
     case ct of

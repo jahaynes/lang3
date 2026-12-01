@@ -69,7 +69,7 @@ main = defaultMain $ testGroup "interpreters"
             , "main = sum (Cons 1 (Cons 2 (Cons 3 Nil)))"
             ]) "6"
 
-    , testCase "map with a partially applied constructor" $
+    , testCase "map with a constructor as the function" $
         runsTo (C8.unlines
             [ "List a = Nil | Cons a (List a)"
             , "Maybe a = Nothing | Just a"
@@ -77,8 +77,25 @@ main = defaultMain $ testGroup "interpreters"
             , "map f xs = case xs of"
             , "  Nil -> Nil"
             , "  Cons y ys -> Cons (f y) (map f ys)"
-            , "main = map (\\x. Just x) (Cons 1 (Cons 2 Nil))"
+            , "main = map Just (Cons 1 (Cons 2 Nil))"
             ]) "Cons (Just 1) (Cons (Just 2) Nil)"
+
+    , testCase "map with a partially applied constructor" $
+        runsTo (C8.unlines
+            [ "List a = Nil | Cons a (List a)"
+            , "Pair a b = Pair a b"
+            , "map : (a -> b) -> List a -> List b"
+            , "map f xs = case xs of"
+            , "  Nil -> Nil"
+            , "  Cons y ys -> Cons (f y) (map f ys)"
+            , "main = map (Pair 0) (Cons 1 (Cons 2 Nil))"
+            ]) "Cons (Pair 0 1) (Cons (Pair 0 2) Nil)"
+
+    , testCase "a constructor bound to a name, then called" $
+        runsTo "Pair a b = Pair a b\nmain = let p = Pair 1 in p 2" "Pair 1 2"
+
+    , testCase "a partially applied constructor, called" $
+        runsTo "Pair a b = Pair a b\nmain = (Pair 1) 2" "Pair 1 2"
 
     , testCase "nested patterns and literals" $
         runsTo (C8.unlines
@@ -103,6 +120,12 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "to a function returning a function" $
             rejected "g : Int -> (Int -> Int)\ng x = \\y. x + y\nmain = g 1 2"
+
+        , testCase "to a constructor" $
+            rejected "Maybe a = Nothing | Just a\nmain = Just 1 2"
+
+        , testCase "to a partially applied constructor" $
+            rejected "Pair a b = Pair a b\nmain = (Pair 1) 2 3"
 
         , testCase "to a partial application" $
             rejected "plus a b = a + b\ninc = plus 1\nmain = inc 41 1"

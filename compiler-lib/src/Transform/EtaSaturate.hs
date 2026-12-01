@@ -37,6 +37,15 @@ import           Data.String.Interpolate          (iii)
 --
 --   * a partial call that is itself called, (f x) y, is one call, f x y.
 --
+-- A constructor given fewer than its fields has a function type, and
+-- becomes a lambda over the rest in the same way, so that later passes
+-- only see constructors given all their fields:
+--
+--     map Just   ~>   map (\eta$0 -> Just{eta$0})
+--
+-- and one that is called is given the arguments as fields: (Pair 1) 2 is
+-- Pair 1 2.
+--
 -- The one function whose arity isn't its type's is a top level that isn't
 -- a lambda (inc = plus 1): it's compiled as a 0-parameter function (see
 -- 'Transform.Hoist.hFun'), so a reference to it is a call to it, and inc 41
@@ -115,11 +124,17 @@ saturate expr =
 
         App _ f xs -> do
             (hd, args) <- spine f xs
-            hd'   <- case hd of
-                         Term Var{} -> pure hd
-                         _          -> saturate hd
-            args' <- traverse saturate args
-            call hd' args'
+            case hd of
+                -- Inference has checked the arguments fit in the
+                -- constructor's missing fields.
+                DataCon t c ys | MTyArr ps r <- t, length args <= length ps ->
+                    saturate (DataCon (mTyArr (drop (length args) ps) r) c (ys ++ args))
+                _ -> do
+                    hd'   <- case hd of
+                                 Term Var{} -> pure hd
+                                 _          -> saturate hd
+                    args' <- traverse saturate args
+                    call hd' args'
 
         -- \ -> b has b's type, so as a value it is b. (As a top level, a
         -- 0-parameter function, it's kept by 'eFun'.)
@@ -138,8 +153,16 @@ saturate expr =
                 Let <$> traverse (\(t, n, e) -> (,,) t n <$> saturate (unNullary e)) bs
                     <*> saturate body
 
-        DataCon t c xs ->
-            DataCon t c <$> traverse saturate xs
+        DataCon t c xs -> do
+            xs' <- traverse saturate xs
+            case t of
+                MTyArr missing r -> do
+                    (binds, xs'') <- unzip <$> traverse share xs'
+                    ys            <- traverse (const fresh) missing
+                    let lam = Lam t ys (DataCon r c (xs'' ++ zipWith (\ty y -> Term (Var ty y)) missing ys))
+                    pure (foldr bind lam (concat binds))
+                _ ->
+                    pure (DataCon t c xs')
 
         Case t scrut alts -> do
             let alt (p, b) = (,) p <$> local (hiding (patternVars p)) (saturate b)
@@ -211,21 +234,23 @@ call hd args = do
                       #{show ty}, which takes fewer (inference should have rejected this)
                   |]
 
-    where
-    -- Let-bind an expression that isn't a value, so it can be moved under a
-    -- lambda without changing when or how often it's evaluated.
-    share e
-        | isValue e = pure ([], e)
-        | otherwise = do
-              a <- fresh
-              pure ([(a, e)], Term (Var (mTypeOf e) a))
+-- | Let-bind an expression that isn't a value, so it can be moved under a
+-- lambda without changing when or how often it's evaluated.
+share :: IsString s => Expr (MType s) s -> Sat s ([(s, Expr (MType s) s)], Expr (MType s) s)
+share e
+    | isValue e = pure ([], e)
+    | otherwise = do
+          a <- fresh
+          pure ([(a, e)], Term (Var (mTypeOf e) a))
 
-    isValue = \case
-        Term{} -> True
-        Lam{}  -> True
-        _      -> False
+isValue :: Expr t s -> Bool
+isValue = \case
+    Term{} -> True
+    Lam{}  -> True
+    _      -> False
 
-    bind (a, rhs) body = Let [(mTypeOf rhs, a, rhs)] body
+bind :: IsString s => (s, Expr (MType s) s) -> Expr (MType s) s -> Expr (MType s) s
+bind (a, rhs) body = Let [(mTypeOf rhs, a, rhs)] body
 
 -- | \ -> e, as a value, is e.
 unNullary :: Expr t s -> Expr t s

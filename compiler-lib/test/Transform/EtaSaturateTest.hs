@@ -6,6 +6,7 @@ import Parse.LexAndParse
 import Transform.EtaSaturate
 import Transform.Monomorphise
 import TypeSystem.InferModule
+import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString       (ByteString)
 import           Data.Char             (isUpper)
@@ -68,17 +69,46 @@ tests = testGroup "EtaSaturate"
     , testCase "binop operands are saturated" $
         saturatesTo [("one", "1"), ("main", "one + one")] "main" "(one() + one())"
 
+    , testCase "a constructor given no fields becomes a lambda" $
+        saturatesModuleTo [maybeDefn] [("main", "let ap = \\f. f 2 in ap Just")] "main"
+            "let ap = (\\f -> f(2)) in ap((\\eta$0 -> Just{eta$0}))"
+
+    , testCase "a constructor given some fields becomes a lambda over the rest" $
+        saturatesModuleTo [pairDefn] [("main", "let ap = \\f. f 2 in ap (Pair 1)")] "main"
+            "let ap = (\\f -> f(2)) in ap((\\eta$0 -> Pair{1, eta$0}))"
+
+    , testCase "a non-value field is let-bound outside the new lambda" $
+        saturatesModuleTo [pairDefn] [("main", "let id = \\z. z in let ap = \\f. f 2 in ap (Pair (id 1))")] "main"
+            "let id = (\\z -> z) in let ap = (\\f -> f(2)) in \
+            \ap(let eta$0 = id(1) in (\\eta$1 -> Pair{eta$0, eta$1}))"
+
+    , testCase "a called constructor is given the arguments as fields" $
+        saturatesModuleTo [pairDefn] [("main", "(Pair 1) 2")] "main" "Pair{1, 2}"
+
+    , testCase "a constructor bound to a name becomes a lambda" $
+        saturatesModuleTo [maybeDefn] [("main", "let j = Just in j 1")] "main"
+            "let j = (\\eta$0 -> Just{eta$0}) in j(1)"
+
     , testCase "call in a binop operand is merged" $
         saturatesTo [("main", "let k = \\x y. x in (k 1) 2 * 3")] "main"
             "let k = (\\x y -> x) in (k(1, 2) * 3)"
     ]
 
-parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule defs = Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+maybeDefn :: DataDefn ByteString
+maybeDefn = DataDefn "Maybe" ["a"] [DCon "Nothing" [], DCon "Just" [TyVar "a"]]
+
+pairDefn :: DataDefn ByteString
+pairDefn = DataDefn "Pair" ["a", "b"] [DCon "Pair" [TyVar "a", TyVar "b"]]
+
+parseModule :: [DataDefn ByteString] -> [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
+parseModule dataDefns defs = Module dataDefns [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
 
 saturatesTo :: [(ByteString, ByteString)] -> ByteString -> String -> Assertion
-saturatesTo defs name expected =
-    case etaSaturate =<< monomorphise =<< inferModule =<< parseModule defs of
+saturatesTo = saturatesModuleTo []
+
+saturatesModuleTo :: [DataDefn ByteString] -> [(ByteString, ByteString)] -> ByteString -> String -> Assertion
+saturatesModuleTo dataDefns defs name expected =
+    case etaSaturate =<< monomorphise =<< inferModule =<< parseModule dataDefns defs of
         Left err -> assertFailure (C8.unpack err)
         Right md -> lookup name [ (unSpec n, shape e) | Fun n e <- getFunDefns md ] @?= Just expected
 
