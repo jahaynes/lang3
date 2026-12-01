@@ -120,6 +120,24 @@ tests = testGroup "Infer"
     , testCase "equality's operands must have the same type" $
         failsWith [("main", "1 == True")] "Unification fail"
 
+    , testCase "subtraction and division are on Ints" $
+        typesTo [("main", "\\x y. x - y / 2")] [("main", "(Int, Int) -> Int")]
+
+    , testCase "inequality is polymorphic and gives a Bool" $
+        typesTo [("ne", "\\x y. x /= y")] [("ne", "(a0, a0) -> Bool")]
+
+    , testCase "ordering comparisons are on Ints and give a Bool" $ do
+        typesTo [("main", "\\x y. x < y")]  [("main", "(Int, Int) -> Bool")]
+        typesTo [("main", "\\x y. x <= y")] [("main", "(Int, Int) -> Bool")]
+        typesTo [("main", "\\x y. x > y")]  [("main", "(Int, Int) -> Bool")]
+        typesTo [("main", "\\x y. x >= y")] [("main", "(Int, Int) -> Bool")]
+
+    , testCase "comparisons combine with logic" $
+        typesTo [("main", "\\x. 0 <= x && x < 10 || x == 100")] [("main", "Int -> Bool")]
+
+    , testCase "ordering on a Bool is rejected" $
+        failsWith [("main", "True < False")] "Unification fail"
+
     , testCase "arithmetic on a Bool is rejected" $
         failsWith [("main", "1 + True")] "Unification fail"
 

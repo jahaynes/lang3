@@ -20,7 +20,13 @@ tests = testGroup "Parse.Expression"
         parsesTo "a + b"  (BinOp () Plus   (var "a") (var "b"))
         parsesTo "a - b"  (BinOp () Minus  (var "a") (var "b"))
         parsesTo "a * b"  (BinOp () Times  (var "a") (var "b"))
+        parsesTo "a / b"  (BinOp () Div    (var "a") (var "b"))
         parsesTo "a == b" (BinOp () Equals (var "a") (var "b"))
+        parsesTo "a /= b" (BinOp () NotEquals (var "a") (var "b"))
+        parsesTo "a < b"  (BinOp () Lt     (var "a") (var "b"))
+        parsesTo "a <= b" (BinOp () LtEq   (var "a") (var "b"))
+        parsesTo "a > b"  (BinOp () Gt     (var "a") (var "b"))
+        parsesTo "a >= b" (BinOp () GtEq   (var "a") (var "b"))
         parsesTo "a && b" (BinOp () And    (var "a") (var "b"))
         parsesTo "a || b" (BinOp () Or     (var "a") (var "b"))
 
@@ -66,6 +72,20 @@ tests = testGroup "Parse.Expression"
         parsesTo "x-1" (BinOp () Minus (var "x") (int 1))
         parsesTo "(x)-1" (BinOp () Minus (var "x") (int 1))
         parsesTo "3-1" (BinOp () Minus (int 3) (int 1))
+
+    , testCase "division is left-associative, at multiplication's level" $
+        parsesTo "a / b * c"
+            (BinOp () Times (BinOp () Div (var "a") (var "b")) (var "c"))
+
+    , testCase "comparison binds looser than arithmetic, tighter than logic" $
+        parsesTo "a + 1 < b && c >= d - 1"
+            (BinOp () And
+                (BinOp () Lt (BinOp () Plus (var "a") (int 1)) (var "b"))
+                (BinOp () GtEq (var "c") (BinOp () Minus (var "d") (int 1))))
+
+    , testCase "negative literal after a comparison" $ do
+        parsesTo "x < -1"  (BinOp () Lt (var "x") (int (-1)))
+        parsesTo "x /= -1" (BinOp () NotEquals (var "x") (int (-1)))
 
     , testCase "subtracting a negative literal" $
         parsesTo "x - -1"

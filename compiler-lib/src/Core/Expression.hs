@@ -30,7 +30,9 @@ atomType = \case
     LitInt _    -> litIntType
     LitString _ -> litStringType
 
-data Op = Plus | Minus | Times | Equals | And | Or
+data Op = Plus | Minus | Times | Div
+        | Equals | NotEquals | Lt | LtEq | Gt | GtEq
+        | And | Or
     deriving (Eq, Ord, Show)
 
 data Term t s

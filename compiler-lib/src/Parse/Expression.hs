@@ -57,8 +57,13 @@ parseComp = sumExpr <|> parseSum
 
     compOp :: Parser ParseState Op
     compOp = parseSatisfy "compOp" $ \case
-                 TEqEq -> Just Equals
-                 _     -> Nothing
+                 TEqEq  -> Just Equals
+                 TNotEq -> Just NotEquals
+                 TLt    -> Just Lt
+                 TLtEq  -> Just LtEq
+                 TGt    -> Just Gt
+                 TGtEq  -> Just GtEq
+                 _      -> Nothing
 
 parseSum :: Parser ParseState (Expr () ByteString)
 parseSum = do
@@ -87,6 +92,7 @@ parseProduct = do
     mulOp :: Parser ParseState Op
     mulOp = parseSatisfy "mulOp" $ \case
                 TMul -> Just Times
+                TDiv -> Just Div
                 _    -> Nothing
 
 parseApply :: Parser ParseState (Expr () ByteString)

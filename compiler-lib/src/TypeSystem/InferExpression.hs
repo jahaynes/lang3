@@ -102,11 +102,18 @@ binOpConstraints op ta tb =
         Plus   -> both typeInt
         Minus  -> both typeInt
         Times  -> both typeInt
+        Div    -> both typeInt
         And    -> both typeBool
         Or     -> both typeBool
-        Equals -> ([Equal ta tb], typeBool)
+        Equals    -> ([Equal ta tb], typeBool)
+        NotEquals -> ([Equal ta tb], typeBool)
+        Lt        -> compareInts
+        LtEq      -> compareInts
+        Gt        -> compareInts
+        GtEq      -> compareInts
     where
     both ty = ([Equal ty ta, Equal ty tb], ty)
+    compareInts = ([Equal typeInt ta, Equal typeInt tb], typeBool)
 
 inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term () s -> Infer s (Term (Type s) s)
 inferTerm env = \case

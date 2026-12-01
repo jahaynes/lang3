@@ -23,6 +23,7 @@ data Token = TLet
            | TUpperStart ByteString
 
            | TEqEq
+           | TNotEq
            | TGt
            | TGtEq
            | TLt

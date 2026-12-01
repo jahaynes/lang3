@@ -70,6 +70,7 @@ parseToken = keyword
            <|> positioned TMinus    (string "-")
            <|> positioned TDollar   (string "$")
            <|> positioned TMul      (string "*")
+           <|> positioned TNotEq    (string "/=")
            <|> positioned TDiv      (string "/")
            <|> positioned TLambda   (string "\\")
            <|> positioned TDot      (string ".")
@@ -118,6 +119,7 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TDot    = TNegate
         f TLParen = TNegate
         f TEqEq   = TNegate
+        f TNotEq  = TNegate
         f TGt     = TNegate
         f TGtEq   = TNegate
         f TLt     = TNegate

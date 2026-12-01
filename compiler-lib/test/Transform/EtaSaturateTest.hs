@@ -102,7 +102,13 @@ shape = \case
         Plus   -> "+"
         Minus  -> "-"
         Times  -> "*"
+        Div    -> "/"
         Equals -> "=="
+        NotEquals -> "/="
+        Lt     -> "<"
+        LtEq   -> "<="
+        Gt     -> ">"
+        GtEq   -> ">="
         And    -> "&&"
         Or     -> "||"
 
