@@ -80,6 +80,7 @@ buildExprAt col toBS e = evalState (go e) col
 opBS :: Op -> ByteString
 opBS = \case
     Plus   -> "+"
+    Minus  -> "-"
     Times  -> "*"
     Equals -> "=="
     And    -> "&&"

@@ -121,6 +121,7 @@ multiline = \case
 opB :: Op -> Builder
 opB = \case
     Plus   -> "+"
+    Minus  -> "-"
     Times  -> "*"
     Equals -> "=="
     And    -> "&&"

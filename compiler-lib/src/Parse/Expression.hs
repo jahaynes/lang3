@@ -71,8 +71,9 @@ parseSum = do
     where
     sumOp :: Parser ParseState Op
     sumOp = parseSatisfy "sumOp" $ \case
-                TPlus -> Just Plus
-                _     -> Nothing
+                TPlus  -> Just Plus
+                TMinus -> Just Minus
+                _      -> Nothing
 
 parseProduct :: Parser ParseState (Expr () ByteString)
 parseProduct = do

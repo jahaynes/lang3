@@ -100,6 +100,7 @@ shape = \case
 
     opShape = \case
         Plus   -> "+"
+        Minus  -> "-"
         Times  -> "*"
         Equals -> "=="
         And    -> "&&"

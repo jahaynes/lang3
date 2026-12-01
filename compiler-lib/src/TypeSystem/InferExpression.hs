@@ -100,6 +100,7 @@ binOpConstraints :: IsString s => Op -> Type s -> Type s -> ([Constraint s], Typ
 binOpConstraints op ta tb =
     case op of
         Plus   -> both typeInt
+        Minus  -> both typeInt
         Times  -> both typeInt
         And    -> both typeBool
         Or     -> both typeBool

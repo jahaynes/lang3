@@ -18,6 +18,7 @@ tests = testGroup "Parse.Expression"
 
     , testCase "each operator" $ do
         parsesTo "a + b"  (BinOp () Plus   (var "a") (var "b"))
+        parsesTo "a - b"  (BinOp () Minus  (var "a") (var "b"))
         parsesTo "a * b"  (BinOp () Times  (var "a") (var "b"))
         parsesTo "a == b" (BinOp () Equals (var "a") (var "b"))
         parsesTo "a && b" (BinOp () And    (var "a") (var "b"))
@@ -52,6 +53,23 @@ tests = testGroup "Parse.Expression"
     , testCase "parenthesised binop as an argument" $
         parsesTo "f (x + 1)"
             (App () (var "f") [BinOp () Plus (var "x") (int 1)])
+
+    , testCase "subtraction is left-associative with addition" $
+        parsesTo "a - b + c"
+            (BinOp () Plus (BinOp () Minus (var "a") (var "b")) (var "c"))
+
+    , testCase "subtraction binds looser than multiplication" $
+        parsesTo "a - b * c"
+            (BinOp () Minus (var "a") (BinOp () Times (var "b") (var "c")))
+
+    , testCase "subtraction without spaces" $ do
+        parsesTo "x-1" (BinOp () Minus (var "x") (int 1))
+        parsesTo "(x)-1" (BinOp () Minus (var "x") (int 1))
+        parsesTo "3-1" (BinOp () Minus (int 3) (int 1))
+
+    , testCase "subtracting a negative literal" $
+        parsesTo "x - -1"
+            (BinOp () Minus (var "x") (int (-1)))
 
     , testCase "negative literal operand" $
         parsesTo "x + -1"
