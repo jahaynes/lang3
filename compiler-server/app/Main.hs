@@ -2,9 +2,16 @@
 
 module Main ( main ) where
 
-import Parse.LexAndParse (runModule)
-import Pipeline          (compile)
-import Pretty.Class      (prettyAnf, prettyModule)
+import Core.Expression         (Expr)
+import Core.Module             (Module)
+import Interpret.Anf           (runAnf)
+import Interpret.Common        (Value, renderValue)
+import Interpret.Core          (runCore)
+import Library.Core            (withCore)
+import Parse.LexAndParse       (runModule)
+import Pipeline                (compile)
+import Pretty.Class            (prettyAnf, prettyModule)
+import TypeSystem.InferModule  (inferModule)
 
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
@@ -17,10 +24,14 @@ import           Network.Wai.Handler.Warp (run)
 import           Network.Wai.Middleware.Cors
 import           Servant
 import           Control.Applicative      ((<|>))
+import           Control.Exception        (SomeException, evaluate, try)
+import           Control.Monad.IO.Class   (liftIO)
+import           Data.ByteString          (ByteString)
 import           Control.Monad            (unless)
 import           System.Directory         (doesFileExist, makeAbsolute)
 import           System.Environment       (getArgs)
 import           System.Exit              (die)
+import           System.Timeout           (timeout)
 import           WaiAppStatic.Storage.Filesystem (defaultWebAppSettings)
 import           WaiAppStatic.Types       (ssIndices, unsafeToPiece)
 import           Web.FormUrlEncoded       (FromForm (..), parseUnique)
@@ -42,33 +53,88 @@ instance MimeRender HTML Text where
 -- X-Compile-Status is "ok" or "error"; the page uses it to colour the status bar.
 type CompileResult = Headers '[Header "X-Compile-Status" Text] Text
 
+-- X-Run-Status is "ok" (both interpreters succeeded and agree), "disagree",
+-- or "error" (either one failed, or wasn't run).
+type RunResult = Headers '[Header "X-Compile-Status" Text, Header "X-Run-Status" Text] Text
+
 type Api = "compile" :> ReqBody '[FormUrlEncoded] CompileReq :> Post '[HTML] CompileResult
+      :<|> "run"     :> ReqBody '[FormUrlEncoded] CompileReq :> Post '[HTML] RunResult
       :<|> "health"  :> Get '[PlainText] Text
       :<|> Raw
 
 server :: FilePath -> Server Api
 server staticDir = compileH
+              :<|> runH
               :<|> pure "ok"
               :<|> serveDirectoryWith (defaultWebAppSettings staticDir)
                        { ssIndices = [unsafeToPiece "index.html"] }
 
 -- Errors are returned as 200 so htmx swaps them into the output panes.
 -- The response replaces #output (the pretty-printed parse) and, out of band,
--- #compiled (the result of the full Pipeline.compile).
+-- #compiled (the result of the full Pipeline.compile). The interpreter panes
+-- are reset, since their results no longer match the source.
 compileH :: CompileReq -> Handler CompileResult
 compileH (CompileReq src) =
-    pure $ case runModule (TE.encodeUtf8 src) of
-        Left err -> addHeader "error" $
-            pane "output" Failed (decode err) <> pane "compiled" Skipped "not run: parse failed"
-        Right md ->
-            let parsed = pane "output" Succeeded (decode (prettyModule md))
-            in case compile md of
-                Left err ->
-                    addHeader "error" $ parsed <> pane "compiled" Failed (decode err)
-                Right nm ->
-                    addHeader "ok" $ parsed <> pane "compiled" Succeeded (decode (prettyAnf nm))
+    pure . addHeader status $ panes <> notRun
   where
-    decode = TE.decodeUtf8With TE.lenientDecode
+    (status, panes) = compilePanes (runModule (TE.encodeUtf8 src))
+    notRun = pane "core" Skipped "not run: press Run" <> pane "anf" Skipped "not run: press Run"
+
+compilePanes :: Either ByteString (Module (Expr () ByteString) ByteString) -> (Text, Text)
+compilePanes = \case
+    Left err -> ("error", pane "output" Failed (decode err) <> pane "compiled" Skipped "not run: parse failed")
+    Right md ->
+        let parsed = pane "output" Succeeded (decode (prettyModule md))
+        in case compile md of
+            Left err -> ("error", parsed <> pane "compiled" Failed (decode err))
+            Right nm -> ("ok",    parsed <> pane "compiled" Succeeded (decode (prettyAnf nm)))
+
+runH :: CompileReq -> Handler RunResult
+runH (CompileReq src) = do
+    let parsed            = runModule (TE.encodeUtf8 src)
+        (status, panes)   = compilePanes parsed
+    (core, anf) <- liftIO $ case parsed of
+        Left _   -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed")
+        Right md -> do
+            core <- either (pure . NotRun . ("not run: " <>) . decode)
+                           (interpret . runCore)
+                           (inferModule (withCore md))
+            anf  <- either (const (pure (NotRun "not run: compile failed")))
+                           (interpret . runAnf)
+                           (compile md)
+            pure (core, anf)
+    let runStatus = case (core, anf) of
+            (Ran a, Ran b) | a == b    -> "ok"
+                           | otherwise -> "disagree"
+            _                          -> "error"
+    pure . addHeader status . addHeader runStatus $
+        panes <> runPane "core" core <> runPane "anf" anf
+
+data Run = Ran Text | Crashed Text | NotRun Text
+
+runPane :: Text -> Run -> Text
+runPane ident = \case
+    Ran v     -> pane ident Succeeded v
+    Crashed e -> pane ident Failed e
+    NotRun r  -> pane ident Skipped r
+
+interpret :: Either ByteString (Value ByteString) -> IO Run
+interpret result = do
+    out <- try . timeout runLimitMicros . evaluate . forced $
+               either (Left . decode) (Right . T.pack . renderValue) result
+    pure $ case out of
+        Left e                -> Crashed ("exception: " <> T.pack (show (e :: SomeException)))
+        Right Nothing         -> Crashed "timed out after 5s"
+        Right (Just (Left e)) -> Crashed e
+        Right (Just (Right v))-> Ran v
+  where
+    forced r = either T.length T.length r `seq` r
+
+runLimitMicros :: Int
+runLimitMicros = 5000000
+
+decode :: ByteString -> Text
+decode = TE.decodeUtf8With TE.lenientDecode
 
 data Outcome = Succeeded | Failed | Skipped
 
@@ -102,7 +168,7 @@ devCors = cors $ \req -> do
                 , corsRequestHeaders = [ "Content-Type", "HX-Request", "HX-Current-URL"
                                        , "HX-Target", "HX-Trigger", "HX-Trigger-Name"
                                        , "HX-Boosted", "HX-Prompt" ]
-                , corsExposedHeaders = Just ["X-Compile-Status"]
+                , corsExposedHeaders = Just ["X-Compile-Status", "X-Run-Status"]
                 , corsVaryOrigin     = True
                 }
         else Nothing

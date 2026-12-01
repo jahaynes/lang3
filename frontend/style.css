@@ -22,28 +22,38 @@ button {
 button:hover { background: #383838; }
 main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   min-height: 0;
 }
-#results {
+.column {
   display: grid;
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   min-height: 0; min-width: 0;
   border-left: 1px solid #333;
 }
-#results pre { min-height: 0; }
-textarea, #results pre {
+.column section {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0; min-width: 0;
+}
+.column section + section { border-top: 1px solid #333; }
+.column h2 {
+  margin: 0; padding: .2rem .8rem 0;
+  font: inherit; font-size: 11px; font-weight: normal;
+  text-transform: uppercase; letter-spacing: .05em; color: #777;
+}
+.column pre { min-height: 0; }
+textarea, .column pre {
   margin: 0; padding: .8rem;
   font: inherit; color: inherit; background: transparent;
   border: 0; outline: 0;
   overflow: auto; white-space: pre; tab-size: 2;
 }
 /* Textareas have an intrinsic ~20-column width and aren't always stretched
-   by grid, so size it explicitly; the divider lives on #results. */
+   by grid, so size it explicitly; the dividers live on .column. */
 textarea { resize: none; width: 100%; height: 100%; min-width: 0; }
-#results #compiled { border-top: 1px solid #333; }
-#results pre { color: #9cdcfe; }
-.htmx-request #results pre { opacity: .5; }
+.column pre { color: #9cdcfe; }
+.htmx-request .column pre { opacity: .5; }
 
 /* Status bar */
 #status {
@@ -66,6 +76,6 @@ textarea { resize: none; width: 100%; height: 100%; min-width: 0; }
 [data-state="unsent"]   i { background: none; color: #f14c4c; width: auto; }
 [data-state="unsent"]   i::before { content: "✗"; }
 [data-state="error"], [data-state="unsent"], [data-state="down"] { color: #f14c4c; }
-#results pre.error   { color: #f48771; }
-#results pre.skipped { color: #777; font-style: italic; }
+.column pre.error   { color: #f48771; }
+.column pre.skipped { color: #777; font-style: italic; }
 @keyframes pulse { 50% { opacity: .3; } }

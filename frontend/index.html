@@ -8,17 +8,22 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- POSTs `source` to /compile; the HTML response replaces #output (parsed, pretty-printed)
-       and, out of band, #compiled (result of the full compile pipeline).
-       The X-Compile-Status response header (ok|error) drives the status bar. -->
-  <form hx-post="/compile"
-        hx-target="#output"
-        hx-swap="outerHTML"
-        hx-trigger="submit, keydown[(metaKey||ctrlKey)&&key=='Enter'] from:#source">
+  <!-- Compile POSTs `source` to /compile; the HTML response replaces #output (parsed,
+       pretty-printed) and, out of band, #compiled (result of the full compile pipeline),
+       and resets #core and #anf.
+       Run POSTs to /run, which does the same and also fills #core (core interpreter)
+       and #anf (ANF interpreter).
+       The X-Compile-Status (ok|error) and X-Run-Status (ok|disagree|error) response
+       headers drive the status bar. -->
+  <form hx-target="#output" hx-swap="outerHTML" hx-indicator="main" onsubmit="return false">
     <header>
       <strong>lang3</strong>
-      <button type="submit">Run</button>
+      <button type="button" hx-post="/compile" data-action="compile"
+              hx-trigger="click, keydown[(metaKey||ctrlKey)&&!shiftKey&&key=='Enter'] from:#source">Compile</button>
       <span class="hint">⌘/Ctrl+Enter</span>
+      <button type="button" hx-post="/run" data-action="run"
+              hx-trigger="click, keydown[(metaKey||ctrlKey)&&shiftKey&&key=='Enter'] from:#source">Run</button>
+      <span class="hint">⌘/Ctrl+Shift+Enter</span>
     </header>
     <main>
       <textarea id="source" name="source" spellcheck="false" autofocus
@@ -44,9 +49,13 @@ main =
   let double = \x. x * 2 in
   twice (compose double add3) (id 1) + const 10 True + orZero (add3 1 == 4) 100
 </textarea>
-      <div id="results">
-        <pre id="output"></pre>
-        <pre id="compiled"></pre>
+      <div class="column">
+        <section><h2>parsed</h2><pre id="output"></pre></section>
+        <section><h2>compiled (anf)</h2><pre id="compiled"></pre></section>
+      </div>
+      <div class="column">
+        <section><h2>core interpreter</h2><pre id="core"></pre></section>
+        <section><h2>anf interpreter</h2><pre id="anf"></pre></section>
       </div>
     </main>
   </form>
@@ -77,10 +86,12 @@ main =
     const stamp = () => new Date().toLocaleTimeString();
     let sentAt = 0;
 
+    const action = e => e.detail.elt.dataset.action; // 'compile' | 'run' | undefined
+
     document.body.addEventListener('htmx:beforeRequest', e => {
-      if (e.detail.elt.tagName !== 'FORM') return;
+      if (!action(e)) return;
       sentAt = performance.now();
-      set(compileEl, 'pending', 'compiling…');
+      set(compileEl, 'pending', action(e) === 'run' ? 'running…' : 'compiling…');
     });
 
     document.body.addEventListener('htmx:afterRequest', e => {
@@ -89,16 +100,26 @@ main =
       set(connEl, reached ? 'ok' : 'down',
           reached ? 'connected' : `disconnected (${stamp()})`);
 
-      if (e.detail.elt.tagName !== 'FORM') return;
+      if (!action(e)) return;
       const ms = Math.round(performance.now() - sentAt);
+      const when = `(${ms} ms, ${stamp()})`;
       if (!reached) {
         set(compileEl, 'unsent', 'request failed: backend unreachable');
       } else if (!e.detail.successful) {
-        set(compileEl, 'error', `server error ${xhr.status} (${ms} ms)`);
+        set(compileEl, 'error', `server error ${xhr.status} ${when}`);
       } else {
-        const ok = xhr.getResponseHeader('X-Compile-Status') === 'ok';
-        set(compileEl, ok ? 'ok' : 'error',
-            `${ok ? 'compiled' : 'compile error'} (${ms} ms, ${stamp()})`);
+        const compiled = xhr.getResponseHeader('X-Compile-Status') === 'ok';
+        const run = xhr.getResponseHeader('X-Run-Status'); // null for /compile
+        if (action(e) === 'compile') {
+          set(compileEl, compiled ? 'ok' : 'error',
+              `${compiled ? 'compiled' : 'compile error'} ${when}`);
+        } else if (run === 'ok') {
+          set(compileEl, 'ok', `ran: interpreters agree ${when}`);
+        } else if (run === 'disagree') {
+          set(compileEl, 'error', `ran: interpreters disagree ${when}`);
+        } else {
+          set(compileEl, 'error', `${compiled ? 'run error' : 'compile error'} ${when}`);
+        }
       }
     });
   </script>

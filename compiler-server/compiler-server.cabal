@@ -17,6 +17,7 @@ executable compiler-server
         directory,
         bytestring,
         http-api-data,
+        interpreters,
         servant-server,
         text,
         wai,
