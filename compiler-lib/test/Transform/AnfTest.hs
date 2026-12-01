@@ -10,6 +10,7 @@ import Transform.Hoist
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Functor.Identity   (Identity (..))
+import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 import Test.Tasty       (TestTree, testGroup)
@@ -98,7 +99,16 @@ tests = testGroup "Anf"
             [ fun "ll_0" ["x"] ["y"] (atom (var "x"))
             , fun "main" []    ["x"]
                 (nlet "anf_0" (atom (int 1))
-                    (nlet "anf_1" (cmkClo ["anf_0"] "ll_0")
+                    (nlet "anf_1" (cmkCloAs [("x", "anf_0")] "ll_0")
+                        (capp (var "f") [var "anf_1", var "x"])))
+            ]
+
+    , testCase "renamed capture keeps its code name" $
+        normsTo "\\b x. f (let x = 100 in \\y. b - x) x"
+            [ fun "ll_0" ["b", "x"] ["y"] (cbinOp Minus (var "b") (var "x"))
+            , fun "main" []         ["b", "x"]
+                (nlet "anf_0" (atom (int 100))
+                    (nlet "anf_1" (cmkCloAs [("b", "b"), ("x", "anf_0")] "ll_0")
                         (capp (var "f") [var "anf_1", var "x"])))
             ]
 
@@ -303,7 +313,10 @@ capp :: Term () ByteString -> [Term () ByteString] -> NExpr () ByteString
 capp f = CExpr . CApp () f
 
 cmkClo :: [ByteString] -> ByteString -> NExpr () ByteString
-cmkClo env = CExpr . CMkClo () (S.fromList env)
+cmkClo env = cmkCloAs [(v, v) | v <- env]
+
+cmkCloAs :: [(ByteString, ByteString)] -> ByteString -> NExpr () ByteString
+cmkCloAs env = CExpr . CMkClo () (M.fromList env)
 
 cbinOp :: Op -> Term () ByteString -> Term () ByteString -> NExpr () ByteString
 cbinOp op a = CExpr . CBinOp () op a

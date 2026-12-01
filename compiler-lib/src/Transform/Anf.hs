@@ -32,7 +32,7 @@ data NExpr t s
 
 data CExpr t s
     = CApp !t !(Term t s) ![Term t s]
-    | CMkClo !t !(Set s) !s
+    | CMkClo !t !(Map s s) !s
     | CDataCon !t !s ![Term t s]
     | CCase !t !(Term t s) ![(Pattern s, NExpr t s)]
     | CBinOp !t !Op !(Term t s) !(Term t s)
@@ -82,8 +82,8 @@ asAnfExpr expr k =
                     k (Complex $ CApp ty f' xs')
 
         HMkClo ty fvs f -> do
-            fvs' <- S.fromList <$> traverse renamed (S.toList fvs)
-            k (Complex $ CMkClo ty fvs' f)
+            env <- M.fromList <$> traverse (\v -> (,) v <$> renamed v) (S.toList fvs)
+            k (Complex $ CMkClo ty env f)
 
         HLet bs body -> do
             outer <- ask

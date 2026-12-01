@@ -7,6 +7,7 @@ import TypeSystem.Types (MType (..))
 
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 import Test.Tasty       (TestTree, testGroup)
@@ -35,12 +36,12 @@ tests = testGroup "Pretty.Anf"
 
     , testCase "closures, constructors and nullary calls" $
         printsAs [ fun "main" int
-                       (NLet (arr [int, int] int) "c" (CExpr (CMkClo int (S.fromList ["a", "b"]) "ll_1"))
+                       (NLet (arr [int, int] int) "c" (CExpr (CMkClo int (M.fromList [("a", "a"), ("b", "anf_3")]) "ll_1"))
                            (NLet list "xs" (CExpr (CDataCon list "Cons" [LitInt 1, var "nil"]))
                                (CExpr (CApp int (var "g") [])))) ]
             [ "main : Int"
             , "main ="
-            , "  let c : (Int, Int) -> Int = mkclo ll_1 {a, b} in"
+            , "  let c : (Int, Int) -> Int = mkclo ll_1 {a, b = anf_3} in"
             , "  let xs : List Int = Cons 1 nil in"
             , "  g ()" ]
 

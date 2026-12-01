@@ -4,23 +4,6 @@ module Pretty.Anf ( buildNModule
                   , buildMType
                   ) where
 
--- Layout:
---
---   ll_0 : Int -> Int
---   ll_0 {x} y =
---     let anf_0 : Int = f x in
---     let anf_1 : Int =
---       case anf_0 of
---         0 -> 1
---         n -> n + y
---     in
---     g anf_1
---
--- A function's free variables (its closure environment) are shown in
--- braces before its parameters. Each let binder carries its type. A
--- right-hand side or case alternative that spans several lines starts on
--- its own line, indented two more than its parent.
-
 import Core.Expression   (Op (..), Term (..))
 import Pretty.Expression (buildPattern, buildTerm)
 import Transform.Anf     (CExpr (..), NExpr (..), NFun (..), NModule (..))
@@ -30,6 +13,7 @@ import           Data.ByteString         (ByteString)
 import           Data.ByteString.Builder (Builder)
 import qualified Data.ByteString.Builder as B
 import           Data.List               (intersperse)
+import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
 buildNModule :: (s -> ByteString) -> (t -> Builder) -> NModule t s -> Builder
@@ -87,8 +71,8 @@ buildNExprAt i0 toBS ty = expr i0
         CApp _ f []  -> term f <> " ()"
         CApp _ f xs  -> unwordsB (map term (f : xs))
 
-        CMkClo _ fvs f ->
-            unwordsB ["mkclo", name f, braces toBS fvs]
+        CMkClo _ env f ->
+            unwordsB ["mkclo", name f, captures toBS env]
 
         CDataCon _ c xs ->
             unwordsB (name c : map term xs)
@@ -154,6 +138,15 @@ mTypeAt toBS p = \case
 braces :: (s -> ByteString) -> S.Set s -> Builder
 braces toBS vs =
     "{" <> mconcat (intersperse ", " (map (B.byteString . toBS) (S.toList vs))) <> "}"
+
+captures :: (s -> ByteString) -> M.Map s s -> Builder
+captures toBS env =
+    "{" <> mconcat (intersperse ", " (map capture (M.toList env))) <> "}"
+    where
+    name = B.byteString . toBS
+    capture (v, x)
+        | toBS v == toBS x = name v
+        | otherwise        = name v <> " = " <> name x
 
 unwordsB :: [Builder] -> Builder
 unwordsB = mconcat . intersperse " "

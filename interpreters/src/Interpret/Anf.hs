@@ -9,6 +9,7 @@ import TypeSystem.Types (renderName)
 import           Data.Map.Lazy           (Map)
 import qualified Data.Map.Lazy as M
 import qualified Data.Set as S
+import           Data.List               (intercalate)
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
@@ -16,24 +17,27 @@ runAnf :: (Ord s, IsString s, Show s) => NModule t s -> Eval s (Value s)
 runAnf (NModule fs) =
     case M.lookup "main" funs of
         Nothing -> failWith "no main"
-        Just f  -> call funs f [] []
+        Just f  -> call funs f M.empty []
     where
     funs = M.fromList [ (n, f) | f@(NFun n _ _ _ _) <- fs ]
 
 type Funs t s = Map s (NFun t s)
 
 call :: (Ord s, IsString s, Show s)
-     => Funs t s -> NFun t s -> [Value s] -> [Value s] -> Eval s (Value s)
+     => Funs t s -> NFun t s -> Env s -> [Value s] -> Eval s (Value s)
 call funs (NFun n _ fvs ps body) captured args
 
-    | length captured /= S.size fvs =
-        failWith [i|#{renderName n} captures #{S.size fvs} variables, given #{length captured}|]
+    | M.keysSet captured /= fvs =
+        failWith [i|#{renderName n} captures {#{names fvs}}, given {#{names (M.keysSet captured)}}|]
 
     | length args /= length ps =
         failWith [i|#{renderName n} takes #{length ps} arguments, given #{length args}|]
 
     | otherwise =
-        evalN funs (M.fromList (zip (S.toList fvs) captured <> zip ps args)) body
+        evalN funs (M.union (M.fromList (zip ps args)) captured) body
+
+    where
+    names = intercalate ", " . map renderName . S.toList
 
 evalN :: (Ord s, IsString s, Show s)
       => Funs t s -> Env s -> NExpr t s -> Eval s (Value s)
@@ -60,18 +64,18 @@ evalC funs env = \case
 
     CApp _ (Var _ f) xs | Just fun <- global f -> do
         xs' <- traverse (atom funs env) xs
-        call funs fun [] xs'
+        call funs fun M.empty xs'
 
     CApp _ f xs -> do
         f'  <- atom funs env f
         xs' <- traverse (atom funs env) xs
         applyExact f' xs'
 
-    CMkClo _ fvs f ->
+    CMkClo _ captures f ->
         case M.lookup f funs of
             Nothing  -> failWith [i|mkclo of unknown function #{renderName f}|]
             Just fun -> do
-                captured <- traverse (lookupVar env) (S.toList fvs)
+                captured <- traverse (lookupVar env) captures
                 pure (closure funs fun captured)
 
     CDataCon _ c xs ->
@@ -105,12 +109,12 @@ atom funs env = \case
             case () of
                 _ | not (S.null fvs) ->
                       failWith [i|closure code #{renderName v} referenced without mkclo|]
-                  | null ps   -> call funs fun [] []
-                  | otherwise -> pure (closure funs fun [])
+                  | null ps   -> call funs fun M.empty []
+                  | otherwise -> pure (closure funs fun M.empty)
         | otherwise ->
             failWith [i|unbound variable #{renderName v}|]
 
 closure :: (Ord s, IsString s, Show s)
-        => Funs t s -> NFun t s -> [Value s] -> Value s
+        => Funs t s -> NFun t s -> Env s -> Value s
 closure funs fun@(NFun _ _ _ ps _) captured =
     VFun (length ps) (call funs fun captured)

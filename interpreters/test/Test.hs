@@ -52,6 +52,14 @@ main = defaultMain $ testGroup "interpreters"
     , testCase "higher order" $
         runsTo "twice : (Int -> Int) -> Int -> Int\ntwice f x = f (f x)\nmain = twice (\\y. y * 3) 2" "18"
 
+    , testCase "closure capturing a renamed variable" $
+        runsTo (C8.unlines
+            [ "apply : (Int -> Int) -> Int -> Int"
+            , "apply k v = k v"
+            , "f b x = apply (let x = 100 in \\y. b - x) x"
+            , "main = f 1 2"
+            ]) "-99"
+
     , testCase "data and case" $
         runsTo (C8.unlines
             [ "List a = Nil | Cons a (List a)"
