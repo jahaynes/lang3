@@ -171,6 +171,20 @@ tests = testGroup "Infer"
     , testCase "a signature's type constructors must exist" $
         failsSignedWith [("main", "Foo")] [("main", "1")] "unknown type Foo"
 
+    , testCase "if-then-else gives its branches' type" $
+        typesTo [("f", "\\x. if x == 0 then x else x + 1")] [("f", "Int -> Int")]
+
+    , testCase "if-then-else's condition must be a Bool" $
+        failsWith [("main", "if 1 then 2 else 3")] "Unification fail"
+
+    , testCase "if-then-else's branches must have the same type" $
+        failsWith [("main", "if True then 1 else False")] "Unification fail"
+
+    , testCase "pipeline runs if-then-else" $
+        case compile =<< runModule "abs n = if n == 0 then 0 else n * 2\nmain = abs 3" of
+            Left err -> assertFailure (C8.unpack err)
+            Right _  -> pure ()
+
     , testCase "pipeline runs on a typed module, with Core in scope" $
         case compile =<< runModule "id x = x\nmain = case id True of\n  True -> 1\n  False -> 2" of
             Left err -> assertFailure (C8.unpack err)

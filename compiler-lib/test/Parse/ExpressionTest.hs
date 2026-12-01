@@ -89,6 +89,27 @@ tests = testGroup "Parse.Expression"
         parsesTo "Cons 1 (Cons x Nil)"
             (DataCon () "Cons" [int 1, DataCon () "Cons" [var "x", DataCon () "Nil" []]])
 
+    , testCase "if-then-else is a case on Bool" $
+        parsesTo "if x == 1 then f x else 0"
+            (ifThenElse (BinOp () Equals (var "x") (int 1)) (App () (var "f") [var "x"]) (int 0))
+
+    , testCase "if-then-else nests, and its else branch extends as far as it can" $
+        parsesTo "if a then 1 else if b then 2 else 3 + 4"
+            (ifThenElse (var "a") (int 1) (ifThenElse (var "b") (int 2) (BinOp () Plus (int 3) (int 4))))
+
+    , testCase "if-then-else is an operand" $
+        parsesTo "1 + if a then 2 else 3"
+            (BinOp () Plus (int 1) (ifThenElse (var "a") (int 2) (int 3)))
+
+    , testCase "if-then-else spans lines" $
+        parsesTo "if a\n  then -1\n  else 2"
+            (ifThenElse (var "a") (int (-1)) (int 2))
+
+    , testCase "if without else is an error" $
+        case runUntypedExpr "if a then 1" of
+            Left _  -> pure ()
+            Right e -> assertFailure ("expected a parse error, got: " <> show e)
+
     , testCase "a constructor in argument position is nullary" $
         parsesTo "f Nil 1"
             (App () (var "f") [DataCon () "Nil" [], int 1])
@@ -105,3 +126,6 @@ var = Term . Var ()
 
 int :: Int -> Expr () ByteString
 int = Term . LitInt
+
+ifThenElse :: Expr () ByteString -> Expr () ByteString -> Expr () ByteString -> Expr () ByteString
+ifThenElse c a b = Case () c [(PDataCon "True" [], a), (PDataCon "False" [], b)]
