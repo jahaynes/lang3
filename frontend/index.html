@@ -34,12 +34,15 @@ const x y = x
 adder : Int -> (Int -> Int)
 adder n = \x. x + n
 
+orZero : Bool -> Int -> Int
+orZero b n = if b then n else 0
+
 main =
   let twice f x = f (f x) in
   let compose f g x = f (g x) in
   let add3 = adder 3 in
   let double = \x. x * 2 in
-  twice (compose double add3) (id 1) + const 10 True
+  twice (compose double add3) (id 1) + const 10 True + orZero (add3 1 == 4) 100
 </textarea>
       <div id="results">
         <pre id="output"></pre>
