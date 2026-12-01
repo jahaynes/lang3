@@ -1,0 +1,127 @@
+module Main (main) where
+
+import Interpret.Anf             (runAnf)
+import Interpret.Common          (Value, renderValue)
+import Interpret.Core            (runCore)
+import Library.Core              (withCore)
+import Parse.LexAndParse         (runModule)
+import Pipeline                  (compile)
+import TypeSystem.InferModule (inferModule)
+
+import           Data.ByteString         (ByteString)
+import qualified Data.ByteString.Char8 as C8
+import           Data.String.Interpolate (i)
+
+import Test.Tasty       (defaultMain, testGroup)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+
+main :: IO ()
+main = defaultMain $ testGroup "interpreters"
+
+    [ testCase "literal" $
+        runsTo "main = 42" "42"
+
+    , testCase "arithmetic" $
+        runsTo "main = (1 + 2) * 10 - 8 / 2" "26"
+
+    , testCase "comparison and if" $
+        runsTo "main = if 3 < 4 && 1 /= 2 then 1 else 0" "1"
+
+    , testCase "top level function" $
+        runsTo "f x y = x * y\nmain = f 6 7" "42"
+
+    , testCase "recursion" $
+        runsTo "fact n = if n == 0 then 1 else n * fact (n - 1)\nmain = fact 10" "3628800"
+
+    , testCase "mutual recursion" $
+        runsTo (C8.unlines
+            [ "even n = if n == 0 then True else odd (n - 1)"
+            , "odd n = if n == 0 then False else even (n - 1)"
+            , "main = even 10"
+            ]) "True"
+
+    , testCase "closure captures" $
+        runsTo "main = let a = 10 in let f x = x + a in f 5" "15"
+
+    , testCase "local recursive function" $
+        runsTo "main = let go n acc = if n == 0 then acc else go (n - 1) (acc + n) in go 100 0" "5050"
+
+    , testCase "partial application" $
+        runsTo "plus a b = a + b\ninc = plus 1\nmain = inc 41" "42"
+
+    , testCase "higher order" $
+        runsTo "twice : (Int -> Int) -> Int -> Int\ntwice f x = f (f x)\nmain = twice (\\y. y * 3) 2" "18"
+
+    , testCase "data and case" $
+        runsTo (C8.unlines
+            [ "List a = Nil | Cons a (List a)"
+            , "sum xs = case xs of"
+            , "  Nil -> 0"
+            , "  Cons y ys -> y + sum ys"
+            , "main = sum (Cons 1 (Cons 2 (Cons 3 Nil)))"
+            ]) "6"
+
+    , testCase "map with a partially applied constructor" $
+        runsTo (C8.unlines
+            [ "List a = Nil | Cons a (List a)"
+            , "Maybe a = Nothing | Just a"
+            , "map : (a -> b) -> List a -> List b"
+            , "map f xs = case xs of"
+            , "  Nil -> Nil"
+            , "  Cons y ys -> Cons (f y) (map f ys)"
+            , "main = map (\\x. Just x) (Cons 1 (Cons 2 Nil))"
+            ]) "Cons (Just 1) (Cons (Just 2) Nil)"
+
+    , testCase "nested patterns and literals" $
+        runsTo (C8.unlines
+            [ "Maybe a = Nothing | Just a"
+            , "f m = case m of"
+            , "  Just 0 -> 100"
+            , "  Just n -> n"
+            , "  Nothing -> 0"
+            , "main = f (Just 0) + f (Just 5) + f Nothing"
+            ]) "105"
+
+    , testCase "short circuit" $
+        runsTo "main = if False && 1 / 0 == 1 then 1 else 2" "2"
+
+    , testCase "calling a returned function needs nested calls" $
+        runsTo "g : Int -> (Int -> Int)\ng x = \\y. x + y\nmain = (g 1) 2" "3"
+
+    , testGroup "too many arguments are rejected"
+
+        [ testCase "to a function" $
+            rejected "id x = x\nmain = id 1 2"
+
+        , testCase "to a function returning a function" $
+            rejected "g : Int -> (Int -> Int)\ng x = \\y. x + y\nmain = g 1 2"
+
+        , testCase "to a partial application" $
+            rejected "plus a b = a + b\ninc = plus 1\nmain = inc 41 1"
+        ]
+    ]
+
+runsTo :: ByteString -> String -> Assertion
+runsTo src expected =
+    case runModule src of
+        Left err -> assertFailure [i|parse error: #{err}|]
+        Right md -> do
+            check "core" (inferModule (withCore md) >>= runCore)
+            check "anf"  (compile md >>= runAnf)
+    where
+    check :: String -> Either ByteString (Value ByteString) -> Assertion
+    check stage = \case
+        Left err -> assertFailure [i|#{stage}: #{err}|]
+        Right v  -> (stage, renderValue v) @?= (stage, expected)
+
+rejected :: ByteString -> Assertion
+rejected src =
+    case runModule src of
+        Left err -> assertFailure [i|parse error: #{err}|]
+        Right md -> do
+            case inferModule (withCore md) of
+                Left _  -> pure ()
+                Right _ -> assertFailure "inference: accepted"
+            case compile md of
+                Left _  -> pure ()
+                Right _ -> assertFailure "compile: accepted"

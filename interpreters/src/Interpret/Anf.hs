@@ -1,0 +1,116 @@
+module Interpret.Anf ( runAnf
+                     ) where
+
+import Core.Expression  (Term (..))
+import Interpret.Common
+import Transform.Anf    (CExpr (..), NExpr (..), NFun (..), NModule (..))
+import TypeSystem.Types (renderName)
+
+import           Data.Map.Lazy           (Map)
+import qualified Data.Map.Lazy as M
+import qualified Data.Set as S
+import           Data.String             (IsString)
+import           Data.String.Interpolate (i)
+
+runAnf :: (Ord s, IsString s, Show s) => NModule t s -> Eval s (Value s)
+runAnf (NModule fs) =
+    case M.lookup "main" funs of
+        Nothing -> failWith "no main"
+        Just f  -> call funs f [] []
+    where
+    funs = M.fromList [ (n, f) | f@(NFun n _ _ _ _) <- fs ]
+
+type Funs t s = Map s (NFun t s)
+
+call :: (Ord s, IsString s, Show s)
+     => Funs t s -> NFun t s -> [Value s] -> [Value s] -> Eval s (Value s)
+call funs (NFun n _ fvs ps body) captured args
+
+    | length captured /= S.size fvs =
+        failWith [i|#{renderName n} captures #{S.size fvs} variables, given #{length captured}|]
+
+    | length args /= length ps =
+        failWith [i|#{renderName n} takes #{length ps} arguments, given #{length args}|]
+
+    | otherwise =
+        evalN funs (M.fromList (zip (S.toList fvs) captured <> zip ps args)) body
+
+evalN :: (Ord s, IsString s, Show s)
+      => Funs t s -> Env s -> NExpr t s -> Eval s (Value s)
+evalN funs = go
+
+    where
+    go env = \case
+
+        AExpr a -> atom funs env a
+
+        CExpr c -> evalC funs env c
+
+        NLet _ n e body -> do
+            v <- go env e
+            v `seq` go (M.insert n v env) body
+
+        NLetRec bs body -> do
+            env' <- bindRec env [ (n, \e -> go e x) | (_, n, x) <- bs ]
+            go env' body
+
+evalC :: (Ord s, IsString s, Show s)
+      => Funs t s -> Env s -> CExpr t s -> Eval s (Value s)
+evalC funs env = \case
+
+    CApp _ (Var _ f) xs | Just fun <- global f -> do
+        xs' <- traverse (atom funs env) xs
+        call funs fun [] xs'
+
+    CApp _ f xs -> do
+        f'  <- atom funs env f
+        xs' <- traverse (atom funs env) xs
+        applyExact f' xs'
+
+    CMkClo _ fvs f ->
+        case M.lookup f funs of
+            Nothing  -> failWith [i|mkclo of unknown function #{renderName f}|]
+            Just fun -> do
+                captured <- traverse (lookupVar env) (S.toList fvs)
+                pure (closure funs fun captured)
+
+    CDataCon _ c xs ->
+        VData c <$> traverse (atom funs env) xs
+
+    CCase _ scrut alts -> do
+        v            <- atom funs env scrut
+        (env', body) <- firstMatch env v alts
+        evalN funs env' body
+
+    CBinOp _ op a b -> do
+        a' <- atom funs env a
+        b' <- atom funs env b
+        evalOp op a' b'
+
+    where
+    global f
+        | M.member f env = Nothing
+        | otherwise      = M.lookup f funs
+
+atom :: (Ord s, IsString s, Show s)
+     => Funs t s -> Env s -> Term t s -> Eval s (Value s)
+atom funs env = \case
+
+    LitInt n    -> pure (VInt n)
+    LitString s -> pure (VString s)
+
+    Var _ v
+        | Just x <- M.lookup v env -> pure x
+        | Just fun@(NFun _ _ fvs ps _) <- M.lookup v funs ->
+            case () of
+                _ | not (S.null fvs) ->
+                      failWith [i|closure code #{renderName v} referenced without mkclo|]
+                  | null ps   -> call funs fun [] []
+                  | otherwise -> pure (closure funs fun [])
+        | otherwise ->
+            failWith [i|unbound variable #{renderName v}|]
+
+closure :: (Ord s, IsString s, Show s)
+        => Funs t s -> NFun t s -> [Value s] -> Value s
+closure funs fun@(NFun _ _ _ ps _) captured =
+    VFun (length ps) (call funs fun captured)

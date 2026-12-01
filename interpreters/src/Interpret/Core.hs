@@ -1,0 +1,94 @@
+module Interpret.Core ( runCore
+                      , evalCore
+                      ) where
+
+import Core.Expression  (Expr (..), Op (..), Term (..))
+import Core.Module      (Fun (..), Module (..))
+import Interpret.Common
+import TypeSystem.Types (DataDefn (..), DCon (..), Type, renderName)
+
+import           Data.Map.Lazy           (Map)
+import qualified Data.Map.Lazy as M
+import           Data.String             (IsString)
+import           Data.String.Interpolate (i)
+
+runCore :: (Ord s, IsString s, Show s) => Module (Expr (Type s) s) s -> Eval s (Value s)
+runCore md = do
+    globals <- evalCore md
+    lookupVar globals "main"
+
+evalCore :: (Ord s, IsString s, Show s) => Module (Expr (Type s) s) s -> Eval s (Env s)
+evalCore md =
+    bindRec M.empty [ (n, \g -> eval arities g e) | Fun n e <- getFunDefns md ]
+    where
+    arities = M.fromList [ (c, length ts)
+                         | DataDefn _ _ cs <- getDataDefns md
+                         , DCon c ts       <- cs ]
+
+eval :: (Ord s, IsString s, Show s)
+     => Map s Int
+     -> Env s
+     -> Expr t s
+     -> Eval s (Value s)
+eval arities = go
+
+    where
+    go env = \case
+
+        Term (Var _ v)     -> lookupVar env v
+        Term (LitInt n)    -> pure (VInt n)
+        Term (LitString s) -> pure (VString s)
+
+        App _ f xs -> do
+            f'  <- go env f
+            xs' <- traverse (go env) xs
+            applyPartial f' xs'
+
+        Lam _ [] body ->
+            go env body
+
+        Lam _ ps body ->
+            pure . VFun (length ps) $ \args ->
+                go (M.union (M.fromList (zip ps args)) env) body
+
+        Let bs body -> do
+            env' <- bindRec env [ (n, \e -> go e x) | (_, n, x) <- bs ]
+            go env' body
+
+        DataCon _ c xs -> do
+            xs' <- traverse (go env) xs
+            let have = length xs'
+            case M.lookup c arities of
+                Just n | have < n ->
+                    pure . VFun (n - have) $ \rest -> pure (VData c (xs' <> rest))
+                Just n | have > n ->
+                    failWith [i|constructor #{renderName c} takes #{n} fields, given #{have}|]
+                _ ->
+                    pure (VData c xs')
+
+        Case _ scrut alts -> do
+            v           <- go env scrut
+            (env', body) <- firstMatch env v alts
+            go env' body
+
+        BinOp _ And a b -> do
+            a' <- asBool =<< go env a
+            if a' then go env b else pure (vBool False)
+
+        BinOp _ Or a b -> do
+            a' <- asBool =<< go env a
+            if a' then pure (vBool True) else go env b
+
+        BinOp _ op a b -> do
+            a' <- go env a
+            b' <- go env b
+            evalOp op a' b'
+
+applyPartial :: (IsString s, Show s) => Value s -> [Value s] -> Eval s (Value s)
+applyPartial f []   = pure f
+applyPartial f args =
+    case f of
+        VFun n k | length args < n ->
+            pure . VFun (n - length args) $ \rest -> k (args <> rest)
+        _ ->
+            applyExact f args

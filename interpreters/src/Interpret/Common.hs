@@ -1,0 +1,142 @@
+module Interpret.Common ( Env
+                        , Eval
+                        , Value (..)
+                        , applyExact
+                        , asBool
+                        , bindRec
+                        , evalOp
+                        , failWith
+                        , firstMatch
+                        , lookupVar
+                        , match
+                        , renderValue
+                        , vBool
+                        ) where
+
+import Core.Expression  (Op (..), Pattern (..))
+import TypeSystem.Types (renderName)
+
+import           Data.Map.Lazy           (Map)
+import qualified Data.Map.Lazy as M
+import           Data.String             (IsString (..))
+import           Data.String.Interpolate (i)
+
+type Eval s = Either s
+
+type Env s = Map s (Value s)
+
+data Value s
+    = VInt !Int
+    | VString !s
+    | VData !s [Value s]
+    | VFun !Int ([Value s] -> Eval s (Value s))
+
+failWith :: IsString s => String -> Eval s a
+failWith = Left . fromString
+
+renderValue :: Show s => Value s -> String
+renderValue = go False
+    where
+    go p (VInt n)        = parensIf (p && n < 0) (show n)
+    go _ (VString s)     = show s
+    go _ (VData c [])    = renderName c
+    go p (VData c xs)    = parensIf p (unwords (renderName c : map (go True) xs))
+    go _ (VFun n _)      = [i|<function/#{n}>|]
+
+    parensIf :: Bool -> String -> String
+    parensIf True  s = [i|(#{s})|]
+    parensIf False s = s
+
+vBool :: IsString s => Bool -> Value s
+vBool b = VData (if b then "True" else "False") []
+
+asBool :: (Eq s, IsString s, Show s) => Value s -> Eval s Bool
+asBool = \case
+    VData c [] | c == "True"  -> pure True
+               | c == "False" -> pure False
+    v -> failWith [i|expected a Bool, got #{renderValue v}|]
+
+lookupVar :: (Ord s, IsString s, Show s) => Env s -> s -> Eval s (Value s)
+lookupVar env v =
+    maybe (failWith [i|unbound variable #{renderName v}|]) pure (M.lookup v env)
+
+applyExact :: (IsString s, Show s) => Value s -> [Value s] -> Eval s (Value s)
+applyExact f args =
+    case f of
+        VFun n k
+            | n == length args -> k args
+            | otherwise        -> failWith [i|function of arity #{n} called with #{length args} arguments|]
+        v -> failWith [i|called a non-function: #{renderValue v}|]
+
+bindRec :: (Ord s, Show s)
+        => Env s
+        -> [(s, Env s -> Eval s (Value s))]
+        -> Eval s (Env s)
+bindRec env bs = env' <$ sequence_ results
+    where
+    results = [ f env' | (_, f) <- bs ]
+    env'    = M.union (M.fromList (zipWith bound bs results)) env
+    bound (n, _) r = (n, either (const (failedRec n)) id r)
+    failedRec n = error [i|Interpret.Common.bindRec: recursive binding #{renderName n} was used, but failed|]
+
+evalOp :: (Ord s, IsString s, Show s) => Op -> Value s -> Value s -> Eval s (Value s)
+evalOp op a b =
+
+    case (op, a, b) of
+
+        (Plus,  VInt x, VInt y) -> pure $ VInt (x + y)
+        (Minus, VInt x, VInt y) -> pure $ VInt (x - y)
+        (Times, VInt x, VInt y) -> pure $ VInt (x * y)
+        (Div,   VInt _, VInt 0) -> failWith "division by zero"
+        (Div,   VInt x, VInt y) -> pure $ VInt (x `div` y)
+
+        (Equals,    _, _) -> vBool <$> valueEq a b
+        (NotEquals, _, _) -> vBool . not <$> valueEq a b
+
+        (Lt,   _, _) -> vBool . (== LT) <$> cmp
+        (LtEq, _, _) -> vBool . (/= GT) <$> cmp
+        (Gt,   _, _) -> vBool . (== GT) <$> cmp
+        (GtEq, _, _) -> vBool . (/= LT) <$> cmp
+
+        (And, _, _) -> vBool <$> ((&&) <$> asBool a <*> asBool b)
+        (Or,  _, _) -> vBool <$> ((||) <$> asBool a <*> asBool b)
+
+        _ -> bad
+
+    where
+    cmp = case (a, b) of
+        (VInt x,    VInt y)    -> pure (compare x y)
+        (VString x, VString y) -> pure (compare x y)
+        _                      -> bad
+
+    bad = failWith [i|bad operands for #{show op}: #{renderValue a}, #{renderValue b}|]
+
+valueEq :: (Eq s, IsString s, Show s) => Value s -> Value s -> Eval s Bool
+valueEq a b =
+    case (a, b) of
+        (VInt x,    VInt y)    -> pure (x == y)
+        (VString x, VString y) -> pure (x == y)
+        (VData c xs, VData d ys)
+            | c /= d || length xs /= length ys -> pure False
+            | otherwise -> and <$> sequence (zipWith valueEq xs ys)
+        _ -> failWith [i|can't compare #{renderValue a} with #{renderValue b}|]
+
+match :: Eq s => Pattern s -> Value s -> Maybe [(s, Value s)]
+match pat v =
+    case (pat, v) of
+        (PWild,          _)        -> Just []
+        (PVar x,         _)        -> Just [(x, v)]
+        (PLitInt n,      VInt m)   | n == m -> Just []
+        (PDataCon c ps,  VData d xs)
+            | c == d && length ps == length xs ->
+                concat <$> sequence (zipWith match ps xs)
+        _ -> Nothing
+
+firstMatch :: (Ord s, IsString s, Show s)
+           => Env s -> Value s -> [(Pattern s, e)] -> Eval s (Env s, e)
+firstMatch env v = \case
+    [] -> failWith [i|no case alternative matches #{renderValue v}|]
+    (p, e) : alts ->
+        case match p v of
+            Just bs -> pure (M.union (M.fromList bs) env, e)
+            Nothing -> firstMatch env v alts
