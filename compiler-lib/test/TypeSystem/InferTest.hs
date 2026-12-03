@@ -2,9 +2,10 @@ module TypeSystem.InferTest ( tests ) where
 
 import Core.Expression
 import Core.Module
-import Library.Core           (withCore)
+import Loader                 (loadSource)
 import Parse.LexAndParse
 import Pipeline               (compile)
+import Support                (withPrelude)
 import TypeSystem.Common      (typeOf)
 import TypeSystem.InferModule
 import TypeSystem.Types
@@ -214,15 +215,17 @@ tests = testGroup "Infer"
         failsWith [("main", "if True then 1 else False")] "Unification fail"
 
     , testCase "pipeline runs if-then-else" $
-        case compile =<< runModule "abs n = if n == 0 then 0 else n * 2\nmain = abs 3" of
-            Left err -> assertFailure (C8.unpack err)
-            Right _  -> pure ()
+        compiles "abs n = if n == 0 then 0 else n * 2\nmain = abs 3"
 
     , testCase "pipeline runs on a typed module, with Core in scope" $
-        case compile =<< runModule "id x = x\nmain = case id True of\n  True -> 1\n  False -> 2" of
+        compiles "id x = x\nmain = case id True of\n  True -> 1\n  False -> 2"
+    ]
+
+compiles :: ByteString -> Assertion
+compiles src =
+    fmap (>>= compile) (loadSource [] src) >>= \case
             Left err -> assertFailure (C8.unpack err)
             Right _  -> pure ()
-    ]
 
 listDefn :: DataDefn ByteString
 listDefn = DataDefn "List" ["a"]
@@ -230,7 +233,16 @@ listDefn = DataDefn "List" ["a"]
     , DCon "Cons" [TyVar "a", TyApp (TyCon "List") (TyVar "a")] ]
 
 parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule defs = withCore . Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+parseModule defs = Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+
+-- | Infers a module after merging Core into it.
+infer :: Module (Expr () ByteString) ByteString
+      -> IO (Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString))
+infer md = (>>= inferModule) <$> withPrelude md
+
+inferEither :: Either ByteString (Module (Expr () ByteString) ByteString)
+            -> IO (Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString))
+inferEither = either (pure . Left) infer
 
 typesTo :: [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
 typesTo defs expected =
@@ -240,13 +252,13 @@ typesTo defs expected =
 
 typesModuleTo :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> [(ByteString, String)] -> Assertion
 typesModuleTo dataDefns defs expected =
-    case inferModule (withCore (Module dataDefns [] [ Fun n e | (n, e) <- defs ])) of
+    infer (Module dataDefns [] [ Fun n e | (n, e) <- defs ]) >>= \case
         Left err -> assertFailure $ "type error: " <> C8.unpack err
         Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
 
 annotatesTo :: [(ByteString, ByteString)] -> ByteString -> Expr (Type ByteString) ByteString -> Assertion
 annotatesTo defs name expected =
-    case inferModule =<< parseModule defs of
+    inferEither (parseModule defs) >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md -> lookup name [ (n, e) | Fun n e <- getFunDefns md ] @?= Just expected
 
@@ -258,7 +270,7 @@ failsWith defs msg =
 
 failsModuleWith :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> String -> Assertion
 failsModuleWith dataDefns defs msg =
-    case inferModule (withCore (Module dataDefns [] [ Fun n e | (n, e) <- defs ])) of
+    infer (Module dataDefns [] [ Fun n e | (n, e) <- defs ]) >>= \case
         Left err | msg `isInfixOf` C8.unpack err -> pure ()
                  | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
         Right md -> assertFailure $ "expected a type error, got: "
@@ -274,20 +286,20 @@ signedModule sigs defs = do
 
 typesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
 typesSignedTo sigs defs expected =
-    case inferModule =<< signedModule sigs defs of
+    inferEither (signedModule sigs defs) >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
 
 annotatesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> ByteString
                   -> Expr (Type ByteString) ByteString -> Assertion
 annotatesSignedTo sigs defs name expected =
-    case inferModule =<< signedModule sigs defs of
+    inferEither (signedModule sigs defs) >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md -> lookup name [ (n, e) | Fun n e <- getFunDefns md ] @?= Just expected
 
 failsSignedWith :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> String -> Assertion
 failsSignedWith sigs defs msg =
-    case inferModule =<< signedModule sigs defs of
+    inferEither (signedModule sigs defs) >>= \case
         Left err | msg `isInfixOf` C8.unpack err -> pure ()
                  | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
         Right md -> assertFailure $ "expected a type error, got: "

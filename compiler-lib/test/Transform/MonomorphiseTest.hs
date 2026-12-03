@@ -2,8 +2,8 @@ module Transform.MonomorphiseTest ( tests ) where
 
 import Core.Expression
 import Core.Module
-import Library.Core              (withCore)
 import Parse.LexAndParse
+import Support                   (withPrelude)
 import Transform.Monomorphise
 import TypeSystem.Common         (mTypeOf)
 import TypeSystem.InferModule
@@ -67,20 +67,22 @@ tests = testGroup "Monomorphise"
     ]
 
 parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule defs = withCore . Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+parseModule defs = Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
 
-runMono :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr (MType ByteString) ByteString) ByteString)
-runMono defs = monomorphise =<< inferModule =<< parseModule defs
+runMono :: [(ByteString, ByteString)] -> IO (Either ByteString (Module (Expr (MType ByteString) ByteString) ByteString))
+runMono defs = case parseModule defs of
+    Left err -> pure (Left err)
+    Right md -> (\loaded -> monomorphise =<< inferModule =<< loaded) <$> withPrelude md
 
 monosTo :: [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
 monosTo defs expected =
-    case runMono defs of
+    runMono defs >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md -> [ (n, renderType (unMono (mTypeOf e))) | Fun n e <- getFunDefns md ] @?= expected
 
 refersTo :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 refersTo defs name expected =
-    case runMono defs of
+    runMono defs >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md ->
             let globals = S.fromList [ n | Fun n _ <- getFunDefns md ]

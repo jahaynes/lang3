@@ -5,15 +5,12 @@ import Interpret.Common          (Value, renderValue)
 import Interpret.Core            (runCore)
 import Core.Expression           (Expr)
 import Core.Module               (Module, ModuleName (..))
-import Library.Core              (withCore)
-import Loader                    (loadWith)
-import Parse.LexAndParse         (runModule)
+import Loader                    (fromDisk, libraryDir, loadSource, loadWith)
 import Pipeline                  (compile)
 import TypeSystem.InferModule (inferModule)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
-import           Data.Functor.Identity   (Identity, runIdentity)
 import           Data.String.Interpolate (i)
 
 import Test.Tasty       (defaultMain, testGroup)
@@ -118,7 +115,7 @@ main = defaultMain $ testGroup "interpreters"
         runsTo "g : Int -> (Int -> Int)\ng x = \\y. x + y\nmain = (g 1) 2" "3"
 
     , testCase "a program split across imported modules" $
-        case runIdentity (loadWith fetch "import Data.List\nimport Data.Maybe\nmain = sum (mapMaybe (\\x. if x > 1 then Just x else Nothing) (Cons 1 (Cons 2 (Cons 3 Nil))))") of
+        loadWith fetch "import Data.List\nimport Data.Maybe\nmain = sum (mapMaybe (\\x. if x > 1 then Just x else Nothing) (Cons 1 (Cons 2 (Cons 3 Nil))))" >>= \case
             Left err -> assertFailure [i|load: #{err}|]
             Right md -> runsModuleTo md "5"
 
@@ -141,15 +138,16 @@ main = defaultMain $ testGroup "interpreters"
         ]
     ]
 
-fetch :: ModuleName -> Identity (Either ByteString ByteString)
-fetch = pure . \case
-    ModuleName ["Data", "List"] -> Right $ C8.unlines
+-- | Data.List and Data.Maybe from memory; anything else (Core) from the library directory.
+fetch :: ModuleName -> IO (Either ByteString ByteString)
+fetch = \case
+    ModuleName ["Data", "List"] -> pure . Right $ C8.unlines
         [ "List a = Nil | Cons a (List a)"
         , "sum xs = case xs of"
         , "  Nil -> 0"
         , "  Cons y ys -> y + sum ys"
         ]
-    ModuleName ["Data", "Maybe"] -> Right $ C8.unlines
+    ModuleName ["Data", "Maybe"] -> pure . Right $ C8.unlines
         [ "import Data.List"
         , "Maybe a = Nothing | Just a"
         , "mapMaybe : (a -> Maybe b) -> List a -> List b"
@@ -159,17 +157,17 @@ fetch = pure . \case
         , "    Nothing -> mapMaybe f ys"
         , "    Just z -> Cons z (mapMaybe f ys)"
         ]
-    _ -> Left "no such module"
+    name -> libraryDir >>= \lib -> fromDisk [lib] name
 
 runsTo :: ByteString -> String -> Assertion
 runsTo src expected =
-    case runModule src of
-        Left err -> assertFailure [i|parse error: #{err}|]
+    loadSource [] src >>= \case
+        Left err -> assertFailure [i|load error: #{err}|]
         Right md -> runsModuleTo md expected
 
 runsModuleTo :: Module (Expr () ByteString) ByteString -> String -> Assertion
 runsModuleTo md expected = do
-    check "core" (inferModule (withCore md) >>= runCore)
+    check "core" (inferModule md >>= runCore)
     check "anf"  (compile md >>= runAnf)
     where
     check :: String -> Either ByteString (Value ByteString) -> Assertion
@@ -179,10 +177,10 @@ runsModuleTo md expected = do
 
 rejected :: ByteString -> Assertion
 rejected src =
-    case runModule src of
-        Left err -> assertFailure [i|parse error: #{err}|]
+    loadSource [] src >>= \case
+        Left err -> assertFailure [i|load error: #{err}|]
         Right md -> do
-            case inferModule (withCore md) of
+            case inferModule md of
                 Left _  -> pure ()
                 Right _ -> assertFailure "inference: accepted"
             case compile md of

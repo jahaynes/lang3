@@ -2,14 +2,13 @@ module LoaderTest (tests) where
 
 import Core.Expression   (Expr)
 import Core.Module
-import Loader            (loadWith, moduleFilePath)
+import Loader            (fromDisk, libraryDir, loadSource, loadWith, moduleFilePath)
 import Parse.LexAndParse (runModule, runModuleWithImports)
 import TypeSystem.Types  (DataDefn (..))
 
 import           Data.ByteString        (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.Functor.Identity  (runIdentity)
 import qualified Data.Map.Strict as M
 
 import Test.Tasty       (TestTree, testGroup)
@@ -49,9 +48,9 @@ tests = testGroup "Loader"
                   "import A\nimport B\nmain = a + b" ["c", "a", "b", "main"]
 
     , testCase "data definitions are merged" $
-        case load [("M", "Maybe a = Nothing | Just a")] "import M\nmain = Just 1" of
+        load [("M", "Maybe a = Nothing | Just a")] "import M\nmain = Just 1" >>= \case
             Left err -> assertFailure (C8.unpack err)
-            Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Maybe"]
+            Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool", "Maybe"]
 
     , testCase "missing module" $
         failsWith [] "import Nope\nmain = 1" "Nope"
@@ -70,14 +69,34 @@ tests = testGroup "Loader"
     , testCase "a constructor defined in two modules" $
         failsWith [("A", "X = C"), ("B", "Y = C")] "import A\nimport B\nmain = 1"
             "Constructor C is defined in both A and B"
+
+    , testGroup "the Core prelude"
+
+        [ testCase "is imported implicitly, from the library directory" $
+            loadSource [] "main = True" >>= \case
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool"]
+
+        , testCase "is loaded once, however many modules use it" $
+            load [("A", "a = True"), ("B", "import A\nb = a")] "import B\nmain = b" >>= \case
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool"]
+
+        , testCase "can also be imported explicitly" $
+            loadsFuns [] "import Core\nmain = False" ["main"]
+
+        , testCase "its names can't be redefined" $
+            failsWith [] "Bool = No | Yes\nmain = 1" "Type Bool is defined in both Core and <main>"
+        ]
     ]
 
-load :: [(ByteString, ByteString)] -> ByteString -> Either ByteString (Module (Expr () ByteString) ByteString)
-load mods = runIdentity . loadWith fetch
+load :: [(ByteString, ByteString)] -> ByteString -> IO (Either ByteString (Module (Expr () ByteString) ByteString))
+load mods src = do
+    lib <- libraryDir
+    let fetch name = maybe (fromDisk [lib] name) (pure . Right) (M.lookup name table)
+    loadWith fetch src
     where
-    table = M.fromList [ (ModuleName (C8.split '.' n), src) | (n, src) <- mods ]
-    fetch name = pure $ maybe (Left ("Module " <> renderModuleName name <> " not found")) Right
-                              (M.lookup name table)
+    table = M.fromList [ (ModuleName (C8.split '.' n), s) | (n, s) <- mods ]
 
 importsAre :: ByteString -> [ModuleName] -> Assertion
 importsAre src expected =
@@ -87,13 +106,13 @@ importsAre src expected =
 
 loadsFuns :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 loadsFuns mods src expected =
-    case load mods src of
+    load mods src >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md -> [ f | Fun f _ <- getFunDefns md ] @?= expected
 
 failsWith :: [(ByteString, ByteString)] -> ByteString -> ByteString -> Assertion
 failsWith mods src needle =
-    case load mods src of
+    load mods src >>= \case
         Left err | needle `BS.isInfixOf` err -> pure ()
                  | otherwise -> assertFailure $ "error " <> show err <> " doesn't mention " <> show needle
         Right _ -> assertFailure "expected an error"

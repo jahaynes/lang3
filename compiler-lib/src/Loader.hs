@@ -1,8 +1,12 @@
 module Loader ( Fetch
+              , fromDisk
+              , libraryDir
               , loadFile
+              , loadModule
               , loadSource
               , loadWith
               , moduleFilePath
+              , preludeName
               , sourceExtension
               ) where
 
@@ -10,6 +14,8 @@ import Core.Expression   (Expr)
 import Core.Module       (Fun (..), Module (..), ModuleName (..), renderModuleName)
 import Parse.LexAndParse (runModuleWithImports)
 import TypeSystem.Types  (DCon (..), DataDefn (..))
+
+import Paths_compiler_lib (getDataDir)
 
 import           Control.Monad              (foldM)
 import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
@@ -33,13 +39,21 @@ sourceExtension = "l3"
 moduleFilePath :: ModuleName -> FilePath
 moduleFilePath (ModuleName parts) = joinPath (map C8.unpack parts) <.> sourceExtension
 
+preludeName :: ModuleName
+preludeName = ModuleName ["Core"]
+
+libraryDir :: IO FilePath
+libraryDir = getDataDir
+
 loadFile :: [FilePath] -> FilePath -> IO (Either ByteString Src)
 loadFile roots path = do
     src <- BS.readFile path
     loadSource (roots <> [takeDirectory path]) src
 
 loadSource :: [FilePath] -> ByteString -> IO (Either ByteString Src)
-loadSource = loadWith . fromDisk
+loadSource roots src = do
+    lib <- libraryDir
+    loadWith (fromDisk (roots <> [lib])) src
 
 fromDisk :: [FilePath] -> Fetch IO
 fromDisk roots name = go roots
@@ -62,7 +76,11 @@ data Loaded =
 loadWith :: Monad m => Fetch m -> ByteString -> m (Either ByteString Src)
 loadWith fetch rootSrc = runExceptT $ do
     (imports, root) <- inModule "<main>" (liftE (runModuleWithImports rootSrc))
-    loaded          <- foldM (visit []) (Loaded S.empty []) imports
+    ExceptT (loadModule fetch imports root)
+
+loadModule :: Monad m => Fetch m -> [ModuleName] -> Src -> m (Either ByteString Src)
+loadModule fetch rootImports root = runExceptT $ do
+    loaded <- foldM (visit []) (Loaded S.empty []) (withPrelude Nothing rootImports)
     liftE . merge . reverse $ ("<main>", root) : order loaded
 
     where
@@ -76,12 +94,17 @@ loadWith fetch rootSrc = runExceptT $ do
             let label = renderModuleName name
             src             <- ExceptT (fetch name)
             (imports, md)   <- inModule label (liftE (runModuleWithImports src))
-            acc'            <- foldM (visit (name : stack)) acc imports
+            acc'            <- foldM (visit (name : stack)) acc (withPrelude (Just name) imports)
             pure acc' { done  = S.insert name (done acc')
                       , order = (label, md) : order acc'
                       }
 
-    inModule label (ExceptT m) = ExceptT $ either (\e -> Left ("In " <> label <> ": " <> e)) Right <$> m
+    withPrelude self imports
+        | self == Just preludeName || preludeName `elem` imports = imports
+        | otherwise                                             = preludeName : imports
+
+inModule :: Functor m => ByteString -> ExceptT ByteString m a -> ExceptT ByteString m a
+inModule label (ExceptT m) = ExceptT $ either (\e -> Left ("In " <> label <> ": " <> e)) Right <$> m
 
 liftE :: Monad m => Either e a -> ExceptT e m a
 liftE = ExceptT . pure
