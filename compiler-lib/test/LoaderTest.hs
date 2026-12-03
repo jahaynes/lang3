@@ -1,10 +1,10 @@
 module LoaderTest (tests) where
 
-import Core.Expression   (Expr)
+import Core.Expression   (Expr (..), Pattern (..), Term (..))
 import Core.Module
-import Loader            (fromDisk, libraryDir, loadSource, loadWith, moduleFilePath)
+import Loader            (fromDisk, libraryDir, loadPrelude, loadSource, loadWith, moduleFilePath)
 import Parse.LexAndParse (runModule, runModuleWithImports)
-import TypeSystem.Types  (DataDefn (..))
+import TypeSystem.Types  (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString        (ByteString)
 import qualified Data.ByteString as BS
@@ -38,19 +38,19 @@ tests = testGroup "Loader"
         moduleFilePath (ModuleName ["Data", "List"]) @?= "Data/List.l3"
 
     , testCase "imported definitions come first" $
-        loadsFuns [("A", "a = 1")] "import A\nmain = a" ["a", "main"]
+        loadsFuns [("A", "a = 1")] "import A\nmain = a" ["A.a", "Main.main"]
 
     , testCase "transitive imports, dependencies first" $
-        loadsFuns [("A", "import B\na = b"), ("B", "b = 1")] "import A\nmain = a" ["b", "a", "main"]
+        loadsFuns [("A", "import B\na = b"), ("B", "b = 1")] "import A\nmain = a" ["B.b", "A.a", "Main.main"]
 
     , testCase "a diamond loads the shared module once" $
         loadsFuns [ ("A", "import C\na = c"), ("B", "import C\nb = c"), ("C", "c = 1") ]
-                  "import A\nimport B\nmain = a + b" ["c", "a", "b", "main"]
+                  "import A\nimport B\nmain = a + b" ["C.c", "A.a", "B.b", "Main.main"]
 
     , testCase "data definitions are merged" $
         load [("M", "Maybe a = Nothing | Just a")] "import M\nmain = Just 1" >>= \case
             Left err -> assertFailure (C8.unpack err)
-            Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool", "Maybe"]
+            Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool", "M.Maybe"]
 
     , testCase "missing module" $
         failsWith [] "import Nope\nmain = 1" "Nope"
@@ -62,13 +62,74 @@ tests = testGroup "Loader"
     , testCase "parse error names the module" $
         failsWith [("A", "a = = 1")] "import A\nmain = a" "In A:"
 
-    , testCase "a function defined in two modules" $
-        failsWith [("A", "f = 1")] "import A\nf = 2\nmain = f"
-            "Function f is defined in both A and <main>"
+    , testGroup "names"
 
-    , testCase "a constructor defined in two modules" $
-        failsWith [("A", "X = C"), ("B", "Y = C")] "import A\nimport B\nmain = 1"
-            "Constructor C is defined in both A and B"
+        [ testCase "references are qualified with the defining module" $
+            mainIs [("A", "f x = x")] "import A\nmain = f 1"
+                (App () (var "A.f") [int 1])
+
+        , testCase "a module's own definitions are qualified too" $
+            loadsFuns [("A", "f = g\ng = 1")] "import A\nmain = f"
+                ["A.f", "A.g", "Main.main"]
+
+        , testCase "two modules can define the same function" $
+            loadsFuns [("A", "f = 1"), ("B", "f = 2")] "import A\nimport B\nmain = 1"
+                ["A.f", "B.f", "Main.main"]
+
+        , testCase "a module's own definition hides an import's" $
+            mainIs [("A", "f = 1")] "import A\nf = 2\nmain = f" (var "Main.f")
+
+        , testCase "a locally bound name hides a top-level one" $
+            mainIs [] "f = 1\nmain = \\f. let g = f in case g of\n  h -> h"
+                (Lam () ["f"] (Let [((), "g", var "f")] (Case () (var "g") [(PVar "h", var "h")])))
+
+        , testCase "a let is in scope in its own right-hand side" $
+            mainIs [] "go = 1\nmain = let go = \\n. go n in go"
+                (Let [((), "go", Lam () ["n"] (App () (var "go") [var "n"]))] (var "go"))
+
+        , testCase "constructors, types and patterns are qualified" $
+            load [("M", "Maybe a = Nothing | Just a")]
+                 "import M\nf : Maybe Int -> Int\nf m = case m of\n  Just n -> n\n  Nothing -> 0\nmain = f (Just 1)" >>= \case
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> do
+                    [ dcs | DataDefn "M.Maybe" _ dcs <- getDataDefns md ]
+                        @?= [[DCon "M.Nothing" [], DCon "M.Just" [TyVar "a"]]]
+                    getTypeSigs md
+                        @?= [TypeSig "Main.f" (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int"))]
+                    lookup "Main.f" [ (n, e) | Fun n e <- getFunDefns md ]
+                        @?= Just (Lam () ["m"] (Case () (var "m") [ (PDataCon "M.Just" [PVar "n"], var "n")
+                                                                  , (PDataCon "M.Nothing" [], int 0) ]))
+
+        , testCase "types and constructors are separate namespaces" $
+            loadsFuns [] "Pair a b = Pair a b\nmain = Pair 1 2" ["Main.main"]
+
+        , testCase "the prelude's names stay bare" $
+            mainIs [] "main = True" (DataCon () "True" [])
+
+        , testCase "a name not defined anywhere" $
+            failsWith [] "main = nope" "In <main>: Not in scope: function nope"
+
+        , testCase "a name defined by two imports is ambiguous where it's used" $
+            failsWith [("A", "X = C"), ("B", "Y = C")] "import A\nimport B\nmain = C"
+                "Ambiguous constructor C: it could be A.C or B.C"
+
+        , testCase "only direct imports are in scope" $
+            failsWith [("A", "import B\na = b"), ("B", "b = 1")] "import A\nmain = b"
+                "Not in scope: function b"
+
+        , testCase "errors name the module they're in" $
+            failsWith [("A", "a = nope")] "import A\nmain = a" "In A: Not in scope: function nope"
+
+        , testCase "Main can't be imported" $
+            failsWith [("A", "import Main\na = 1")] "import A\nmain = a" "Import cycle: <main> -> A -> <main>"
+
+        , testCase "if is a case on the prelude's Bool, even where True is redefined" $
+            load [] "T = True | False\nmain = if True then 1 else 2" >>= \case
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ]
+                    @?= Just (Case () (DataCon () "Main.True" [])
+                                 [ (PDataCon "True" [], int 1), (PDataCon "False" [], int 2) ])
+        ]
 
     , testGroup "the Core prelude"
 
@@ -83,10 +144,17 @@ tests = testGroup "Loader"
                 Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool"]
 
         , testCase "can also be imported explicitly" $
-            loadsFuns [] "import Core\nmain = False" ["main"]
+            loadsFuns [] "import Core\nmain = False" ["Main.main"]
 
-        , testCase "its names can't be redefined" $
-            failsWith [] "Bool = No | Yes\nmain = 1" "Type Bool is defined in both Core and <main>"
+        , testCase "its names can be redefined, and the module's own win" $
+            load [] "Bool = No | Yes\nmain = Yes" >>= \case
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool", "Main.Bool"]
+
+        , testCase "the prelude on its own" $
+            libraryDir >>= loadPrelude . fromDisk . pure >>= \case
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool"]
         ]
     ]
 
@@ -116,3 +184,15 @@ failsWith mods src needle =
         Left err | needle `BS.isInfixOf` err -> pure ()
                  | otherwise -> assertFailure $ "error " <> show err <> " doesn't mention " <> show needle
         Right _ -> assertFailure "expected an error"
+
+mainIs :: [(ByteString, ByteString)] -> ByteString -> Expr () ByteString -> Assertion
+mainIs mods src expected =
+    load mods src >>= \case
+        Left err -> assertFailure (C8.unpack err)
+        Right md -> lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ] @?= Just expected
+
+var :: ByteString -> Expr () ByteString
+var = Term . Var ()
+
+int :: Int -> Expr () ByteString
+int = Term . LitInt

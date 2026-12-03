@@ -166,4 +166,4 @@ int :: Int -> Expr () ByteString
 int = Term . LitInt
 
 ifThenElse :: Expr () ByteString -> Expr () ByteString -> Expr () ByteString -> Expr () ByteString
-ifThenElse c a b = Case () c [(PDataCon "True" [], a), (PDataCon "False" [], b)]
+ifThenElse c a b = Case () c [(PDataCon "Core.True" [], a), (PDataCon "Core.False" [], b)]

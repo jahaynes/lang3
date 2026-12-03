@@ -37,6 +37,7 @@ library
                       Pretty.Class
                       Pretty.Expression
                       Pretty.Module
+                      Rename
                       Transform.Class
                       Transform.Anf
                       Transform.ClosureConvert

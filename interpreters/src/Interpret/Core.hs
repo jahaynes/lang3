@@ -3,7 +3,7 @@ module Interpret.Core ( runCore
                       ) where
 
 import Core.Expression  (Expr (..), Op (..), Term (..))
-import Core.Module      (Fun (..), Module (..))
+import Core.Module      (Fun (..), Module (..), entryPoint)
 import Interpret.Common
 import TypeSystem.Types (DataDefn (..), DCon (..), Type, renderName)
 
@@ -15,7 +15,7 @@ import           Data.String.Interpolate (i)
 runCore :: (Ord s, IsString s, Show s) => Module (Expr (Type s) s) s -> Eval s (Value s)
 runCore md = do
     globals <- evalCore md
-    lookupVar globals "main"
+    lookupVar globals entryPoint
 
 evalCore :: (Ord s, IsString s, Show s) => Module (Expr (Type s) s) s -> Eval s (Env s)
 evalCore md =

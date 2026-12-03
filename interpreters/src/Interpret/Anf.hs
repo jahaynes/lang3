@@ -2,6 +2,7 @@ module Interpret.Anf ( runAnf
                      ) where
 
 import Core.Expression  (Term (..))
+import Core.Module      (entryPoint)
 import Interpret.Common
 import Transform.Anf    (CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (renderName)
@@ -15,7 +16,7 @@ import           Data.String.Interpolate (i)
 
 runAnf :: (Ord s, IsString s, Show s) => NModule t s -> Eval s (Value s)
 runAnf (NModule fs) =
-    case M.lookup "main" funs of
+    case M.lookup entryPoint funs of
         Nothing -> failWith "no main"
         Just f  -> call funs f M.empty []
     where

@@ -163,8 +163,8 @@ parseIf = do
     c <- token TIf   *> parseExpr
     a <- token TThen *> parseExpr
     b <- token TElse *> parseExpr
-    pure $ Case () c [ (PDataCon "True"  [], a)
-                     , (PDataCon "False" [], b) ]
+    pure $ Case () c [ (PDataCon "Core.True"  [], a)
+                     , (PDataCon "Core.False" [], b) ]
 
 parseLambda :: Parser ParseState (Expr () ByteString)
 parseLambda = do

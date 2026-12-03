@@ -79,7 +79,7 @@ main = defaultMain $ testGroup "interpreters"
             , "  Nil -> Nil"
             , "  Cons y ys -> Cons (f y) (map f ys)"
             , "main = map Just (Cons 1 (Cons 2 Nil))"
-            ]) "Cons (Just 1) (Cons (Just 2) Nil)"
+            ]) "Main.Cons (Main.Just 1) (Main.Cons (Main.Just 2) Main.Nil)"
 
     , testCase "map with a partially applied constructor" $
         runsTo (C8.unlines
@@ -90,13 +90,13 @@ main = defaultMain $ testGroup "interpreters"
             , "  Nil -> Nil"
             , "  Cons y ys -> Cons (f y) (map f ys)"
             , "main = map (Pair 0) (Cons 1 (Cons 2 Nil))"
-            ]) "Cons (Pair 0 1) (Cons (Pair 0 2) Nil)"
+            ]) "Main.Cons (Main.Pair 0 1) (Main.Cons (Main.Pair 0 2) Main.Nil)"
 
     , testCase "a constructor bound to a name, then called" $
-        runsTo "Pair a b = Pair a b\nmain = let p = Pair 1 in p 2" "Pair 1 2"
+        runsTo "Pair a b = Pair a b\nmain = let p = Pair 1 in p 2" "Main.Pair 1 2"
 
     , testCase "a partially applied constructor, called" $
-        runsTo "Pair a b = Pair a b\nmain = (Pair 1) 2" "Pair 1 2"
+        runsTo "Pair a b = Pair a b\nmain = (Pair 1) 2" "Main.Pair 1 2"
 
     , testCase "nested patterns and literals" $
         runsTo (C8.unlines

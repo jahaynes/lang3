@@ -91,7 +91,7 @@ tests = testGroup "Infer"
         failsWith [("main", "1 2")] "not a function"
 
     , testCase "unbound variable is rejected" $
-        failsWith [("main", "f 1")] "unbound variable: f"
+        failsWith [("main", "f 1")] "Not in scope: function f"
 
     , testCase "unknown arity is rejected" $
         failsWith [("main", "\\f. f 1")] "ambiguous arity"
@@ -203,7 +203,7 @@ tests = testGroup "Infer"
         failsSignedWith [("main", "Int"), ("main", "Int")] [("main", "1")] "duplicate type signature"
 
     , testCase "a signature's type constructors must exist" $
-        failsSignedWith [("main", "Foo")] [("main", "1")] "unknown type Foo"
+        failsSignedWith [("main", "Foo")] [("main", "1")] "Not in scope: type Foo"
 
     , testCase "if-then-else gives its branches' type" $
         typesTo [("f", "\\x. if x == 0 then x else x + 1")] [("f", "Int -> Int")]
