@@ -151,7 +151,42 @@ tests = testGroup "Parse.Expression"
     , testCase "a constructor in argument position is nullary" $
         parsesTo "f Nil 1"
             (App () (var "f") [DataCon () "Nil" [], int 1])
+
+    , testGroup "qualified names"
+
+        [ testCase "a qualified function" $
+            parsesTo "Data.List.map f xs"
+                (App () (var "Data.List.map") [var "f", var "xs"])
+
+        , testCase "a qualified constructor, applied" $
+            parsesTo "M.Just 1" (DataCon () "M.Just" [int 1])
+
+        , testCase "a qualified constructor in argument position" $
+            parsesTo "f A.B.Nil" (App () (var "f") [DataCon () "A.B.Nil" []])
+
+        , testCase "a qualified function before a minus is a subtraction" $
+            parsesTo "A.x - 1" (BinOp () Minus (var "A.x") (int 1))
+
+        , testCase "a lambda's dot isn't a qualifier" $ do
+            parsesTo "\\x.x" (Lam () ["x"] (var "x"))
+            parsesTo "\\x.M.f x" (Lam () ["x"] (App () (var "M.f") [var "x"]))
+
+        , testCase "a qualified constructor in a pattern" $
+            parsesTo "case m of\n  M.Just y -> y\n  M.Nothing -> 0"
+                (Case () (var "m") [ (PDataCon "M.Just" [PVar "y"], var "y")
+                                   , (PDataCon "M.Nothing" [], int 0) ])
+
+        , testCase "a qualified name can't be bound" $ do
+            rejects "\\M.x. 1"
+            rejects "let M.x = 1 in 2"
+        ]
     ]
+
+rejects :: ByteString -> Assertion
+rejects src =
+    case runUntypedExpr src of
+        Left _  -> pure ()
+        Right e -> assertFailure $ "expected a parse error, got " <> show e
 
 parsesTo :: ByteString -> Expr () ByteString -> Assertion
 parsesTo src expected =

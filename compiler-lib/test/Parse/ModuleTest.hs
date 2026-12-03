@@ -35,6 +35,21 @@ tests = testGroup "Parse.Module"
             , Fun "h" (int 1)
             ]
 
+    , testCase "a signature can name a qualified type" $
+        typeSigsAre "f : M.Maybe Int -> Data.List.List a"
+            [TypeSig "f" (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")]
+                                (TyApp (TyCon "Data.List.List") (TyVar "a")))]
+
+    , testCase "spaces around the dot don't make a qualified name" $
+        case runModule "main = M . f" of
+            Left _  -> pure ()
+            Right r -> assertFailure $ "expected a parse error, got " <> show r
+
+    , testCase "a definition's name can't be qualified" $
+        case runModule "M.f = 1" of
+            Left _  -> pure ()
+            Right r -> assertFailure $ "expected a parse error, got " <> show r
+
     , testCase "data definition" $
         dataDefnsAre "List a = Nil | Cons a (List a)"
             [DataDefn "List" ["a"]

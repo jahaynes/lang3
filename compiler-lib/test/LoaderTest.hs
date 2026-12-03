@@ -1,6 +1,6 @@
 module LoaderTest (tests) where
 
-import Core.Expression   (Expr (..), Pattern (..), Term (..))
+import Core.Expression   (Expr (..), Op (..), Pattern (..), Term (..))
 import Core.Module
 import Loader            (fromDisk, libraryDir, loadPrelude, loadSource, loadWith, moduleFilePath)
 import Parse.LexAndParse (runModule, runModuleWithImports)
@@ -122,6 +122,50 @@ tests = testGroup "Loader"
 
         , testCase "Main can't be imported" $
             failsWith [("A", "import Main\na = 1")] "import A\nmain = a" "Import cycle: <main> -> A -> <main>"
+
+        , testGroup "written qualified"
+
+            [ testCase "a function" $
+                mainIs [("Data.List", "length = 1")] "import Data.List\nlength = 2\nmain = Data.List.length + length"
+                    (BinOp () Plus (var "Data.List.length") (var "Main.length"))
+
+            , testCase "picks between two imports" $
+                mainIs [("A", "X = C"), ("B", "Y = C")] "import A\nimport B\nmain = B.C"
+                    (DataCon () "B.C" [])
+
+            , testCase "in a pattern and a signature" $
+                load [("M", "Maybe a = Nothing | Just a")]
+                     "import M\nf : M.Maybe Int -> Int\nf m = case m of\n  M.Just n -> n\n  M.Nothing -> 0\nmain = f (M.Just 1)" >>= \case
+                    Left err -> assertFailure (C8.unpack err)
+                    Right md -> do
+                        getTypeSigs md
+                            @?= [TypeSig "Main.f" (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int"))]
+                        lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ]
+                            @?= Just (App () (var "Main.f") [DataCon () "M.Just" [int 1]])
+
+            , testCase "the module's own names" $
+                mainIs [] "f = 1\nmain = Main.f" (var "Main.f")
+
+            , testCase "the prelude's names, which stay bare" $
+                mainIs [] "main = Core.True" (DataCon () "True" [])
+
+            , testCase "a local doesn't hide a qualified name" $
+                mainIs [("A", "x = 1")] "import A\nmain = \\x. A.x"
+                    (Lam () ["x"] (var "A.x"))
+
+            , testCase "a module that isn't imported" $
+                failsWith [("A", "x = 1")] "main = A.x" "Module A is not imported, in A.x"
+
+            , testCase "only direct imports, even qualified" $
+                failsWith [("A", "import B\na = 1"), ("B", "b = 1")] "import A\nmain = B.b"
+                    "Module B is not imported, in B.b"
+
+            , testCase "a name the module doesn't define" $
+                failsWith [("A", "x = 1")] "import A\nmain = A.y" "A does not define function y"
+
+            , testCase "namespaces still apply" $
+                failsWith [("A", "T = C")] "import A\nmain = A.T" "A does not define constructor T"
+            ]
 
         , testCase "if is a case on the prelude's Bool, even where True is redefined" $
             load [] "T = True | False\nmain = if True then 1 else 2" >>= \case

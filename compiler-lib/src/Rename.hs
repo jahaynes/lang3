@@ -131,7 +131,7 @@ renameExpr env = go
 
         Lam t vs body -> Lam t vs <$> go (locals <> S.fromList vs) body
 
-       Let bs body -> do
+        Let bs body -> do
             let locals' = locals <> S.fromList [ n | (_, n, _) <- bs ]
             bs' <- traverse (\(t, n, e) -> (\e' -> (t, n, e')) <$> go locals' e) bs
             Let bs' <$> go locals' body

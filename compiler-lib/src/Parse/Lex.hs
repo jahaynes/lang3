@@ -42,6 +42,8 @@ parseToken = keyword
          <|> litInt
          <|> (TLitString <$> litString)
          <|> variable
+         <|> qualifiedVariable
+         <|> qualifiedConstructor
          <|> constructor
 
     where
@@ -89,6 +91,12 @@ parseToken = keyword
 
     constructor :: Parser LexState Token
     constructor = TUpperStart <$> upperStart
+
+    qualifiedVariable :: Parser LexState Token
+    qualifiedVariable = TQualLower <$> qualified lowerStart
+
+    qualifiedConstructor :: Parser LexState Token
+    qualifiedConstructor = TQualUpper <$> qualified upperStart
 
 nextPositionedToken :: Parser LexState (Int, Token)
 nextPositionedToken = do
@@ -139,12 +147,14 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TRParen         = TMinus
         f (TLitInt _)     = TMinus
         f (TLowerStart _) = TMinus
+        f (TQualLower _)  = TMinus
 
         f TImport         = TAmbiguous
         f TLet            = TAmbiguous
         f TLambda         = TAmbiguous
         f (TLitString _)  = TAmbiguous
         f (TUpperStart _) = TAmbiguous
+        f (TQualUpper _)  = TAmbiguous
         f TPipe           = TAmbiguous
         f TColon          = TAmbiguous
         f TAmbiguous      = TAmbiguous
@@ -231,6 +241,9 @@ litString = Parser f
                     34 -> Right i
                     _  -> findEnd (i+1) j False
 
+
+qualified :: Parser LexState ByteString -> Parser LexState ByteString
+qualified name = (\m n -> m <> "." <> n) <$> upperStart <* string "." <*> (qualified name <|> name)
 
 lowerStart :: Parser LexState ByteString
 lowerStart = alphaNumStartWith isLower

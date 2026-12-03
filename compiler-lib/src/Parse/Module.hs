@@ -13,6 +13,7 @@ import Parse.Token
 import TypeSystem.Types
 
 import           Data.ByteString (ByteString)
+import qualified Data.ByteString.Char8 as C8
 import qualified Data.IntSet as IS
 import qualified Data.Vector as V
 import           Data.Vector     ((!?))
@@ -35,10 +36,11 @@ parseImports = V.toList <$> many parseImport
 
     where
     parseImport = do
-        _     <- atLineStart (token TImport)
-        first <- notAtLineStart parseUpperStart
-        rest  <- notAtLineStarts (notAtLineStart (token TDot) *> notAtLineStart parseUpperStart)
-        pure $ ModuleName (first : rest)
+        _ <- atLineStart (token TImport)
+        notAtLineStart . parseSatisfy "module name" $ \case
+            TUpperStart x -> Just (ModuleName [x])
+            TQualUpper x  -> Just (ModuleName (C8.split '.' x))
+            _             -> Nothing
 
 parseDefn :: Parser ParseState (ModuleElement ByteString)
 parseDefn = atLineStart $ (ModuleDataDefn <$> parseDataDefn)
@@ -92,7 +94,7 @@ parseAppliedType = do
 parseAtomicType :: Parser ParseState (Type ByteString)
 parseAtomicType = notAtLineStart $
         (TyVar <$> parseLowerStart)
-    <|> (TyCon <$> parseUpperStart)
+    <|> (TyCon <$> parseConName)
     <|> (token TLParen *> parseType <* token TRParen)
 
 atLineStart :: Parser ParseState a -> Parser ParseState a

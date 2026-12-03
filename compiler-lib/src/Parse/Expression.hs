@@ -1,7 +1,9 @@
 module Parse.Expression ( parseExpr
+                        , parseConName
                         , parseLowerStart
                         , parseSatisfy
                         , parseUpperStart
+                        , parseVarName
                         , token
                         ) where
 
@@ -123,14 +125,14 @@ parsePattern :: Parser ParseState (Pattern ByteString)
 parsePattern = conApp <|> parseAtomicPattern
     where
     conApp = do
-        c  <- parseUpperStart
+        c  <- parseConName
         ps <- many parseAtomicPattern
         pure $ PDataCon c (toList ps)
 
 parseAtomicPattern :: Parser ParseState (Pattern ByteString)
 parseAtomicPattern = wild
                  <|> (PVar <$> parseLowerStart)
-                 <|> (PDataCon <$> parseUpperStart <*> pure [])
+                 <|> (PDataCon <$> parseConName <*> pure [])
                  <|> literal
                  <|> (token TLParen *> parsePattern <* token TRParen)
     where
@@ -208,10 +210,10 @@ parseLiteral = Term <$> parseLitString
             f       _ = Nothing
 
 parseVariable :: Parser ParseState (Expr () ByteString)
-parseVariable = Term . Var () <$> parseLowerStart
+parseVariable = Term . Var () <$> parseVarName
 
 parseConstructor :: Parser ParseState (Expr () ByteString)
-parseConstructor = (\c -> DataCon () c []) <$> parseUpperStart
+parseConstructor = (\c -> DataCon () c []) <$> parseConName
 
 parseParen :: Parser ParseState (Expr () ByteString)
 parseParen = token TLParen *> parseExpr <* token TRParen
@@ -227,6 +229,18 @@ parseUpperStart = parseSatisfy "upperStart" f
     where
     f (TUpperStart x) = Just x
     f               _ = Nothing
+
+parseVarName :: Parser ParseState ByteString
+parseVarName = parseSatisfy "variable" $ \case
+    TLowerStart x -> Just x
+    TQualLower x  -> Just x
+    _             -> Nothing
+
+parseConName :: Parser ParseState ByteString
+parseConName = parseSatisfy "constructor" $ \case
+    TUpperStart x -> Just x
+    TQualUpper x  -> Just x
+    _             -> Nothing
 
 parseSatisfy :: ByteString
              -> (Token -> Maybe a)

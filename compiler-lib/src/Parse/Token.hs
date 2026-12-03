@@ -24,6 +24,9 @@ data Token = TImport
            | TLowerStart ByteString
            | TUpperStart ByteString
 
+           | TQualLower ByteString
+           | TQualUpper ByteString
+
            | TEqEq
            | TNotEq
            | TGt
