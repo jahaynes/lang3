@@ -46,15 +46,16 @@ parseToken = keyword
 
     where
     keyword :: Parser LexState Token
-    keyword = positioned TLet  (string "let"   <* notFollowedBy isAlphaNum)
-          <|> positioned TIn   (string "in"    <* notFollowedBy isAlphaNum)
-          <|> positioned TIf   (string "if"    <* notFollowedBy isAlphaNum)
-          <|> positioned TThen (string "then"  <* notFollowedBy isAlphaNum)
-          <|> positioned TElse (string "else"  <* notFollowedBy isAlphaNum)
-          <|> positioned TErr  (string "error" <* notFollowedBy isAlphaNum)
-          <|> positioned TCase (string "case"  <* notFollowedBy isAlphaNum)
-          <|> positioned TOf   (string "of"    <* notFollowedBy isAlphaNum)
-          <|> positioned TWild (string "_"     <* notFollowedBy isAlphaNum)
+    keyword = positioned TImport (string "import" <* notFollowedBy isAlphaNum)
+          <|> positioned TLet    (string "let"   <* notFollowedBy isAlphaNum)
+          <|> positioned TIn     (string "in"    <* notFollowedBy isAlphaNum)
+          <|> positioned TIf     (string "if"    <* notFollowedBy isAlphaNum)
+          <|> positioned TThen   (string "then"  <* notFollowedBy isAlphaNum)
+          <|> positioned TElse   (string "else"  <* notFollowedBy isAlphaNum)
+          <|> positioned TErr    (string "error" <* notFollowedBy isAlphaNum)
+          <|> positioned TCase   (string "case"  <* notFollowedBy isAlphaNum)
+          <|> positioned TOf     (string "of"    <* notFollowedBy isAlphaNum)
+          <|> positioned TWild   (string "_"     <* notFollowedBy isAlphaNum)
 
     operator :: Parser LexState Token
     operator = positioned TEqEq     (string "==")
@@ -139,6 +140,7 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f (TLitInt _)     = TMinus
         f (TLowerStart _) = TMinus
 
+        f TImport         = TAmbiguous
         f TLet            = TAmbiguous
         f TLambda         = TAmbiguous
         f (TLitString _)  = TAmbiguous

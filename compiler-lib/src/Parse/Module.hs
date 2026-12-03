@@ -1,6 +1,7 @@
 module Parse.Module ( parseDataDefn
                     , parseDefns
                     , parseFunDefn
+                    , parseImports
                     , parseTypeSig
                     ) where
 
@@ -28,6 +29,16 @@ parseDefns = go [] [] [] . V.toList <$> many parseDefn
     go dds tss fds (ModuleDataDefn dd:mes) = go (dd:dds) tss fds mes
     go dds tss fds (ModuleTypeSig ts:mes)  = go dds (ts:tss) fds mes
     go dds tss fds (ModuleFunDefn fd:mes)  = go dds tss (fd:fds) mes
+
+parseImports :: Parser ParseState [ModuleName]
+parseImports = V.toList <$> many parseImport
+
+    where
+    parseImport = do
+        _     <- atLineStart (token TImport)
+        first <- notAtLineStart parseUpperStart
+        rest  <- notAtLineStarts (notAtLineStart (token TDot) *> notAtLineStart parseUpperStart)
+        pure $ ModuleName (first : rest)
 
 parseDefn :: Parser ParseState (ModuleElement ByteString)
 parseDefn = atLineStart $ (ModuleDataDefn <$> parseDataDefn)

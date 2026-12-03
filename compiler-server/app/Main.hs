@@ -8,7 +8,7 @@ import Interpret.Anf           (runAnf)
 import Interpret.Common        (Value, renderValue)
 import Interpret.Core          (runCore)
 import Library.Core            (withCore)
-import Parse.LexAndParse       (runModule)
+import Loader                  (loadSource)
 import Pipeline                (compile)
 import Pretty.Class            (prettyAnf, prettyModule)
 import TypeSystem.InferModule  (inferModule)
@@ -62,9 +62,9 @@ type Api = "compile" :> ReqBody '[FormUrlEncoded] CompileReq :> Post '[HTML] Com
       :<|> "health"  :> Get '[PlainText] Text
       :<|> Raw
 
-server :: FilePath -> Server Api
-server staticDir = compileH
-              :<|> runH
+server :: FilePath -> FilePath -> Server Api
+server staticDir libDir = compileH libDir
+              :<|> runH libDir
               :<|> pure "ok"
               :<|> serveDirectoryWith (defaultWebAppSettings staticDir)
                        { ssIndices = [unsafeToPiece "index.html"] }
@@ -73,11 +73,13 @@ server staticDir = compileH
 -- The response replaces #output (the pretty-printed parse) and, out of band,
 -- #compiled (the result of the full Pipeline.compile). The interpreter panes
 -- are reset, since their results no longer match the source.
-compileH :: CompileReq -> Handler CompileResult
-compileH (CompileReq src) =
+-- Imports in the source are resolved against libDir.
+compileH :: FilePath -> CompileReq -> Handler CompileResult
+compileH libDir (CompileReq src) = do
+    loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
+    let (status, panes) = compilePanes loaded
     pure . addHeader status $ panes <> notRun
   where
-    (status, panes) = compilePanes (runModule (TE.encodeUtf8 src))
     notRun = pane "core" Skipped "not run: press Run" <> pane "anf" Skipped "not run: press Run"
 
 compilePanes :: Either ByteString (Module (Expr () ByteString) ByteString) -> (Text, Text)
@@ -89,10 +91,10 @@ compilePanes = \case
             Left err -> ("error", parsed <> pane "compiled" Failed (decode err))
             Right nm -> ("ok",    parsed <> pane "compiled" Succeeded (decode (prettyAnf nm)))
 
-runH :: CompileReq -> Handler RunResult
-runH (CompileReq src) = do
-    let parsed            = runModule (TE.encodeUtf8 src)
-        (status, panes)   = compilePanes parsed
+runH :: FilePath -> CompileReq -> Handler RunResult
+runH libDir (CompileReq src) = do
+    parsed <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
+    let (status, panes) = compilePanes parsed
     (core, anf) <- liftIO $ case parsed of
         Left _   -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed")
         Right md -> do
@@ -178,17 +180,19 @@ devCors = cors $ \req -> do
     dropScheme o   = maybe o id $  C8.stripPrefix "http://" o
                                <|> C8.stripPrefix "https://" o
 
--- Usage: compiler-server [PORT] [STATIC_DIR]
 main :: IO ()
 main = do
     args <- getArgs
-    let (port, staticDir) =
+    let (port, staticDir, libDir) =
             case args of
-                [p, d] -> (read p, d)
-                [p]    -> (read p, "frontend")
-                _      -> (8080, "frontend")
+                [p, d, l] -> (read p, d, l)
+                [p, d]    -> (read p, d, ".")
+                [p]       -> (read p, "frontend", ".")
+                _         -> (8080, "frontend", ".")
+    absLib <- makeAbsolute libDir
     absDir <- makeAbsolute staticDir
     found  <- doesFileExist (absDir <> "/index.html")
     unless found . die $ "No index.html in " <> absDir <> " (run from the repo root, or pass STATIC_DIR)"
     putStrLn $ "Serving " <> absDir <> " at http://localhost:" <> show port <> "/"
-    run port . devCors $ serve (Proxy :: Proxy Api) (server absDir)
+    putStrLn $ "Imports resolve under " <> absLib
+    run port . devCors $ serve (Proxy :: Proxy Api) (server absDir absLib)

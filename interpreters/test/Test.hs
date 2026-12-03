@@ -3,13 +3,17 @@ module Main (main) where
 import Interpret.Anf             (runAnf)
 import Interpret.Common          (Value, renderValue)
 import Interpret.Core            (runCore)
+import Core.Expression           (Expr)
+import Core.Module               (Module, ModuleName (..))
 import Library.Core              (withCore)
+import Loader                    (loadWith)
 import Parse.LexAndParse         (runModule)
 import Pipeline                  (compile)
 import TypeSystem.InferModule (inferModule)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.Functor.Identity   (Identity, runIdentity)
 import           Data.String.Interpolate (i)
 
 import Test.Tasty       (defaultMain, testGroup)
@@ -113,6 +117,11 @@ main = defaultMain $ testGroup "interpreters"
     , testCase "calling a returned function needs nested calls" $
         runsTo "g : Int -> (Int -> Int)\ng x = \\y. x + y\nmain = (g 1) 2" "3"
 
+    , testCase "a program split across imported modules" $
+        case runIdentity (loadWith fetch "import Data.List\nimport Data.Maybe\nmain = sum (mapMaybe (\\x. if x > 1 then Just x else Nothing) (Cons 1 (Cons 2 (Cons 3 Nil))))") of
+            Left err -> assertFailure [i|load: #{err}|]
+            Right md -> runsModuleTo md "5"
+
     , testGroup "too many arguments are rejected"
 
         [ testCase "to a function" $
@@ -132,13 +141,36 @@ main = defaultMain $ testGroup "interpreters"
         ]
     ]
 
+fetch :: ModuleName -> Identity (Either ByteString ByteString)
+fetch = pure . \case
+    ModuleName ["Data", "List"] -> Right $ C8.unlines
+        [ "List a = Nil | Cons a (List a)"
+        , "sum xs = case xs of"
+        , "  Nil -> 0"
+        , "  Cons y ys -> y + sum ys"
+        ]
+    ModuleName ["Data", "Maybe"] -> Right $ C8.unlines
+        [ "import Data.List"
+        , "Maybe a = Nothing | Just a"
+        , "mapMaybe : (a -> Maybe b) -> List a -> List b"
+        , "mapMaybe f xs = case xs of"
+        , "  Nil -> Nil"
+        , "  Cons y ys -> case f y of"
+        , "    Nothing -> mapMaybe f ys"
+        , "    Just z -> Cons z (mapMaybe f ys)"
+        ]
+    _ -> Left "no such module"
+
 runsTo :: ByteString -> String -> Assertion
 runsTo src expected =
     case runModule src of
         Left err -> assertFailure [i|parse error: #{err}|]
-        Right md -> do
-            check "core" (inferModule (withCore md) >>= runCore)
-            check "anf"  (compile md >>= runAnf)
+        Right md -> runsModuleTo md expected
+
+runsModuleTo :: Module (Expr () ByteString) ByteString -> String -> Assertion
+runsModuleTo md expected = do
+    check "core" (inferModule (withCore md) >>= runCore)
+    check "anf"  (compile md >>= runAnf)
     where
     check :: String -> Either ByteString (Value ByteString) -> Assertion
     check stage = \case

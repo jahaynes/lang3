@@ -1,5 +1,6 @@
 module Main (main) where
 
+import qualified LoaderTest
 import qualified Parse.ExpressionTest
 import qualified Parse.ModuleTest
 import qualified Pretty.AnfTest
@@ -16,6 +17,7 @@ main :: IO ()
 main = defaultMain $ testGroup "compiler-lib"
     [ Parse.ExpressionTest.tests
     , Parse.ModuleTest.tests
+    , LoaderTest.tests
     , TypeSystem.InferTest.tests
     , Transform.MonomorphiseTest.tests
     , Transform.EtaSaturateTest.tests

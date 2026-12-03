@@ -4,23 +4,21 @@ import Interpret.Anf             (runAnf)
 import Interpret.Common          (Value, renderValue)
 import Interpret.Core            (runCore)
 import Library.Core              (withCore)
-import Parse.LexAndParse         (runModule)
+import Loader                    (loadFile)
 import Pipeline                  (compile)
 import TypeSystem.InferModule (inferModule)
 
 import           Data.ByteString         (ByteString)
-import qualified Data.ByteString.Char8 as C8
 import           Data.String.Interpolate (i)
 import           System.Environment      (getArgs)
 import           System.Exit             (exitFailure)
 import           System.IO               (hPutStrLn, stderr)
 
 main :: IO ()
-main = getArgs >>= \case
+main = getArgs >>= parseArgs [] >>= \case
 
-    [path] -> do
-        src <- C8.readFile path
-        md    <- orDie "parse" (runModule src)
+    Just (roots, path) -> do
+        md    <- orDie "load"  =<< loadFile roots path
         typed <- orDie "type"  (inferModule (withCore md))
 
         let core = runCore typed
@@ -33,9 +31,15 @@ main = getArgs >>= \case
             then pure ()
             else hPutStrLn stderr "interpreters disagree" >> exitFailure
 
-    _ -> hPutStrLn stderr "usage: interpret FILE" >> exitFailure
+    Nothing -> hPutStrLn stderr "usage: interpret [-I DIR]... FILE" >> exitFailure
 
     where
+    parseArgs :: [FilePath] -> [String] -> IO (Maybe ([FilePath], FilePath))
+    parseArgs roots = \case
+        "-I" : dir : rest -> parseArgs (roots <> [dir]) rest
+        [path]            -> pure (Just (roots, path))
+        _                 -> pure Nothing
+
     showResult :: Either ByteString (Value ByteString) -> String
     showResult = either (\e -> [i|error: #{e}|]) renderValue
 

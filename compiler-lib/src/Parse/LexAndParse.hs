@@ -1,5 +1,6 @@
 module Parse.LexAndParse ( lexAndParseWith
                          , runModule
+                         , runModuleWithImports
                          , runUntypedExpr
                          ) where
 
@@ -28,7 +29,15 @@ runUntypedExpr input = do
 
 runModule :: ByteString -> Either ByteString (Module (Expr () ByteString) ByteString)
 runModule input = do
-    (tokens, eModule) <- lexAndParseWith parseDefns input
+    (imports, md) <- runModuleWithImports input
+    case imports of
+        []  -> pure md
+        n:_ -> Left $ "Cannot import " <> renderModuleName n <> " here: imports need a loader"
+
+runModuleWithImports :: ByteString
+                     -> Either ByteString ([ModuleName], Module (Expr () ByteString) ByteString)
+runModuleWithImports input = do
+    (tokens, eModule) <- lexAndParseWith ((,) <$> parseImports <*> parseDefns) input
     (parseState, md)  <- eModule
     if ps_pos parseState == length tokens
         then pure md
