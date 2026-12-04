@@ -1,5 +1,6 @@
 module Main (main) where
 
+import qualified LinkTest
 import qualified LoaderTest
 import qualified Parse.ExpressionTest
 import qualified Parse.ModuleTest
@@ -29,4 +30,5 @@ main = defaultMain $ testGroup "compiler-lib"
     , Transform.HoistTest.tests
     , Transform.AnfTest.tests
     , Pretty.AnfTest.tests
+    , LinkTest.tests
     ]

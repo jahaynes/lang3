@@ -2,7 +2,7 @@ module Transform.MonomorphiseProgramTest ( tests ) where
 
 import Core.Expression         (Expr)
 import Core.Module             (Fun (..), Module (..), ModuleName (..))
-import Loader                  (LoadedModule, fromDisk, libraryDir, loadProgramWith)
+import Loader                  (LoadedModule, fromDisk, libraryDir, loadWith)
 import Pipeline                (monomorphiseProgram)
 import Transform.Monomorphise  (linkSpecialisations)
 import TypeSystem.CheckProgram (CheckedModule (..), checkProgram)
@@ -73,7 +73,7 @@ load :: [(ByteString, ByteString)] -> ByteString -> IO [LoadedModule]
 load mods src = do
     lib <- libraryDir
     let fetch name = maybe (fromDisk [lib] name) (pure . Right) (M.lookup name table)
-    loadProgramWith fetch src >>= either (assertFailure . C8.unpack) pure
+    loadWith fetch src >>= either (assertFailure . C8.unpack) pure
     where
     table = M.fromList [ (ModuleName (C8.split '.' n), s) | (n, s) <- mods ]
 

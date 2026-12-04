@@ -1,0 +1,77 @@
+module LinkTest ( tests ) where
+
+import Core.Expression (Pattern (..), Term (..))
+import Link            (link, references)
+import Transform.Anf   (CExpr (..), NExpr (..), NFun (..), NModule (..))
+
+import           Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
+
+import Test.Tasty       (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+
+tests :: TestTree
+tests = testGroup "Link"
+
+    [ testCase "modules' functions are joined, in order" $
+        linksTo [[main_ (call "A.f")], [fun "A.f" [] (int 1)]] ["Main.main", "A.f"]
+
+    , testCase "identical copies of a function are kept once" $
+        linksTo [ [fun "A.f$Int" ["x"] (var "x"), main_ (call "A.f$Int")]
+                , [fun "A.f$Int" ["x"] (var "x")] ]
+                ["A.f$Int", "Main.main"]
+
+    , testCase "different definitions of one name are an error" $
+        failsWith [[fun "A.f" [] (int 1), main_ (int 0)], [fun "A.f" [] (int 2)]]
+            "two different definitions of A.f"
+
+    , testCase "a call to a function nothing defines is an error" $
+        failsWith [[main_ (call "A.g")]] "A.g, used by Main.main, is not defined"
+
+    , testCase "so is a closure over one" $
+        failsWith [[main_ (CExpr (CMkClo () M.empty "Main.main$0"))]] "Main.main$0, used by Main.main, is not defined"
+
+    , testCase "the entry point must be defined" $
+        failsWith [[fun "A.f" [] (int 1)]] "Main.main is not defined"
+
+    , testCase "parameters, captures, lets and pattern variables aren't references" $
+        references (NFun "f" () (S.fromList ["c"]) ["p"]
+            (NLet () "l" (var "p")
+                (NLetRec [((), "r", var "r")]
+                    (CExpr (CCase () (Var () "c")
+                        [ (PDataCon "Just" [PVar "v"], CExpr (CApp () (Var () "g") [Var () "v", Var () "l"]))
+                        , (PWild, CExpr (CMkClo () (M.fromList [("x", "r")]) "f$0")) ])))))
+            @?= S.fromList ["g", "f$0"]
+    ]
+
+type F = NFun () ByteString
+
+fun :: ByteString -> [ByteString] -> NExpr () ByteString -> F
+fun n ps = NFun n () S.empty ps
+
+main_ :: NExpr () ByteString -> F
+main_ = fun "Main.main" []
+
+var :: ByteString -> NExpr () ByteString
+var = AExpr . Var ()
+
+int :: Integer -> NExpr () ByteString
+int = AExpr . LitInt . fromInteger
+
+call :: ByteString -> NExpr () ByteString
+call f = CExpr (CApp () (Var () f) [])
+
+linksTo :: [[F]] -> [ByteString] -> Assertion
+linksTo ms expected =
+    case link (map NModule ms) of
+        Left err            -> assertFailure (show err)
+        Right (NModule fs)  -> [ n | NFun n _ _ _ _ <- fs ] @?= expected
+
+failsWith :: [[F]] -> ByteString -> Assertion
+failsWith ms needle =
+    case link (map NModule ms) of
+        Left err | needle `BS.isInfixOf` err -> pure ()
+                 | otherwise -> assertFailure $ "error " <> show err <> " doesn't mention " <> show needle
+        Right _ -> assertFailure "expected an error"

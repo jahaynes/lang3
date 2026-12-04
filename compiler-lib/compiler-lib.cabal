@@ -65,7 +65,8 @@ test-suite compiler-lib-test
     type:             exitcode-stdio-1.0
     hs-source-dirs:   test
     main-is:          Test.hs
-    other-modules:    LoaderTest
+    other-modules:    LinkTest
+                      LoaderTest
                       Support
                       Parse.ExpressionTest
                       Parse.ModuleTest

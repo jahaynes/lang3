@@ -3,7 +3,7 @@ module Support ( withPrelude
 
 import Core.Expression  (Expr (..), Pattern (..), Term (..))
 import Core.Module      (Fun (..), Module (..), TypeSig (..), mainModuleName, qualify)
-import Loader           (fromDisk, libraryDir, loadModule)
+import Loader           (LoadedModule (..), fromDisk, libraryDir, loadModule)
 import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString (ByteString)
@@ -13,7 +13,7 @@ withPrelude :: Module (Expr () ByteString) ByteString
             -> IO (Either ByteString (Module (Expr () ByteString) ByteString))
 withPrelude md = do
     lib <- libraryDir
-    fmap unqualifyMain <$> loadModule (fromDisk [lib]) [] md
+    fmap (unqualifyMain . foldMap lmModule) <$> loadModule (fromDisk [lib]) [] md
 
 unqualifyMain :: Module (Expr t ByteString) ByteString -> Module (Expr t ByteString) ByteString
 unqualifyMain (Module dds tss fds) =

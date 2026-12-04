@@ -5,12 +5,8 @@ module Loader ( Fetch
               , loadFile
               , loadModule
               , loadPrelude
-              , loadProgramFile
-              , loadProgramSource
-              , loadProgramWith
               , loadSource
               , loadWith
-              , mergeProgram
               , moduleFilePath
               , preludeName
               , sourceExtension
@@ -55,24 +51,15 @@ data LoadedModule =
                  , lmModule  :: !Src
                  } deriving Show
 
-mergeProgram :: [LoadedModule] -> Src
-mergeProgram = foldMap lmModule
-
-loadFile :: [FilePath] -> FilePath -> IO (Either ByteString Src)
-loadFile roots path = fmap mergeProgram <$> loadProgramFile roots path
-
-loadSource :: [FilePath] -> ByteString -> IO (Either ByteString Src)
-loadSource roots src = fmap mergeProgram <$> loadProgramSource roots src
-
-loadProgramFile :: [FilePath] -> FilePath -> IO (Either ByteString [LoadedModule])
-loadProgramFile roots path = do
+loadFile :: [FilePath] -> FilePath -> IO (Either ByteString [LoadedModule])
+loadFile roots path = do
     src <- BS.readFile path
-    loadProgramSource (roots <> [takeDirectory path]) src
+    loadSource (roots <> [takeDirectory path]) src
 
-loadProgramSource :: [FilePath] -> ByteString -> IO (Either ByteString [LoadedModule])
-loadProgramSource roots src = do
+loadSource :: [FilePath] -> ByteString -> IO (Either ByteString [LoadedModule])
+loadSource roots src = do
     lib <- libraryDir
-    loadProgramWith (fromDisk (roots <> [lib])) src
+    loadWith (fromDisk (roots <> [lib])) src
 
 fromDisk :: [FilePath] -> Fetch IO
 fromDisk roots name = go roots
@@ -95,16 +82,13 @@ data Loaded =
            , order :: ![Parsed]  -- ^ most recently finished first
            }
 
-loadWith :: Monad m => Fetch m -> ByteString -> m (Either ByteString Src)
-loadWith fetch rootSrc = fmap mergeProgram <$> loadProgramWith fetch rootSrc
-
-loadProgramWith :: Monad m => Fetch m -> ByteString -> m (Either ByteString [LoadedModule])
-loadProgramWith fetch rootSrc = runExceptT $ do
+loadWith :: Monad m => Fetch m -> ByteString -> m (Either ByteString [LoadedModule])
+loadWith fetch rootSrc = runExceptT $ do
     (header, root) <- inModule (labelOf mainModuleName) (liftE (runModuleWithHeader rootSrc))
     ExceptT (loadRoot fetch header root)
 
-loadModule :: Monad m => Fetch m -> [ModuleName] -> Src -> m (Either ByteString Src)
-loadModule fetch rootImports root = fmap mergeProgram <$> loadRoot fetch (Header rootImports Nothing) root
+loadModule :: Monad m => Fetch m -> [ModuleName] -> Src -> m (Either ByteString [LoadedModule])
+loadModule fetch rootImports = loadRoot fetch (Header rootImports Nothing)
 
 loadRoot :: Monad m => Fetch m -> Header ByteString -> Src -> m (Either ByteString [LoadedModule])
 loadRoot fetch header root = runExceptT $ do
@@ -128,12 +112,14 @@ loadRoot fetch header root = runExceptT $ do
                       , order = p : order acc'
                       }
 
-loadPrelude :: Monad m => Fetch m -> m (Either ByteString Src)
+loadPrelude :: Monad m => Fetch m -> m (Either ByteString LoadedModule)
 loadPrelude fetch = runExceptT $ do
     src          <- ExceptT (fetch preludeName)
     (header, md) <- inModule (labelOf preludeName) (liftE (runModuleWithHeader src))
     case headerImports header of
-        []  -> mergeProgram <$> renameAll [parsed preludeName header md]
+        []  -> renameAll [parsed preludeName header md] >>= \case
+                   [m] -> pure m
+                   _   -> throwE "Internal error: renaming the prelude gave other than one module"
         i:_ -> throwE $ "The prelude can't import anything, but imports " <> renderModuleName i
 
 parsed :: ModuleName -> Header ByteString -> Src -> Parsed

@@ -7,7 +7,7 @@ module Pipeline ( compile
 
 import Core.Expression          (Expr)
 import Core.Module              (Module (..))
-import Link                     (linkNModules)
+import Link                     (link)
 import Loader                   (LoadedModule)
 import Transform.Anf            (NModule, anf)
 import Transform.ClosureConvert (closureConvert)
@@ -35,7 +35,7 @@ compileProgram mods = do
         compileOne c = do
             mono <- monomorphiseModule (fromImports ifaceGenerics c) (cmTyped c)
             compileModule (M.keysSet (M.filter (== 0) (fromImports ifaceArities c))) mono
-    traverse compileOne checked >>= linkNModules
+    traverse compileOne checked >>= link
 
 compileModule :: Set ByteString
               -> Module (Expr (MType ByteString) ByteString) ByteString

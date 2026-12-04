@@ -5,7 +5,8 @@ module Main ( main ) where
 import Interpret.Anf           (runAnf)
 import Interpret.Common        (Value, renderValue)
 import Interpret.Core          (runCore)
-import Loader                  (LoadedModule, loadProgramSource, mergeProgram)
+import Core.Module             (renderModuleName)
+import Loader                  (LoadedModule (..), loadSource)
 import Pipeline                (compileProgram)
 import Pretty.Class            (prettyAnf, prettyModule)
 import TypeSystem.CheckProgram (inferProgram)
@@ -73,7 +74,7 @@ server staticDir libDir = compileH libDir
 -- Imports in the source are resolved against libDir.
 compileH :: FilePath -> CompileReq -> Handler CompileResult
 compileH libDir (CompileReq src) = do
-    loaded <- liftIO $ loadProgramSource [libDir] (TE.encodeUtf8 src)
+    loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
     let (status, panes) = compilePanes loaded
     pure . addHeader status $ panes <> notRun
   where
@@ -83,14 +84,17 @@ compilePanes :: Either ByteString [LoadedModule] -> (Text, Text)
 compilePanes = \case
     Left err -> ("error", pane "output" Failed (decode err) <> pane "compiled" Skipped "not run: parse failed")
     Right mods ->
-        let parsed = pane "output" Succeeded (decode (prettyModule (mergeProgram mods)))
+        let parsed = pane "output" Succeeded (decode (prettyModules mods))
         in case compileProgram mods of
             Left err -> ("error", parsed <> pane "compiled" Failed (decode err))
             Right nm -> ("ok",    parsed <> pane "compiled" Succeeded (decode (prettyAnf nm)))
 
+prettyModules :: [LoadedModule] -> ByteString
+prettyModules mods = C8.intercalate "\n" [ "-- " <> renderModuleName (lmName m) <> "\n" <> prettyModule (lmModule m) | m <- mods ]
+
 runH :: FilePath -> CompileReq -> Handler RunResult
 runH libDir (CompileReq src) = do
-    parsed <- liftIO $ loadProgramSource [libDir] (TE.encodeUtf8 src)
+    parsed <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
     let (status, panes) = compilePanes parsed
     (core, anf) <- liftIO $ case parsed of
         Left _   -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed")

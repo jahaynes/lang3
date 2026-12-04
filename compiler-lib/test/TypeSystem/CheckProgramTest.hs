@@ -2,7 +2,7 @@ module TypeSystem.CheckProgramTest ( tests ) where
 
 import Core.Expression         (Expr)
 import Core.Module             (Fun (..), Module (..), ModuleName (..))
-import Loader                  (LoadedModule, fromDisk, libraryDir, loadProgramWith, mergeProgram)
+import Loader                  (LoadedModule (..), fromDisk, libraryDir, loadWith)
 import TypeSystem.CheckProgram (CheckedModule (..), checkProgram, inferProgram)
 import TypeSystem.Common       (numToVar, typeOf)
 import TypeSystem.InferModule  (inferModule)
@@ -105,7 +105,7 @@ load :: [(ByteString, ByteString)] -> ByteString -> IO (Either ByteString [Loade
 load mods src = do
     lib <- libraryDir
     let fetch name = maybe (fromDisk [lib] name) (pure . Right) (M.lookup name table)
-    loadProgramWith fetch src
+    loadWith fetch src
     where
     table = M.fromList [ (ModuleName (C8.split '.' n), s) | (n, s) <- mods ]
 
@@ -118,7 +118,7 @@ agrees :: [(ByteString, ByteString)] -> ByteString -> Assertion
 agrees mods src = do
     program <- loaded mods src
     separate <- either (assertFailure . C8.unpack) pure (inferProgram program)
-    whole    <- either (assertFailure . C8.unpack) pure (inferModule (mergeProgram program))
+    whole    <- either (assertFailure . C8.unpack) pure (inferModule (foldMap lmModule program))
     types separate @?= types whole
     where
     types :: Module (Expr (Type ByteString) ByteString) ByteString -> [(ByteString, String)]

@@ -2,7 +2,8 @@ module LoaderTest (tests) where
 
 import Core.Expression   (Expr (..), Op (..), Pattern (..), Term (..))
 import Core.Module
-import Loader            (fromDisk, libraryDir, loadPrelude, loadSource, loadWith, moduleFilePath)
+import Loader            (LoadedModule (..), fromDisk, libraryDir, loadPrelude, loadSource, loadWith,
+                          moduleFilePath)
 import Parse.LexAndParse (runModule, runModuleWithHeader, runModuleWithImports)
 import TypeSystem.Types  (DCon (..), DataDefn (..), Type (..))
 
@@ -249,8 +250,8 @@ tests = testGroup "Loader"
 
         [ testCase "is imported implicitly, from the library directory" $
             loadSource [] "main = True" >>= \case
-                Left err -> assertFailure (C8.unpack err)
-                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool"]
+                Left err   -> assertFailure (C8.unpack err)
+                Right mods -> [ n | DataDefn n _ _ <- foldMap (getDataDefns . lmModule) mods ] @?= ["Bool"]
 
         , testCase "is loaded once, however many modules use it" $
             load [("A", "a = True"), ("B", "import A\nb = a")] "import B\nmain = b" >>= \case
@@ -281,7 +282,9 @@ tests = testGroup "Loader"
         , testCase "the prelude on its own" $
             libraryDir >>= loadPrelude . fromDisk . pure >>= \case
                 Left err -> assertFailure (C8.unpack err)
-                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool"]
+                Right m  -> do
+                    lmName m @?= preludeName
+                    [ n | DataDefn n _ _ <- getDataDefns (lmModule m) ] @?= ["Bool"]
         ]
     ]
 
@@ -289,7 +292,7 @@ load :: [(ByteString, ByteString)] -> ByteString -> IO (Either ByteString (Modul
 load mods src = do
     lib <- libraryDir
     let fetch name = maybe (fromDisk [lib] name) (pure . Right) (M.lookup name table)
-    loadWith fetch src
+    fmap (foldMap lmModule) <$> loadWith fetch src
     where
     table = M.fromList [ (ModuleName (C8.split '.' n), s) | (n, s) <- mods ]
 

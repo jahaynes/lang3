@@ -4,7 +4,7 @@ import Core.Expression
 import Core.Module
 import Loader                 (loadSource)
 import Parse.LexAndParse
-import Pipeline               (compile)
+import Pipeline               (compileProgram)
 import Support                (withPrelude)
 import TypeSystem.Common      (typeOf)
 import TypeSystem.InferModule
@@ -223,7 +223,7 @@ tests = testGroup "Infer"
 
 compiles :: ByteString -> Assertion
 compiles src =
-    fmap (>>= compile) (loadSource [] src) >>= \case
+    fmap (>>= compileProgram) (loadSource [] src) >>= \case
             Left err -> assertFailure (C8.unpack err)
             Right _  -> pure ()
 

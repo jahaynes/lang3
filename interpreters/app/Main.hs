@@ -3,7 +3,7 @@ module Main (main) where
 import Interpret.Anf             (runAnf)
 import Interpret.Common          (Value, renderValue)
 import Interpret.Core            (runCore)
-import Loader                    (loadProgramFile)
+import Loader                    (loadFile)
 import Pipeline                  (compileProgram)
 import TypeSystem.CheckProgram   (inferProgram)
 
@@ -17,7 +17,7 @@ main :: IO ()
 main = getArgs >>= parseArgs [] >>= \case
 
     Just (roots, path) -> do
-        mods  <- orDie "load"  =<< loadProgramFile roots path
+        mods  <- orDie "load"  =<< loadFile roots path
         typed <- orDie "type"  (inferProgram mods)
 
         let core = runCore typed
