@@ -9,6 +9,7 @@ import qualified Transform.ClosureConvertTest
 import qualified Transform.EtaSaturateTest
 import qualified Transform.HoistTest
 import qualified Transform.MonomorphiseTest
+import qualified TypeSystem.CheckProgramTest
 import qualified TypeSystem.InferTest
 
 import Test.Tasty (defaultMain, testGroup)
@@ -19,6 +20,7 @@ main = defaultMain $ testGroup "compiler-lib"
     , Parse.ModuleTest.tests
     , LoaderTest.tests
     , TypeSystem.InferTest.tests
+    , TypeSystem.CheckProgramTest.tests
     , Transform.MonomorphiseTest.tests
     , Transform.EtaSaturateTest.tests
     , Transform.ClosureConvertTest.tests

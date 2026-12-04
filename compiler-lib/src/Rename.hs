@@ -1,4 +1,5 @@
 module Rename ( Exports (..)
+              , canonicalExports
               , exportsOf
               , primitiveTypes
               , renameModule
@@ -27,6 +28,10 @@ instance Semigroup Exports where
 
 instance Monoid Exports where
     mempty = Exports mempty mempty mempty
+
+canonicalExports :: ModuleName -> Exports -> Exports
+canonicalExports m (Exports fs cs ts) =
+    Exports (S.map (qualifyFunction m) fs) (S.map (qualify m) cs) (S.map (qualify m) ts)
 
 primitiveTypes :: [ByteString]
 primitiveTypes = ["Int", "String"]

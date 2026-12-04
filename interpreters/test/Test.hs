@@ -1,13 +1,14 @@
 module Main (main) where
 
-import Interpret.Anf             (runAnf)
-import Interpret.Common          (Value, renderValue)
-import Interpret.Core            (runCore)
-import Core.Expression           (Expr)
-import Core.Module               (Module, ModuleName (..))
-import Loader                    (fromDisk, libraryDir, loadSource, loadWith)
-import Pipeline                  (compile)
-import TypeSystem.InferModule (inferModule)
+import Interpret.Anf           (runAnf)
+import Interpret.Common        (Value, renderValue)
+import Interpret.Core          (runCore)
+import Core.Module             (ModuleName (..))
+import Loader                  (LoadedModule, fromDisk, libraryDir, loadProgramSource, loadProgramWith,
+                                mergeProgram)
+import Pipeline                (compile, compileProgram)
+import TypeSystem.CheckProgram (inferProgram)
+import TypeSystem.InferModule  (inferModule)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -115,7 +116,7 @@ main = defaultMain $ testGroup "interpreters"
         runsTo "g : Int -> (Int -> Int)\ng x = \\y. x + y\nmain = (g 1) 2" "3"
 
     , testCase "a program split across imported modules" $
-        loadWith fetch "import Data.List\nimport Data.Maybe\nmain = sum (mapMaybe (\\x. if x > 1 then Just x else Nothing) (Cons 1 (Cons 2 (Cons 3 Nil))))" >>= \case
+        loadProgramWith fetch "import Data.List\nimport Data.Maybe\nmain = sum (mapMaybe (\\x. if x > 1 then Just x else Nothing) (Cons 1 (Cons 2 (Cons 3 Nil))))" >>= \case
             Left err -> assertFailure [i|load: #{err}|]
             Right md -> runsModuleTo md "5"
 
@@ -161,15 +162,19 @@ fetch = \case
 
 runsTo :: ByteString -> String -> Assertion
 runsTo src expected =
-    loadSource [] src >>= \case
+    loadProgramSource [] src >>= \case
         Left err -> assertFailure [i|load error: #{err}|]
         Right md -> runsModuleTo md expected
 
-runsModuleTo :: Module (Expr () ByteString) ByteString -> String -> Assertion
-runsModuleTo md expected = do
-    check "core" (inferModule md >>= runCore)
-    check "anf"  (compile md >>= runAnf)
+runsModuleTo :: [LoadedModule] -> String -> Assertion
+runsModuleTo mods expected = do
+    check "core"               (inferProgram mods >>= runCore)
+    check "anf"                (compileProgram mods >>= runAnf)
+    check "core, whole program" (inferModule md >>= runCore)
+    check "anf, whole program"  (compile md >>= runAnf)
     where
+    md = mergeProgram mods
+
     check :: String -> Either ByteString (Value ByteString) -> Assertion
     check stage = \case
         Left err -> assertFailure [i|#{stage}: #{err}|]
@@ -177,12 +182,15 @@ runsModuleTo md expected = do
 
 rejected :: ByteString -> Assertion
 rejected src =
-    loadSource [] src >>= \case
+    loadProgramSource [] src >>= \case
         Left err -> assertFailure [i|load error: #{err}|]
-        Right md -> do
-            case inferModule md of
+        Right mods -> do
+            case inferProgram mods of
                 Left _  -> pure ()
                 Right _ -> assertFailure "inference: accepted"
-            case compile md of
+            case compileProgram mods of
                 Left _  -> pure ()
                 Right _ -> assertFailure "compile: accepted"
+            case inferModule (mergeProgram mods) of
+                Left _  -> pure ()
+                Right _ -> assertFailure "whole-program inference: accepted"

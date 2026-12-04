@@ -1,11 +1,16 @@
 module Loader ( Fetch
+              , LoadedModule (..)
               , fromDisk
               , libraryDir
               , loadFile
               , loadModule
               , loadPrelude
+              , loadProgramFile
+              , loadProgramSource
+              , loadProgramWith
               , loadSource
               , loadWith
+              , mergeProgram
               , moduleFilePath
               , preludeName
               , sourceExtension
@@ -15,7 +20,7 @@ import Core.Expression   (Expr)
 import Core.Module       (Export, Header (..), Module, ModuleName (..), mainModuleName, preludeName,
                           renderModuleName)
 import Parse.LexAndParse (runModuleWithHeader)
-import Rename            (renameModule)
+import Rename            (Exports, renameModule)
 
 import Paths_compiler_lib (getDataDir)
 
@@ -43,15 +48,31 @@ moduleFilePath (ModuleName parts) = joinPath (map C8.unpack parts) <.> sourceExt
 libraryDir :: IO FilePath
 libraryDir = getDataDir
 
+data LoadedModule =
+    LoadedModule { lmName    :: !ModuleName
+                 , lmImports :: ![ModuleName]
+                 , lmExports :: !Exports
+                 , lmModule  :: !Src
+                 } deriving Show
+
+mergeProgram :: [LoadedModule] -> Src
+mergeProgram = foldMap lmModule
+
 loadFile :: [FilePath] -> FilePath -> IO (Either ByteString Src)
-loadFile roots path = do
-    src <- BS.readFile path
-    loadSource (roots <> [takeDirectory path]) src
+loadFile roots path = fmap mergeProgram <$> loadProgramFile roots path
 
 loadSource :: [FilePath] -> ByteString -> IO (Either ByteString Src)
-loadSource roots src = do
+loadSource roots src = fmap mergeProgram <$> loadProgramSource roots src
+
+loadProgramFile :: [FilePath] -> FilePath -> IO (Either ByteString [LoadedModule])
+loadProgramFile roots path = do
+    src <- BS.readFile path
+    loadProgramSource (roots <> [takeDirectory path]) src
+
+loadProgramSource :: [FilePath] -> ByteString -> IO (Either ByteString [LoadedModule])
+loadProgramSource roots src = do
     lib <- libraryDir
-    loadWith (fromDisk (roots <> [lib])) src
+    loadProgramWith (fromDisk (roots <> [lib])) src
 
 fromDisk :: [FilePath] -> Fetch IO
 fromDisk roots name = go roots
@@ -75,14 +96,17 @@ data Loaded =
            }
 
 loadWith :: Monad m => Fetch m -> ByteString -> m (Either ByteString Src)
-loadWith fetch rootSrc = runExceptT $ do
+loadWith fetch rootSrc = fmap mergeProgram <$> loadProgramWith fetch rootSrc
+
+loadProgramWith :: Monad m => Fetch m -> ByteString -> m (Either ByteString [LoadedModule])
+loadProgramWith fetch rootSrc = runExceptT $ do
     (header, root) <- inModule (labelOf mainModuleName) (liftE (runModuleWithHeader rootSrc))
     ExceptT (loadRoot fetch header root)
 
 loadModule :: Monad m => Fetch m -> [ModuleName] -> Src -> m (Either ByteString Src)
-loadModule fetch rootImports = loadRoot fetch (Header rootImports Nothing)
+loadModule fetch rootImports root = fmap mergeProgram <$> loadRoot fetch (Header rootImports Nothing) root
 
-loadRoot :: Monad m => Fetch m -> Header ByteString -> Src -> m (Either ByteString Src)
+loadRoot :: Monad m => Fetch m -> Header ByteString -> Src -> m (Either ByteString [LoadedModule])
 loadRoot fetch header root = runExceptT $ do
     let rootParsed = parsed mainModuleName header root
     loaded <- foldM (visit [mainModuleName]) (Loaded S.empty []) (importsOf rootParsed)
@@ -109,7 +133,7 @@ loadPrelude fetch = runExceptT $ do
     src          <- ExceptT (fetch preludeName)
     (header, md) <- inModule (labelOf preludeName) (liftE (runModuleWithHeader src))
     case headerImports header of
-        []  -> renameAll [parsed preludeName header md]
+        []  -> mergeProgram <$> renameAll [parsed preludeName header md]
         i:_ -> throwE $ "The prelude can't import anything, but imports " <> renderModuleName i
 
 parsed :: ModuleName -> Header ByteString -> Src -> Parsed
@@ -123,15 +147,15 @@ withPrelude self imports
     | self == preludeName || preludeName `elem` imports = imports
     | otherwise                                         = preludeName : imports
 
-renameAll :: Monad m => [Parsed] -> ExceptT ByteString m Src
-renameAll = fmap (mconcat . reverse . snd) . foldM step (M.empty, [])
+renameAll :: Monad m => [Parsed] -> ExceptT ByteString m [LoadedModule]
+renameAll = fmap (reverse . snd) . foldM step (M.empty, [])
     where
     step (exports, acc) (Parsed name imports exportList md) = do
         importExports <- traverse (\i -> maybe (throwE (missing name i)) (\ex -> pure (i, ex))
                                                 (M.lookup i exports))
                                   imports
         (ex, md') <- inModule (labelOf name) (liftE (renameModule name importExports exportList md))
-        pure (M.insert name ex exports, md' : acc)
+        pure (M.insert name ex exports, LoadedModule name imports ex md' : acc)
 
     missing name i = "Internal error: " <> renderModuleName name <> " was renamed before its import "
                   <> renderModuleName i

@@ -2,15 +2,13 @@
 
 module Main ( main ) where
 
-import Core.Expression         (Expr)
-import Core.Module             (Module)
 import Interpret.Anf           (runAnf)
 import Interpret.Common        (Value, renderValue)
 import Interpret.Core          (runCore)
-import Loader                  (loadSource)
-import Pipeline                (compile)
+import Loader                  (LoadedModule, loadProgramSource, mergeProgram)
+import Pipeline                (compileProgram)
 import Pretty.Class            (prettyAnf, prettyModule)
-import TypeSystem.InferModule  (inferModule)
+import TypeSystem.CheckProgram (inferProgram)
 
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
@@ -75,34 +73,34 @@ server staticDir libDir = compileH libDir
 -- Imports in the source are resolved against libDir.
 compileH :: FilePath -> CompileReq -> Handler CompileResult
 compileH libDir (CompileReq src) = do
-    loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
+    loaded <- liftIO $ loadProgramSource [libDir] (TE.encodeUtf8 src)
     let (status, panes) = compilePanes loaded
     pure . addHeader status $ panes <> notRun
   where
     notRun = pane "core" Skipped "not run: press Run" <> pane "anf" Skipped "not run: press Run"
 
-compilePanes :: Either ByteString (Module (Expr () ByteString) ByteString) -> (Text, Text)
+compilePanes :: Either ByteString [LoadedModule] -> (Text, Text)
 compilePanes = \case
     Left err -> ("error", pane "output" Failed (decode err) <> pane "compiled" Skipped "not run: parse failed")
-    Right md ->
-        let parsed = pane "output" Succeeded (decode (prettyModule md))
-        in case compile md of
+    Right mods ->
+        let parsed = pane "output" Succeeded (decode (prettyModule (mergeProgram mods)))
+        in case compileProgram mods of
             Left err -> ("error", parsed <> pane "compiled" Failed (decode err))
             Right nm -> ("ok",    parsed <> pane "compiled" Succeeded (decode (prettyAnf nm)))
 
 runH :: FilePath -> CompileReq -> Handler RunResult
 runH libDir (CompileReq src) = do
-    parsed <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
+    parsed <- liftIO $ loadProgramSource [libDir] (TE.encodeUtf8 src)
     let (status, panes) = compilePanes parsed
     (core, anf) <- liftIO $ case parsed of
         Left _   -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed")
-        Right md -> do
+        Right mods -> do
             core <- either (pure . NotRun . ("not run: " <>) . decode)
                            (interpret . runCore)
-                           (inferModule md)
+                           (inferProgram mods)
             anf  <- either (const (pure (NotRun "not run: compile failed")))
                            (interpret . runAnf)
-                           (compile md)
+                           (compileProgram mods)
             pure (core, anf)
     let runStatus = case (core, anf) of
             (Ran a, Ran b) | a == b    -> "ok"

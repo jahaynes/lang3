@@ -1,4 +1,7 @@
-module TypeSystem.InferModule ( inferModule
+module TypeSystem.InferModule ( Imported (..)
+                              , constructorTypes
+                              , inferModule
+                              , inferModuleWith
                               ) where
 
 import Core.Expression             (Expr)
@@ -38,7 +41,24 @@ import           Data.String.Interpolate          (iii)
 inferModule :: (IsString s, Ord s, Show s)
             => Module (Expr () s) s
             -> Either s (Module (Expr (Type s) s) s)
-inferModule md = do
+inferModule = inferModuleWith mempty
+
+data Imported s =
+    Imported { importedEnv         :: !(Env s)
+             , importedTypeArities :: !(Map s Int)
+             } deriving (Eq, Show)
+
+instance Ord s => Semigroup (Imported s) where
+    Imported e a <> Imported e' a' = Imported (e <> e') (a <> a')
+
+instance Ord s => Monoid (Imported s) where
+    mempty = Imported mempty mempty
+
+inferModuleWith :: (IsString s, Ord s, Show s)
+                => Imported s
+                -> Module (Expr () s) s
+                -> Either s (Module (Expr (Type s) s) s)
+inferModuleWith imported md = do
 
     let dataDefns = getDataDefns md
         funDefns  = getFunDefns md
@@ -47,9 +67,9 @@ inferModule md = do
     checkDuplicates $ [ n | Fun n _ <- funDefns ]
                    <> [ c | DataDefn _ _ cs <- dataDefns, DCon c _ <- cs ]
 
-    ctorEnv <- foldM dataDefnToType mempty dataDefns
+    ctorEnv <- foldM dataDefnToType (importedEnv imported) dataDefns
 
-    sigs <- checkTypeSigs dataDefns (M.keysSet untyped) (getTypeSigs md)
+    sigs <- checkTypeSigs (importedTypeArities imported) dataDefns (M.keysSet untyped) (getTypeSigs md)
 
     let sigEnv = M.map (\t -> Forall (S.toList (freeInType t)) t) sigs
 
@@ -77,6 +97,9 @@ checkDuplicates names =
     case [ n | n : _ : _ <- group (sort names) ] of
         []    -> Right ()
         n : _ -> Left $ fromString [iii|duplicate definition of #{renderName n}|]
+
+constructorTypes :: (IsString s, Ord s, Show s) => DataDefn s -> Either s (Env s)
+constructorTypes = dataDefnToType mempty
 
 -- Every constructor of a type is quantified over exactly that type's own
 -- declared parameters, and its result type is the type constructor applied
@@ -110,11 +133,12 @@ dataDefnToType env (DataDefn typeName params dcons) =
 -- | Each signature is for a function defined in the module, there's at
 -- most one per function, and it only uses type constructors that exist,
 -- each applied to as many arguments as it has parameters.
-checkTypeSigs :: (IsString s, Ord s, Show s) => [DataDefn s]
+checkTypeSigs :: (IsString s, Ord s, Show s) => Map s Int
+                                             -> [DataDefn s]
                                              -> Set s
                                              -> [TypeSig s]
                                              -> Either s (Map s (Type s))
-checkTypeSigs dataDefns defined = foldM add mempty
+checkTypeSigs importedArities dataDefns defined = foldM add mempty
 
     where
     add acc (TypeSig n t)
@@ -122,8 +146,9 @@ checkTypeSigs dataDefns defined = foldM add mempty
         | not (S.member n defined) = failS [iii|type signature for #{renderName n}, which is not defined|]
         | otherwise              = M.insert n t acc <$ checkKinds n t
 
-    tyArities = M.fromList $ [ (c, 0) | TyCon c <- [typeInt, typeString] ]
-                          <> [ (c, length ps) | DataDefn c ps _ <- dataDefns ]
+    tyArities = M.fromList ( [ (c, 0) | TyCon c <- [typeInt, typeString] ]
+                          <> [ (c, length ps) | DataDefn c ps _ <- dataDefns ] )
+                `M.union` importedArities
 
     checkKinds n = go []
         where

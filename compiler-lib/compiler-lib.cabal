@@ -45,10 +45,12 @@ library
                       Transform.Hoist
                       Transform.Monomorphise
                       TypeSystem.CallGraph
+                      TypeSystem.CheckProgram
                       TypeSystem.Common
                       TypeSystem.ConstraintSolver
                       TypeSystem.InferExpression
                       TypeSystem.InferModule
+                      TypeSystem.Interface
                       TypeSystem.Types
                       TypeSystem.TypesCallGraph
     other-modules:    Paths_compiler_lib
@@ -72,6 +74,7 @@ test-suite compiler-lib-test
                       Transform.EtaSaturateTest
                       Transform.HoistTest
                       Transform.MonomorphiseTest
+                      TypeSystem.CheckProgramTest
                       TypeSystem.InferTest
     build-depends:
         compiler-lib,

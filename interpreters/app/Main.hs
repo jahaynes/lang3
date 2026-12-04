@@ -3,9 +3,9 @@ module Main (main) where
 import Interpret.Anf             (runAnf)
 import Interpret.Common          (Value, renderValue)
 import Interpret.Core            (runCore)
-import Loader                    (loadFile)
-import Pipeline                  (compile)
-import TypeSystem.InferModule (inferModule)
+import Loader                    (loadProgramFile)
+import Pipeline                  (compileProgram)
+import TypeSystem.CheckProgram   (inferProgram)
 
 import           Data.ByteString         (ByteString)
 import           Data.String.Interpolate (i)
@@ -17,11 +17,11 @@ main :: IO ()
 main = getArgs >>= parseArgs [] >>= \case
 
     Just (roots, path) -> do
-        md    <- orDie "load"  =<< loadFile roots path
-        typed <- orDie "type"  (inferModule md)
+        mods  <- orDie "load"  =<< loadProgramFile roots path
+        typed <- orDie "type"  (inferProgram mods)
 
         let core = runCore typed
-            anf  = compile md >>= runAnf
+            anf  = compileProgram mods >>= runAnf
 
         putStrLn [i|core: #{showResult core}|]
         putStrLn [i|anf:  #{showResult anf}|]
