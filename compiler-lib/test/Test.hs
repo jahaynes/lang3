@@ -8,6 +8,7 @@ import qualified Transform.AnfTest
 import qualified Transform.ClosureConvertTest
 import qualified Transform.EtaSaturateTest
 import qualified Transform.HoistTest
+import qualified Transform.MonomorphiseProgramTest
 import qualified Transform.MonomorphiseTest
 import qualified TypeSystem.CheckProgramTest
 import qualified TypeSystem.InferTest
@@ -22,6 +23,7 @@ main = defaultMain $ testGroup "compiler-lib"
     , TypeSystem.InferTest.tests
     , TypeSystem.CheckProgramTest.tests
     , Transform.MonomorphiseTest.tests
+    , Transform.MonomorphiseProgramTest.tests
     , Transform.EtaSaturateTest.tests
     , Transform.ClosureConvertTest.tests
     , Transform.HoistTest.tests

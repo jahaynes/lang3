@@ -1,0 +1,111 @@
+module Transform.MonomorphiseProgramTest ( tests ) where
+
+import Core.Expression         (Expr)
+import Core.Module             (Fun (..), Module (..), ModuleName (..))
+import Loader                  (LoadedModule, fromDisk, libraryDir, loadProgramWith)
+import Pipeline                (monomorphiseProgram)
+import Transform.Monomorphise  (linkSpecialisations)
+import TypeSystem.CheckProgram (CheckedModule (..), checkProgram)
+import TypeSystem.Interface    (Interface (..))
+import TypeSystem.Types        (MType)
+
+import           Data.ByteString       (ByteString)
+import qualified Data.ByteString.Char8 as C8
+import           Data.List             (sort)
+import qualified Data.Map.Strict as M
+
+import Test.Tasty       (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+
+tests :: TestTree
+tests = testGroup "Monomorphise, a module at a time"
+
+    [ testCase "a generic function isn't emitted in its own module" $
+        emits [("A", "id x = x\none = 1")] "import A\nmain = one"
+            ["A.one", "Main.main"]
+
+    , testCase "it's emitted, specialised, in the module that uses it" $
+        emitsIn [("A", "id x = x")] "import A\nmain = id 1" "Main"
+            ["Main.main", "A.id$Int"]
+
+    , testCase "two modules' copies of a specialisation are linked into one" $
+        emits [("A", "id x = x"), ("B", "import A\nb = id 2")] "import A\nimport B\nmain = id 1 + b"
+            ["A.id$Int", "B.b", "Main.main"]
+
+    , testCase "a generic's private and indirectly imported generics come with it" $
+        emits [ ("B", "inner x = x")
+              , ("A", "import B\nexport wrap\nwrap x = helper x\nhelper x = inner x") ]
+              "import A\nmain = wrap 1"
+              ["A.helper$Int", "A.wrap$Int", "B.inner$Int", "Main.main"]
+
+    , testCase "a private monomorphic function a generic uses is emitted at home" $
+        emits [("A", "export wrap\nwrap x = case two of\n  n -> x\ntwo = 2")] "import A\nmain = wrap True"
+            ["A.two", "A.wrap$Bool", "Main.main"]
+
+    , testCase "the entry point is emitted even if its type is generic" $
+        emits [] "main = \\x. x" ["Main.main"]
+
+    , testCase "a monomorphic type with type variables left in its body is emitted at home" $
+        emits [("A", "f = let g = \\x. x in 1")] "import A\nmain = f"
+            ["A.f", "Main.main"]
+
+    , testGroup "interfaces carry generic bodies"
+
+        [ testCase "the exported generics, and the generics they reach" $
+            genericsOf [ ("B", "inner x = x\nunused x = x")
+                       , ("A", "import B\nexport wrap one\nwrap x = helper x\nhelper x = inner x\nother x = x\none = 1") ]
+                       "A"
+                       ["A.helper", "A.wrap", "B.inner"]
+
+        , testCase "a changed generic body changes the hash" $ do
+            a <- hashOf "f x = case x of\n  y -> x"
+            b <- hashOf "f x = x"
+            if a /= b then pure () else assertFailure "expected the hashes to differ"
+        ]
+
+    , testCase "differing copies of one name are an error" $
+        case linkSpecialisations [[Fun "A.f$Int" (1 :: Int)], [Fun ("A.f$Int" :: ByteString) 2]] of
+            Left _  -> pure ()
+            Right r -> assertFailure ("expected an error, got " <> show r)
+    ]
+
+load :: [(ByteString, ByteString)] -> ByteString -> IO [LoadedModule]
+load mods src = do
+    lib <- libraryDir
+    let fetch name = maybe (fromDisk [lib] name) (pure . Right) (M.lookup name table)
+    loadProgramWith fetch src >>= either (assertFailure . C8.unpack) pure
+    where
+    table = M.fromList [ (ModuleName (C8.split '.' n), s) | (n, s) <- mods ]
+
+checked :: [(ByteString, ByteString)] -> ByteString -> IO [CheckedModule]
+checked mods src = load mods src >>= either (assertFailure . C8.unpack) pure . checkProgram
+
+emits :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
+emits mods src expected = do
+    cs <- checked mods src
+    md <- either (assertFailure . C8.unpack) pure (monomorphiseProgram cs)
+    sort (names md) @?= sort expected
+
+-- | The functions one module emits, before linking, in order.
+emitsIn :: [(ByteString, ByteString)] -> ByteString -> ByteString -> [ByteString] -> Assertion
+emitsIn mods src name expected = do
+    cs <- checked mods src
+    let only = [ c | c <- cs, cmName c == ModuleName [name] ]
+               <> [ c { cmTyped = Module [] [] [] } | c <- cs, cmName c /= ModuleName [name] ]
+    md <- either (assertFailure . C8.unpack) pure (monomorphiseProgram only)
+    names md @?= expected
+
+names :: Module (Expr (MType ByteString) ByteString) ByteString -> [ByteString]
+names md = [ n | Fun n _ <- getFunDefns md ]
+
+genericsOf :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
+genericsOf mods name expected = do
+    cs <- checked mods ("import " <> name <> "\nmain = 1")
+    case [ cmInterface c | c <- cs, cmName c == ModuleName [name] ] of
+        i : _ -> M.keys (ifaceGenerics i) @?= expected
+        []    -> assertFailure ("no module " <> C8.unpack name)
+
+hashOf :: ByteString -> IO String
+hashOf a = do
+    cs <- checked [("A", a)] "import A\nmain = 1"
+    pure (concat [ show (ifaceHash (cmInterface c)) | c <- cs, cmName c == ModuleName ["A"] ])

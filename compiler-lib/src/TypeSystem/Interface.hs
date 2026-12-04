@@ -3,12 +3,14 @@ module TypeSystem.Interface ( Interface (..)
                             , interfaceOf
                             ) where
 
-import Core.Expression          (Expr (..))
-import Core.Module              (Fun (..), Module (..), ModuleName)
-import Rename                   (Exports (..), canonicalExports)
-import TypeSystem.Common        (numToVar, typeOf)
-import TypeSystem.InferModule   (Imported (..), constructorTypes)
-import TypeSystem.Types         (DCon (..), DataDefn (..), Polytype (..), Type (..))
+import Core.Expression           (Expr (..))
+import Core.Module               (Fun (..), Module (..), ModuleName)
+import Rename                    (Exports (..), canonicalExports)
+import TypeSystem.Common         (numToVar, typeOf)
+import TypeSystem.InferModule    (Imported (..), constructorTypes)
+import TypeSystem.Types          (DCon (..), DataDefn (..), Polytype (..), Type (..))
+import TypeSystem.TypesCallGraph (freeVars)
+import Transform.Monomorphise    (isGeneric)
 
 import           Data.ByteString  (ByteString)
 import           Data.List        (nub)
@@ -28,6 +30,13 @@ data Interface =
                 -- ^ how many parameters each exported function's definition
                 -- takes (its lambda's), which its type doesn't always say:
                 -- f = g is a 0-parameter function, of an arrow type
+              , ifaceGenerics     :: !(Map ByteString (Expr (Type ByteString) ByteString))
+                -- ^ the typed bodies of the exported generic functions, and
+                -- of every generic function they use, private or imported,
+                -- directly or not: a module that uses a generic function
+                -- emits its own copy of it, specialised (see
+                -- 'Transform.Monomorphise.monomorphiseModule'), so it needs
+                -- the body, and everything the body needs specialising
               , ifaceHash         :: !Fingerprint
                 -- ^ of all the above: an importer only needs re-checking
                 -- when the interfaces it imports change hash
@@ -35,9 +44,10 @@ data Interface =
 
 interfaceOf :: ModuleName
             -> Exports
+            -> Map ByteString (Expr (Type ByteString) ByteString)  -- ^ the imports' generic functions
             -> Module (Expr (Type ByteString) ByteString) ByteString
             -> Either ByteString Interface
-interfaceOf name exports md = do
+interfaceOf name exports importedGenerics md = do
 
     let Exports funsOut consOut typesOut = canonicalExports name exports
 
@@ -53,14 +63,30 @@ interfaceOf name exports md = do
 
         ctors' = M.map (\(Forall _ t) -> canonical t) ctors
 
-        hash = fingerprintString (show (M.toList types, M.toList ctors', M.toList funs, M.toList arities))
+        available = M.fromList [ (n, e) | Fun n e <- getFunDefns md, isGeneric e ] `M.union` importedGenerics
 
-    pure (Interface types ctors' funs arities hash)
+        generics = reachable available [ n | n <- M.keys funs, n `M.member` available ]
+
+        hash = fingerprintString (show ( M.toList types, M.toList ctors', M.toList funs, M.toList arities
+                                       , M.toList generics ))
+
+    pure (Interface types ctors' funs arities generics hash)
 
     where
     lambdaArity = \case
         Lam _ vs _ -> length vs
         _          -> 0
+
+reachable :: Map ByteString (Expr t ByteString) -> [ByteString] -> Map ByteString (Expr t ByteString)
+reachable available = go M.empty
+    where
+    go acc [] = acc
+    go acc (n : ns)
+        | n `M.member` acc = go acc ns
+        | otherwise =
+            case M.lookup n available of
+                Nothing -> go acc ns
+                Just e  -> go (M.insert n e acc) (S.toList (freeVars e) <> ns)
 
 canonical :: Type ByteString -> Polytype ByteString
 canonical t = Forall (map (renaming M.!) vars) (rename t)

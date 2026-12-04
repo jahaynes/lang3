@@ -1,8 +1,11 @@
-module Transform.Monomorphise ( monomorphise
+module Transform.Monomorphise ( isGeneric
+                              , linkSpecialisations
+                              , monomorphise
+                              , monomorphiseModule
                               ) where
 
 import Core.Expression             (Expr (..), Term (..), patternVars)
-import Core.Module                 (Fun (..), Module (..))
+import Core.Module                 (Fun (..), Module (..), entryPoint)
 import TypeSystem.CallGraph        (CallGraph (..))
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, substituteType,
                                     traverseExprType, typeOf)
@@ -27,17 +30,42 @@ import           Data.String.Interpolate      (iii)
 monomorphise :: (IsString s, Ord s, Show s)
              => Module (Expr (Type s) s) s
              -> Either s (Module (Expr (MType s) s) s)
-monomorphise md = do
+monomorphise md =
+    specialiseFrom mempty isRoot md
 
-    let funs   = getFunDefns md
+    where
+    called = let CallGraph cg = buildModuleGraph md
+             in S.unions (M.elems cg)
 
-        funMap = M.fromList [ (n, (quantified e, e)) | Fun n e <- funs ]
+    isRoot (Fun n e) = not (isGeneric e) || n `S.notMember` called
 
-        called = let CallGraph cg = buildModuleGraph md
-                 in S.unions (M.elems cg)
+monomorphiseModule :: (IsString s, Ord s, Show s)
+                   => Map s (Expr (Type s) s)
+                   -> Module (Expr (Type s) s) s
+                   -> Either s (Module (Expr (MType s) s) s)
+monomorphiseModule importedGenerics =
+    specialiseFrom importedGenerics isRoot
 
-        initial = [ f | f@(Fun n e) <- funs
-                      , S.null (quantified e) || n `S.notMember` called ]
+    where
+    isRoot (Fun n e) = not (isGeneric e) || n == entryPoint
+
+isGeneric :: (IsString s, Ord s) => Expr (Type s) s -> Bool
+isGeneric = not . S.null . freeInType . typeOf
+
+specialiseFrom :: (IsString s, Ord s, Show s)
+               => Map s (Expr (Type s) s)
+               -> (Fun (Expr (Type s) s) s -> Bool)
+               -> Module (Expr (Type s) s) s
+               -> Either s (Module (Expr (MType s) s) s)
+specialiseFrom importedGenerics isRoot md = do
+
+    let funs     = getFunDefns md
+
+        generics = M.fromList [ (n, e) | Fun n e <- funs, isGeneric e ] `M.union` importedGenerics
+
+        funMap   = M.map (\e -> (quantified e, e)) generics
+
+        initial  = filter isRoot funs
 
     (emitted, extras) <- evalRWST (traverse emitUnderOwnName initial) funMap mempty
 
@@ -49,6 +77,17 @@ monomorphise md = do
             substituted = mapExprType (substituteType (Subst subst)) e
         e' <- specExpr substituted
         Fun n <$> lift (monoExpr e')
+
+linkSpecialisations :: (Eq a, Ord s, Show s, IsString s) => [[Fun a s]] -> Either s [Fun a s]
+linkSpecialisations = fmap (reverse . snd) . foldM add (M.empty, []) . concat
+    where
+    add (seen, acc) f@(Fun n e) =
+        case M.lookup n seen of
+            Nothing -> pure (M.insert n e seen, f : acc)
+            Just e'
+                | e == e'   -> pure (seen, acc)
+                | otherwise -> Left $ fromString
+                                   [iii|Internal error: two different definitions of #{renderName n}|]
 
 quantified :: Ord s => Expr (Type s) s -> Set s
 quantified = foldMap freeInType . exprTypes
@@ -75,8 +114,6 @@ type Mono s = RWST -- Reader: the module's top-level functions by name, with
 
                    (Either s)
 
--- | Specialise every reference to a generic top level. A lambda-, let- or
--- pattern-bound name hides a top level of the same name, so is left alone.
 specExpr :: (IsString s, Ord s, Show s) => Expr (Type s) s -> Mono s (Expr (Type s) s)
 specExpr = go S.empty
 

@@ -73,6 +73,7 @@ test-suite compiler-lib-test
                       Transform.ClosureConvertTest
                       Transform.EtaSaturateTest
                       Transform.HoistTest
+                      Transform.MonomorphiseProgramTest
                       Transform.MonomorphiseTest
                       TypeSystem.CheckProgramTest
                       TypeSystem.InferTest
