@@ -1,6 +1,7 @@
 module Parse.Module ( parseDataDefn
                     , parseDefns
                     , parseFunDefn
+                    , parseHeader
                     , parseImports
                     , parseTypeSig
                     ) where
@@ -41,6 +42,22 @@ parseImports = V.toList <$> many parseImport
             TUpperStart x -> Just (ModuleName [x])
             TQualUpper x  -> Just (ModuleName (C8.split '.' x))
             _             -> Nothing
+
+parseHeader :: Parser ParseState (Header ByteString)
+parseHeader = do
+    imports <- parseImports
+    exports <- V.toList <$> many parseExportLine
+    pure $ Header imports (if null exports then Nothing else Just (concat exports))
+
+    where
+    parseExportLine = do
+        _ <- atLineStart (token TExport)
+        notAtLineStarts (notAtLineStart parseExport)
+
+    parseExport = (ExportFun <$> parseLowerStart)
+              <|> (do t <- parseUpperStart
+                      (ExportTypeAll t <$ (token TLParen *> token TDot *> token TDot *> token TRParen))
+                          <|> pure (ExportType t))
 
 parseDefn :: Parser ParseState (ModuleElement ByteString)
 parseDefn = atLineStart $ (ModuleDataDefn <$> parseDataDefn)

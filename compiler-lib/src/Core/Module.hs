@@ -1,4 +1,6 @@
-module Core.Module ( Fun (..)
+module Core.Module ( Export (..)
+                   , Fun (..)
+                   , Header (..)
                    , Module (..)
                    , ModuleName (..)
                    , TypeSig (..)
@@ -26,6 +28,16 @@ instance Semigroup (Module a s) where
 
 instance Monoid (Module a s) where
     mempty = Module [] [] []
+
+data Header s =
+    Header { headerImports :: ![ModuleName]
+           , headerExports :: !(Maybe [Export s])  -- ^ Nothing: no export list, so export everything
+           } deriving (Eq, Show)
+
+data Export s = ExportFun !s            -- ^ f
+              | ExportType !s           -- ^ T: the type, but not its constructors
+              | ExportTypeAll !s        -- ^ T(..): the type and all its constructors
+                  deriving (Eq, Show)
 
 data TypeSig s =
     TypeSig !s !(Type s)

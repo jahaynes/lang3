@@ -33,9 +33,20 @@ tests = testGroup "Monomorphise"
                 , ("id$Int", "Int -> Int")
                 , ("id$Bool", "Bool -> Bool") ]
 
-    , testCase "arrow type argument is flattened into the name" $
+    , testCase "arrow type argument is bracketed into the name" $
         monosTo [ ("id", "\\x. x"), ("main", "(id (\\y. y)) 1") ]
-                [ ("main", "Int"), ("id$Fn_Int_Int", "(Int -> Int) -> Int -> Int") ]
+                [ ("main", "Int"), ("id$(Int->Int)", "(Int -> Int) -> Int -> Int") ]
+
+    , testCase "applied type argument is bracketed into the name" $
+        monosTo [ ("id", "\\x. x"), ("main", "case id (Pair 1 True) of\n  Pair a b -> a") ]
+                [ ("main", "Int"), ("id$Pair(Int_Bool)", "Pair Int Bool -> Pair Int Bool") ]
+
+    , testCase "differently nested arrows get different names" $
+        monosTo [ ("id", "\\x. x")
+                , ("main", "let p = id (\\a f. f a) in let q = id (\\a. \\b c. a + b + c) in p 1 (\\x. x) + (q 1) 2 3") ]
+                [ ("main", "Int")
+                , ("id$(Int_(Int->Int)->Int)", "((Int, Int -> Int) -> Int) -> (Int, Int -> Int) -> Int")
+                , ("id$(Int->(Int_Int->Int))", "(Int -> (Int, Int) -> Int) -> Int -> (Int, Int) -> Int") ]
 
     , testCase "repeated use at one instantiation shares a copy" $
         monosTo [ ("id", "\\x. x"), ("main", "id (id 1)") ]
@@ -67,7 +78,10 @@ tests = testGroup "Monomorphise"
     ]
 
 parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule defs = Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+parseModule defs = Module [pair] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+
+pair :: DataDefn ByteString
+pair = DataDefn "Pair" ["a", "b"] [DCon "Pair" [TyVar "a", TyVar "b"]]
 
 runMono :: [(ByteString, ByteString)] -> IO (Either ByteString (Module (Expr (MType ByteString) ByteString) ByteString))
 runMono defs = case parseModule defs of

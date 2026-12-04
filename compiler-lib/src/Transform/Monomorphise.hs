@@ -141,8 +141,7 @@ specialise origName qs body concreteTy = do
             matched <- lift (matchInstantiation qs (typeOf body) concreteTy)
 
             let subst    = totalise qs matched
-                taken    = S.fromList (M.elems memo)
-                specName = specialisationName taken origName
+                specName = specialisationName origName
                                [ subst M.! v | v <- typeVarsInOrder qs (typeOf body) ]
 
             put $! M.insert (origName, concreteTy) specName memo
@@ -155,27 +154,23 @@ specialise origName qs body concreteTy = do
 
             pure specName
 
-specialisationName :: (IsString s, Ord s, Show s) => Set s -> s -> [Type s] -> s
-specialisationName taken origName args =
-    pick (fromString base) 2
+specialisationName :: (IsString s, Show s) => s -> [Type s] -> s
+specialisationName origName args =
+    fromString (renderName origName ++ "$" ++ argsPart)
 
     where
-    base = renderName origName ++ "$" ++ argsPart
-
     argsPart | null args = "_"
              | otherwise = intercalate "_" (map mangle args)
-
-    pick n i | n `S.member` taken = pick (fromString (base ++ "$" ++ show i)) (i + 1 :: Int)
-             | otherwise          = n
 
     mangle = \case
         TyVar v    -> renderName v
         TyCon c    -> renderName c
-        t@TyApp {} -> intercalate "_" (map mangle (spine t []))
-        TyArr ps r -> intercalate "_" ("Fn" : map mangle (ps <> [r]))
+        t@TyApp {} -> let (f, xs) = spine t []
+                      in mangle f ++ "(" ++ intercalate "_" (map mangle xs) ++ ")"
+        TyArr ps r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
 
     spine (TyApp f x) acc = spine f (x : acc)
-    spine t           acc = t : acc
+    spine t           acc = (t, acc)
 
 -- | The quantified variables of a type, in order of first appearance.
 typeVarsInOrder :: Ord s => Set s -> Type s -> [s]

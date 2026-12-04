@@ -3,7 +3,7 @@ module LoaderTest (tests) where
 import Core.Expression   (Expr (..), Op (..), Pattern (..), Term (..))
 import Core.Module
 import Loader            (fromDisk, libraryDir, loadPrelude, loadSource, loadWith, moduleFilePath)
-import Parse.LexAndParse (runModule, runModuleWithImports)
+import Parse.LexAndParse (runModule, runModuleWithHeader, runModuleWithImports)
 import TypeSystem.Types  (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString        (ByteString)
@@ -161,10 +161,10 @@ tests = testGroup "Loader"
                     "Module B is not imported, in B.b"
 
             , testCase "a name the module doesn't define" $
-                failsWith [("A", "x = 1")] "import A\nmain = A.y" "A does not define function y"
+                failsWith [("A", "x = 1")] "import A\nmain = A.y" "A does not export function y"
 
             , testCase "namespaces still apply" $
-                failsWith [("A", "T = C")] "import A\nmain = A.T" "A does not define constructor T"
+                failsWith [("A", "T = C")] "import A\nmain = A.T" "A does not export constructor T"
             ]
 
         , testCase "if is a case on the prelude's Bool, even where True is redefined" $
@@ -173,6 +173,76 @@ tests = testGroup "Loader"
                 Right md -> lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ]
                     @?= Just (Case () (DataCon () "Main.True" [])
                                  [ (PDataCon "True" [], int 1), (PDataCon "False" [], int 2) ])
+        ]
+
+    , testGroup "exports"
+
+        [ testCase "export lines parse after the imports" $
+            headerIs "import A\nexport f Maybe(..)\nexport Set\n  g\nf = 1"
+                (Header [ModuleName ["A"]]
+                        (Just [ExportFun "f", ExportTypeAll "Maybe", ExportType "Set", ExportFun "g"]))
+
+        , testCase "no export line exports everything" $
+            headerIs "f = 1" (Header [] Nothing)
+
+        , testCase "an empty export line exports nothing" $
+            headerIs "export\nf = 1" (Header [] (Just []))
+
+        , testCase "export must come before definitions" $
+            case runModuleWithHeader "f = 1\nexport f" of
+                Left _  -> pure ()
+                Right r -> assertFailure $ "expected a parse error, got " <> show r
+
+        , testCase "exported names can't be qualified" $
+            case runModuleWithHeader "export A.f\nf = 1" of
+                Left _  -> pure ()
+                Right r -> assertFailure $ "expected a parse error, got " <> show r
+
+        , testCase "an unexported function is not in scope for importers" $
+            failsWith [("A", "export f\nf = g\ng = 1")] "import A\nmain = g"
+                "Not in scope: function g"
+
+        , testCase "nor can it be named qualified" $
+            failsWith [("A", "export f\nf = g\ng = 1")] "import A\nmain = A.g"
+                "A does not export function g"
+
+        , testCase "an unexported function is still linked, under its qualified name" $
+            loadsFuns [("A", "export f\nf = g\ng = 1")] "import A\nmain = f"
+                ["A.f", "A.g", "Main.main"]
+
+        , testCase "the module itself sees all its names, qualified or not" $
+            loadsFuns [("A", "export f\nf = A.g + g\ng = 1")] "import A\nmain = f"
+                ["A.f", "A.g", "Main.main"]
+
+        , testCase "a hidden name doesn't clash with the importer's" $
+            mainIs [("A", "export f\nf = 1\ng = 2"), ("B", "g = 3")] "import A\nimport B\nmain = g"
+                (var "B.g")
+
+        , testCase "T(..) exports the type and its constructors" $
+            loadsFuns [("A", "export Maybe(..)\nMaybe a = Nothing | Just a")]
+                "import A\nf : Maybe Int -> Int\nf m = 1\nmain = f (Just 1)" ["Main.f", "Main.main"]
+
+        , testCase "T exports the type but not its constructors" $ do
+            loadsFuns [("A", "export Box box\nBox = Box Int\nbox = Box 1")]
+                "import A\nf : Box -> Int\nf b = 1\nmain = f box" ["A.box", "Main.f", "Main.main"]
+            failsWith [("A", "export Box box\nBox = Box Int\nbox = Box 1")]
+                "import A\nmain = Box 1" "Not in scope: constructor Box"
+
+        , testCase "exporting a function that isn't defined" $
+            failsWith [("A", "export f\ng = 1")] "import A\nmain = 1"
+                "In A: Exported function f is not defined"
+
+        , testCase "exporting a type that isn't defined" $
+            failsWith [("A", "export T(..)\ng = 1")] "import A\nmain = 1"
+                "In A: Exported type T is not defined"
+
+        , testCase "a type can't be exported by naming a constructor" $
+            failsWith [("A", "export C\nT = C")] "import A\nmain = 1"
+                "In A: Exported type C is not defined"
+
+        , testCase "a primitive type has no constructors to export" $
+            failsWith [] "export Int(..)\nmain = 1"
+                "In <main>: Exported type Int is not defined"
         ]
 
     , testGroup "the Core prelude"
@@ -215,6 +285,12 @@ importsAre src expected =
     case runModuleWithImports src of
         Left err      -> assertFailure $ "parse error: " <> C8.unpack err
         Right (is, _) -> is @?= expected
+
+headerIs :: ByteString -> Header ByteString -> Assertion
+headerIs src expected =
+    case runModuleWithHeader src of
+        Left err     -> assertFailure $ "parse error: " <> C8.unpack err
+        Right (h, _) -> h @?= expected
 
 loadsFuns :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 loadsFuns mods src expected =

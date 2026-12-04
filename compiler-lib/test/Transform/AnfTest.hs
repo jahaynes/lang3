@@ -51,9 +51,9 @@ tests = testGroup "Anf"
 
     , testCase "closure argument is let-bound" $
         normsTo "\\x. f (\\y. x)"
-            [ fun "ll_0" ["x"] ["y"] (atom (var "x"))
+            [ fun "main$0" ["x"] ["y"] (atom (var "x"))
             , fun "main" []    ["x"]
-                (nlet "anf_0" (cmkClo ["x"] "ll_0")
+                (nlet "anf_0" (cmkClo ["x"] "main$0")
                     (capp (var "f") [var "anf_0"]))
             ]
 
@@ -96,34 +96,34 @@ tests = testGroup "Anf"
 
     , testCase "renamed let is renamed in closure captures" $
         normsTo "\\x. f (let x = 1 in \\y. x) x"
-            [ fun "ll_0" ["x"] ["y"] (atom (var "x"))
+            [ fun "main$0" ["x"] ["y"] (atom (var "x"))
             , fun "main" []    ["x"]
                 (nlet "anf_0" (atom (int 1))
-                    (nlet "anf_1" (cmkCloAs [("x", "anf_0")] "ll_0")
+                    (nlet "anf_1" (cmkCloAs [("x", "anf_0")] "main$0")
                         (capp (var "f") [var "anf_1", var "x"])))
             ]
 
     , testCase "renamed capture keeps its code name" $
         normsTo "\\b x. f (let x = 100 in \\y. b - x) x"
-            [ fun "ll_0" ["b", "x"] ["y"] (cbinOp Minus (var "b") (var "x"))
+            [ fun "main$0" ["b", "x"] ["y"] (cbinOp Minus (var "b") (var "x"))
             , fun "main" []         ["b", "x"]
                 (nlet "anf_0" (atom (int 100))
-                    (nlet "anf_1" (cmkCloAs [("b", "b"), ("x", "anf_0")] "ll_0")
+                    (nlet "anf_1" (cmkCloAs [("b", "b"), ("x", "anf_0")] "main$0")
                         (capp (var "f") [var "anf_1", var "x"])))
             ]
 
     , testCase "recursive let is a NLetRec" $
         normsTo "\\x. let f y = f x in f"
-            [ fun "ll_0" ["f", "x"] ["y"] (capp (var "f") [var "x"])
+            [ fun "main$0" ["f", "x"] ["y"] (capp (var "f") [var "x"])
             , fun "main" []         ["x"]
-                (nletRec [("f", cmkClo ["f", "x"] "ll_0")] (atom (var "f")))
+                (nletRec [("f", cmkClo ["f", "x"] "main$0")] (atom (var "f")))
             ]
 
     , testCase "recursive let's right-hand side is normalised in place" $
         normsTo "\\x. let f = g (\\y. f y) in f"
-            [ fun "ll_0" ["f"] ["y"] (capp (var "f") [var "y"])
+            [ fun "main$0" ["f"] ["y"] (capp (var "f") [var "y"])
             , fun "main" []    ["x"]
-                (nletRec [("f", nlet "anf_0" (cmkClo ["f"] "ll_0")
+                (nletRec [("f", nlet "anf_0" (cmkClo ["f"] "main$0")
                                     (capp (var "g") [var "anf_0"]))]
                     (atom (var "f")))
             ]
@@ -228,8 +228,8 @@ tests = testGroup "Anf"
     , testCase "binop operand inside a lambda is captured" $
         normsExprTo
             (Lam () ["x"] (Lam () ["y"] (BinOp () Plus (eVar "x") (eVar "y"))))
-            [ fun "ll_0" ["x"] ["y"] (cbinOp Plus (var "x") (var "y"))
-            , fun "main" []    ["x"] (cmkClo ["x"] "ll_0")
+            [ fun "main$0" ["x"] ["y"] (cbinOp Plus (var "x") (var "y"))
+            , fun "main" []    ["x"] (cmkClo ["x"] "main$0")
             ]
 
     , testCase "pattern variable that shadows a parameter is renamed" $

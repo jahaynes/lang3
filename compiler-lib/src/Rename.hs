@@ -5,8 +5,8 @@ module Rename ( Exports (..)
               ) where
 
 import Core.Expression  (Expr (..), Pattern (..), Term (..), patternVars)
-import Core.Module      (Fun (..), Module (..), ModuleName (..), TypeSig (..), preludeName, qualify,
-                         renderModuleName)
+import Core.Module      (Export (..), Fun (..), Module (..), ModuleName (..), TypeSig (..), preludeName,
+                         qualify, renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString       (ByteString)
@@ -21,6 +21,12 @@ data Exports =
             , exConstructors :: !(Set ByteString)
             , exTypes        :: !(Set ByteString)
             } deriving (Eq, Show)
+
+instance Semigroup Exports where
+    Exports f c t <> Exports f' c' t' = Exports (f <> f') (c <> c') (t <> t')
+
+instance Monoid Exports where
+    mempty = Exports mempty mempty mempty
 
 primitiveTypes :: [ByteString]
 primitiveTypes = ["Int", "String"]
@@ -55,15 +61,20 @@ data Env =
         , envImports :: ![(ModuleName, Exports)]
         }
 
+-- | Resolve and qualify every name in a module. Returns what importers of
+-- the module can see: everything it defines, or what its export list names.
+-- The module itself sees all its own names.
 renameModule :: ModuleName
              -> [(ModuleName, Exports)]
+             -> Maybe [Export ByteString]
              -> Module (Expr t ByteString) ByteString
              -> Either ByteString (Exports, Module (Expr t ByteString) ByteString)
-renameModule self imports md = do
-    dds  <- traverse dataDefn (getDataDefns md)
-    sigs <- traverse typeSig  (getTypeSigs md)
-    funs <- traverse fun      (getFunDefns md)
-    pure (own, Module dds sigs funs)
+renameModule self imports exportList md = do
+    visible <- maybe (pure own) (restrictExports md own) exportList
+    dds     <- traverse dataDefn (getDataDefns md)
+    sigs    <- traverse typeSig  (getTypeSigs md)
+    funs    <- traverse fun      (getFunDefns md)
+    pure (visible, Module dds sigs funs)
 
     where
     own = exportsOf self md
@@ -76,6 +87,26 @@ renameModule self imports md = do
     typeSig (TypeSig f t) = TypeSig (q f) <$> renameType env t
 
     fun (Fun f e) = Fun (q f) <$> renameExpr env S.empty e
+
+restrictExports :: Module a ByteString -> Exports -> [Export ByteString] -> Either ByteString Exports
+restrictExports md own = fmap mconcat . traverse one
+    where
+    one = \case
+        ExportFun f
+            | f `S.member` exFunctions own -> Right mempty { exFunctions = S.singleton f }
+            | otherwise                    -> Left $ "Exported function " <> f <> " is not defined"
+        ExportType t
+            | isType t  -> Right mempty { exTypes = S.singleton t }
+            | otherwise -> Left $ "Exported type " <> t <> " is not defined"
+        ExportTypeAll t ->
+            case [ dcs | DataDefn t' _ dcs <- getDataDefns md, t' == t ] of
+                dcs : _ -> Right mempty { exTypes        = S.singleton t
+                                        , exConstructors = S.fromList [ c | DCon c _ <- dcs ] }
+                []
+                    | isType t  -> Left $ "Exported type " <> t <> " has no constructors to export"
+                    | otherwise -> Left $ "Exported type " <> t <> " is not defined"
+
+    isType t = t `S.member` exTypes own
 
 splitQualified :: ByteString -> Maybe (ModuleName, ByteString)
 splitQualified n =
@@ -99,12 +130,16 @@ resolve env ns name =
     where
     label = namespaceLabel ns
 
-    qualified m x =
-        case lookup m ((envSelf env, envOwn env) : envImports env) of
-            Nothing -> Left $ "Module " <> renderModuleName m <> " is not imported, in " <> name
-            Just ex
-                | x `S.member` inNamespace ns ex -> Right (qualify m x)
-                | otherwise -> Left $ renderModuleName m <> " does not define " <> label <> " " <> x
+    qualified m x
+        | m == envSelf env = from (envOwn env) "define"
+        | otherwise =
+            case lookup m (envImports env) of
+                Nothing -> Left $ "Module " <> renderModuleName m <> " is not imported, in " <> name
+                Just ex -> from ex "export"
+        where
+        from ex verb
+            | x `S.member` inNamespace ns ex = Right (qualify m x)
+            | otherwise = Left $ renderModuleName m <> " does not " <> verb <> " " <> label <> " " <> x
 
 renameType :: Env -> Type ByteString -> Either ByteString (Type ByteString)
 renameType env = go

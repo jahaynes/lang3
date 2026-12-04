@@ -3,6 +3,7 @@ module Parse.Token where
 import Data.ByteString (ByteString)
 
 data Token = TImport
+           | TExport
 
            | TLet
            | TIn

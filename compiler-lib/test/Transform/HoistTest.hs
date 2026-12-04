@@ -27,115 +27,116 @@ tests = testGroup "Hoist"
 
     , testCase "inner lambda is hoisted and replaced by a closure" $
         hoistsTo "\\x. \\y. x"
-            [ fun "ll_0" ["x"] ["y"] (var "x")
-            , fun "main" []    ["x"] (mkClo ["x"] "ll_0")
+            [ fun "main$0" ["x"] ["y"] (var "x")
+            , fun "main" []    ["x"] (mkClo ["x"] "main$0")
             ]
 
     , testCase "inner closure that captures nothing still gets a MkClo" $
         hoistsTo "\\x. \\y. y"
-            [ fun "ll_0" [] ["y"] (var "y")
-            , fun "main" [] ["x"] (mkClo [] "ll_0")
+            [ fun "main$0" [] ["y"] (var "y")
+            , fun "main" [] ["x"] (mkClo [] "main$0")
             ]
 
     , testCase "nested lambdas are hoisted innermost first" $
         hoistsTo "\\x. \\y. \\z. x y z"
-            [ fun "ll_1" ["x", "y"] ["z"] (app (var "x") [var "y", var "z"])
-            , fun "ll_0" ["x"]      ["y"] (mkClo ["x", "y"] "ll_1")
-            , fun "main" []         ["x"] (mkClo ["x"] "ll_0")
+            [ fun "main$1" ["x", "y"] ["z"] (app (var "x") [var "y", var "z"])
+            , fun "main$0" ["x"]      ["y"] (mkClo ["x", "y"] "main$1")
+            , fun "main" []         ["x"] (mkClo ["x"] "main$0")
             ]
 
     , testCase "lambda in argument position is hoisted" $
         hoistsTo "\\x. f (\\y. x)"
-            [ fun "ll_0" ["x"] ["y"] (var "x")
-            , fun "main" []    ["x"] (app (var "f") [mkClo ["x"] "ll_0"])
+            [ fun "main$0" ["x"] ["y"] (var "x")
+            , fun "main" []    ["x"] (app (var "f") [mkClo ["x"] "main$0"])
             ]
 
     , testCase "sibling lambdas get distinct names" $
         hoistsTo "\\x. f (\\y. x) (\\z. z)"
-            [ fun "ll_0" ["x"] ["y"] (var "x")
-            , fun "ll_1" []    ["z"] (var "z")
+            [ fun "main$0" ["x"] ["y"] (var "x")
+            , fun "main$1" []    ["z"] (var "z")
             , fun "main" []    ["x"]
-                (app (var "f") [mkClo ["x"] "ll_0", mkClo [] "ll_1"])
+                (app (var "f") [mkClo ["x"] "main$0", mkClo [] "main$1"])
             ]
 
     , testCase "closed let-bound function is lifted and its binding removed" $
         hoistsTo "\\x. let f y = y in \\z. f z"
-            [ fun "ll_0" [] ["y"] (var "y")
-            , fun "ll_1" [] ["z"] (app (var "ll_0") [var "z"])
-            , fun "main" [] ["x"] (mkClo [] "ll_1")
+            [ fun "main$0" [] ["y"] (var "y")
+            , fun "main$1" [] ["z"] (app (var "main$0") [var "z"])
+            , fun "main" [] ["x"] (mkClo [] "main$1")
             ]
 
     , testCase "recursive reference in a lifted function is renamed" $
         hoistsTo "let f x = f x in f 1"
-            [ fun "ll_0" [] ["x"] (app (var "ll_0") [var "x"])
-            , fun "main" [] []    (app (var "ll_0") [int 1])
+            [ fun "main$0" [] ["x"] (app (var "main$0") [var "x"])
+            , fun "main" [] []    (app (var "main$0") [int 1])
             ]
 
     , testCase "let-bound function with free locals keeps its binding" $
         hoistsTo "\\x. let f y = x in \\z. f z"
-            [ fun "ll_0" ["x"] ["y"] (var "x")
-            , fun "ll_1" ["f"] ["z"] (app (var "f") [var "z"])
+            [ fun "main$0" ["x"] ["y"] (var "x")
+            , fun "main$1" ["f"] ["z"] (app (var "f") [var "z"])
             , fun "main" []    ["x"]
-                (lett [("f", mkClo ["x"] "ll_0")] (mkClo ["f"] "ll_1"))
+                (lett [("f", mkClo ["x"] "main$0")] (mkClo ["f"] "main$1"))
             ]
 
     , testCase "let-bound value keeps its binding" $
         hoistsTo "\\x. let a = 1 in \\z. a"
-            [ fun "ll_0" ["a"] ["z"] (var "a")
-            , fun "main" []    ["x"] (lett [("a", int 1)] (mkClo ["a"] "ll_0"))
+            [ fun "main$0" ["a"] ["z"] (var "a")
+            , fun "main" []    ["x"] (lett [("a", int 1)] (mkClo ["a"] "main$0"))
             ]
 
     , testCase "lambda parameter shadows a lifted name" $
         hoistsTo "let f x = x in \\f. f"
-            [ fun "ll_0" [] ["x"] (var "x")
-            , fun "ll_1" [] ["f"] (var "f")
-            , fun "main" [] []    (mkClo [] "ll_1")
+            [ fun "main$0" [] ["x"] (var "x")
+            , fun "main$1" [] ["f"] (var "f")
+            , fun "main" [] []    (mkClo [] "main$1")
             ]
 
     , testCase "let binder shadows a lifted name" $
         hoistsTo "let f x = x in let f = 1 in f"
-            [ fun "ll_0" [] ["x"] (var "x")
+            [ fun "main$0" [] ["x"] (var "x")
             , fun "main" [] []    (lett [("f", int 1)] (var "f"))
             ]
 
     , testCase "lifted name is not renamed outside its let" $
         hoistsTo "g (let f x = x in f) f"
-            [ fun "ll_0" [] ["x"] (var "x")
-            , fun "main" [] []    (app (var "g") [var "ll_0", var "f"])
+            [ fun "main$0" [] ["x"] (var "x")
+            , fun "main" [] []    (app (var "g") [var "main$0", var "f"])
             ]
 
     , testCase "globals are referenced directly" $
         hoistsModuleTo [("main", "\\x. \\y. g x"), ("g", "\\a. a")]
-            [ fun "ll_0" ["x"] ["y"] (app (var "g") [var "x"])
-            , fun "main" []    ["x"] (mkClo ["x"] "ll_0")
+            [ fun "main$0" ["x"] ["y"] (app (var "g") [var "x"])
+            , fun "main" []    ["x"] (mkClo ["x"] "main$0")
             , fun "g"    []    ["a"] (var "a")
             ]
 
-    , testCase "fresh names are unique across the whole module" $
-        hoistsModuleTo [("main", "\\x. \\y. x"), ("other", "\\a. \\b. a")]
-            [ fun "ll_0"  ["x"] ["y"] (var "x")
-            , fun "ll_1"  ["a"] ["b"] (var "a")
-            , fun "main"  []    ["x"] (mkClo ["x"] "ll_0")
-            , fun "other" []    ["a"] (mkClo ["a"] "ll_1")
+    , testCase "hoisted names are numbered per top level, under its name" $
+        hoistsModuleTo [("main", "\\x. \\y. x"), ("Data.List.other", "\\a. \\b. \\c. a")]
+            [ fun "main$0"            ["x"] ["y"] (var "x")
+            , fun "Data.List.other$1" ["a"] ["c"] (var "a")
+            , fun "Data.List.other$0" ["a"] ["b"] (mkClo ["a"] "Data.List.other$1")
+            , fun "main"              []    ["x"] (mkClo ["x"] "main$0")
+            , fun "Data.List.other"   []    ["a"] (mkClo ["a"] "Data.List.other$0")
             ]
 
     , testCase "mixed lifted and captured bindings" $
         hoistsTo "let f x = f x in let a = 1 in let g y = a in g f"
-            [ fun "ll_0" []    ["x"] (app (var "ll_0") [var "x"])
-            , fun "ll_1" ["a"] ["y"] (var "a")
+            [ fun "main$0" []    ["x"] (app (var "main$0") [var "x"])
+            , fun "main$1" ["a"] ["y"] (var "a")
             , fun "main" []    []
                 (lett [("a", int 1)]
-                    (lett [("g", mkClo ["a"] "ll_1")]
-                        (app (var "g") [var "ll_0"])))
+                    (lett [("g", mkClo ["a"] "main$1")]
+                        (app (var "g") [var "main$0"])))
             ]
 
     , testCase "lambda in a case alternative is hoisted" $
         hoistsExprTo
             (eLam ["x"] (Case () (eVar "x")
                 [ (PDataCon "Cons" [PVar "h", PWild], eLam ["y"] (eVar "h")) ]))
-            [ fun "ll_0" ["h"] ["y"] (var "h")
+            [ fun "main$0" ["h"] ["y"] (var "h")
             , fun "main" []    ["x"]
-                (caseOf (var "x") [ (PDataCon "Cons" [PVar "h", PWild], mkClo ["h"] "ll_0") ])
+                (caseOf (var "x") [ (PDataCon "Cons" [PVar "h", PWild], mkClo ["h"] "main$0") ])
             ]
 
     , testCase "lifted name is renamed in scrutinee and constructor fields" $
@@ -143,9 +144,9 @@ tests = testGroup "Hoist"
             (Let [((), "f", eLam ["x"] (eVar "x"))]
                  (Case () (eVar "f")
                      [ (PWild, DataCon () "Cons" [eVar "f", DataCon () "Nil" []]) ]))
-            [ fun "ll_0" [] ["x"] (var "x")
+            [ fun "main$0" [] ["x"] (var "x")
             , fun "main" [] []
-                (caseOf (var "ll_0") [ (PWild, dataCon "Cons" [var "ll_0", dataCon "Nil" []]) ])
+                (caseOf (var "main$0") [ (PWild, dataCon "Cons" [var "main$0", dataCon "Nil" []]) ])
             ]
 
     , testCase "pattern variable shadows a lifted name" $
@@ -154,11 +155,11 @@ tests = testGroup "Hoist"
                  (Case () (eVar "v")
                      [ (PDataCon "Cons" [PVar "f", PWild], eVar "f")
                      , (PWild, eVar "f") ]))
-            [ fun "ll_0" [] ["x"] (var "x")
+            [ fun "main$0" [] ["x"] (var "x")
             , fun "main" [] []
                 (caseOf (var "v")
                     [ (PDataCon "Cons" [PVar "f", PWild], var "f")
-                    , (PWild, var "ll_0") ])
+                    , (PWild, var "main$0") ])
             ]
     ]
 

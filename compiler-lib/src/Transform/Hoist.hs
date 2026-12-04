@@ -17,22 +17,27 @@ import           Data.Set                       (Set)
 import qualified Data.Set as S
 import           Data.String                    (IsString (..))
 
+-- | Reader: renames of let-bound lambdas to their hoisted names.
+--   Writer: the hoisted functions.
+--   State:  the top level being hoisted out of, and the next number for it.
 type H t s m a =
-    RWST (Map s s) [HFun t s] Int m a
+    RWST (Map s s) [HFun t s] (s, Int) m a
 
-hoist :: (Monad m, Ord s, IsString s, LitTypes t)
+hoist :: (Monad m, Ord s, IsString s, Semigroup s, LitTypes t)
       => Module (CCExpr t s) s
       -> m (HModule t s)
 hoist md = do
     (fs', _, funs) <- runRWST (traverse hFun (getFunDefns md))
                               M.empty
-                              0
+                              ("", 0)
     pure $ HModule (funs <> fs')
 
-hFun :: (Monad m, Ord s, IsString s, LitTypes t)
+hFun :: (Monad m, Ord s, IsString s, Semigroup s, LitTypes t)
      => Fun (CCExpr t s) s
      -> H t s m (HFun t s)
-hFun (Fun name e) =
+hFun (Fun name e) = do
+
+    put (name, 0)
 
     case e of
 
@@ -43,7 +48,7 @@ hFun (Fun name e) =
         _nonFunction ->
             HFun name (ccTypeOf e) mempty [] <$> hExpr e
 
-hExpr :: (Hoist a, Monad m, Ord s, IsString s)
+hExpr :: (Hoist a, Monad m, Ord s, IsString s, Semigroup s)
       => CCExpr t s
       -> H t s m (a t s)
 hExpr e =
@@ -99,7 +104,7 @@ hExpr e =
     liftable (_, n, CCClosure ty env ps b) | S.null env = Just (n, ty, env, ps, b)
     liftable _                                         = Nothing
 
-emit :: (Monad m, Ord s, IsString s)
+emit :: (Monad m, Ord s, IsString s, Semigroup s)
      => s
      -> t
      -> Set s
@@ -120,11 +125,11 @@ ccTypeOf = \case
     CCCase t _ _       -> t
     CCBinOp t _ _ _    -> t
 
-fresh :: (Monad m, IsString s) => H t s m s
+fresh :: (Monad m, Semigroup s, IsString s) => H t s m s
 fresh = do
-    n <- get
-    put (n + 1)
-    pure . fromString $ "ll_" <> show n
+    (top, n) <- get
+    put (top, n + 1)
+    pure $ top <> "$" <> fromString (show n)
 
 shadow :: (Monad m, Ord s) => [s] -> H t s m a -> H t s m a
 shadow ns = local $ \rn -> foldr M.delete rn ns
