@@ -8,6 +8,7 @@ module Core.Module ( Export (..)
                    , mainModuleName
                    , preludeName
                    , qualify
+                   , qualifyFunction
                    , renderModuleName
                    ) where
 
@@ -63,7 +64,13 @@ mainModuleName = ModuleName ["Main"]
 qualify :: ModuleName -> ByteString -> ByteString
 qualify m x
     | m == preludeName = x
-    | otherwise        = renderModuleName m <> "." <> x
+    | otherwise        = qualifyFunction m x
+
+-- | The canonical name of a module's function: always qualified, the
+-- prelude's too ("Core.id"). A bare one could be captured by a local of the
+-- same name, as in \id. Core.id id.
+qualifyFunction :: ModuleName -> ByteString -> ByteString
+qualifyFunction m x = renderModuleName m <> "." <> x
 
 entryPoint :: IsString s => s
 entryPoint = "Main.main"

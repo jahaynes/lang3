@@ -265,6 +265,19 @@ tests = testGroup "Loader"
                 Left err -> assertFailure (C8.unpack err)
                 Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool", "Main.Bool"]
 
+        , testCase "its functions are qualified, though its types and constructors aren't" $ do
+            load [("Core", coreWithId)] "main = id True" >>= \case
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> do
+                    [ f | Fun f _ <- getFunDefns md ] @?= ["Core.id", "Main.main"]
+                    [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool"]
+            mainIs [("Core", coreWithId)] "main = id True"
+                (App () (var "Core.id") [DataCon () "True" []])
+
+        , testCase "so a local can't capture one of its functions" $
+            mainIs [("Core", coreWithId)] "main = \\id. Core.id id"
+                (Lam () ["id"] (App () (var "Core.id") [var "id"]))
+
         , testCase "the prelude on its own" $
             libraryDir >>= loadPrelude . fromDisk . pure >>= \case
                 Left err -> assertFailure (C8.unpack err)
@@ -310,6 +323,9 @@ mainIs mods src expected =
     load mods src >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md -> lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ] @?= Just expected
+
+coreWithId :: ByteString
+coreWithId = "Bool = False | True\nid x = x"
 
 var :: ByteString -> Expr () ByteString
 var = Term . Var ()

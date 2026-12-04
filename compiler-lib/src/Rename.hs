@@ -6,7 +6,7 @@ module Rename ( Exports (..)
 
 import Core.Expression  (Expr (..), Pattern (..), Term (..), patternVars)
 import Core.Module      (Export (..), Fun (..), Module (..), ModuleName (..), TypeSig (..), preludeName,
-                         qualify, renderModuleName)
+                         qualify, qualifyFunction, renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString       (ByteString)
@@ -49,6 +49,12 @@ namespaceLabel = \case
     Constructors -> "constructor"
     Types        -> "type"
 
+qualifyIn :: Namespace -> ModuleName -> ByteString -> ByteString
+qualifyIn = \case
+    Functions    -> qualifyFunction
+    Constructors -> qualify
+    Types        -> qualify
+
 inNamespace :: Namespace -> Exports -> Set ByteString
 inNamespace = \case
     Functions    -> exFunctions
@@ -80,13 +86,14 @@ renameModule self imports exportList md = do
     own = exportsOf self md
     env = Env self own (nub [ (m, ex) | (m, ex) <- imports, m /= self ])
     q   = qualify self
+    qf  = qualifyFunction self
 
     dataDefn (DataDefn t vs dcs) =
         DataDefn (q t) vs <$> traverse (\(DCon c fs) -> DCon (q c) <$> traverse (renameType env) fs) dcs
 
-    typeSig (TypeSig f t) = TypeSig (q f) <$> renameType env t
+    typeSig (TypeSig f t) = TypeSig (qf f) <$> renameType env t
 
-    fun (Fun f e) = Fun (q f) <$> renameExpr env S.empty e
+    fun (Fun f e) = Fun (qf f) <$> renameExpr env S.empty e
 
 restrictExports :: Module a ByteString -> Exports -> [Export ByteString] -> Either ByteString Exports
 restrictExports md own = fmap mconcat . traverse one
@@ -119,10 +126,10 @@ resolve env ns name =
     case splitQualified name of
         Just (m, x) -> qualified m x
         Nothing
-            | name `S.member` inNamespace ns (envOwn env) -> Right (qualify (envSelf env) name)
+            | name `S.member` inNamespace ns (envOwn env) -> Right (qualifyIn ns (envSelf env) name)
             | otherwise ->
                 case [ m | (m, ex) <- envImports env, name `S.member` inNamespace ns ex ] of
-                    [m] -> Right (qualify m name)
+                    [m] -> Right (qualifyIn ns m name)
                     []  -> Left $ "Not in scope: " <> label <> " " <> name
                     ms  -> Left $ "Ambiguous " <> label <> " " <> name <> ": it could be "
                                <> BS.intercalate " or " [ renderModuleName m <> "." <> name | m <- ms ]
@@ -138,7 +145,7 @@ resolve env ns name =
                 Just ex -> from ex "export"
         where
         from ex verb
-            | x `S.member` inNamespace ns ex = Right (qualify m x)
+            | x `S.member` inNamespace ns ex = Right (qualifyIn ns m x)
             | otherwise = Left $ renderModuleName m <> " does not " <> verb <> " " <> label <> " " <> x
 
 renameType :: Env -> Type ByteString -> Either ByteString (Type ByteString)
