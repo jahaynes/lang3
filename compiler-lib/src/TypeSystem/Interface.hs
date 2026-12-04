@@ -44,10 +44,11 @@ data Interface =
 
 interfaceOf :: ModuleName
             -> Exports
-            -> Map ByteString (Expr (Type ByteString) ByteString)  -- ^ the imports' generic functions
+            -> Map ByteString (Expr (Type ByteString) ByteString)
+            -> Map ByteString Int
             -> Module (Expr (Type ByteString) ByteString) ByteString
             -> Either ByteString Interface
-interfaceOf name exports importedGenerics md = do
+interfaceOf name exports importedGenerics importedArities md = do
 
     let Exports funsOut consOut typesOut = canonicalExports name exports
 
@@ -59,13 +60,18 @@ interfaceOf name exports importedGenerics md = do
 
     let funs = M.fromList [ (n, canonical (typeOf e)) | Fun n e <- getFunDefns md, n `S.member` funsOut ]
 
-        arities = M.fromList [ (n, lambdaArity e) | Fun n e <- getFunDefns md, n `S.member` funsOut ]
-
         ctors' = M.map (\(Forall _ t) -> canonical t) ctors
 
         available = M.fromList [ (n, e) | Fun n e <- getFunDefns md, isGeneric e ] `M.union` importedGenerics
 
         generics = reachable available [ n | n <- M.keys funs, n `M.member` available ]
+
+        ownArities = M.fromList [ (n, lambdaArity e) | Fun n e <- getFunDefns md ]
+
+        usedByGenerics = foldMap freeVars (M.elems generics)
+
+        arities = M.restrictKeys ownArities funsOut
+                  `M.union` M.restrictKeys (ownArities `M.union` importedArities) usedByGenerics
 
         hash = fingerprintString (show ( M.toList types, M.toList ctors', M.toList funs, M.toList arities
                                        , M.toList generics ))

@@ -6,6 +6,7 @@ module Transform.Monomorphise ( isGeneric
 
 import Core.Expression             (Expr (..), Term (..), patternVars)
 import Core.Module                 (Fun (..), Module (..), entryPoint)
+import Link                        (linkBy)
 import TypeSystem.CallGraph        (CallGraph (..))
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, substituteType,
                                     traverseExprType, typeOf)
@@ -79,15 +80,7 @@ specialiseFrom importedGenerics isRoot md = do
         Fun n <$> lift (monoExpr e')
 
 linkSpecialisations :: (Eq a, Ord s, Show s, IsString s) => [[Fun a s]] -> Either s [Fun a s]
-linkSpecialisations = fmap (reverse . snd) . foldM add (M.empty, []) . concat
-    where
-    add (seen, acc) f@(Fun n e) =
-        case M.lookup n seen of
-            Nothing -> pure (M.insert n e seen, f : acc)
-            Just e'
-                | e == e'   -> pure (seen, acc)
-                | otherwise -> Left $ fromString
-                                   [iii|Internal error: two different definitions of #{renderName n}|]
+linkSpecialisations = linkBy (\(Fun n _) -> n)
 
 quantified :: Ord s => Expr (Type s) s -> Set s
 quantified = foldMap freeInType . exprTypes

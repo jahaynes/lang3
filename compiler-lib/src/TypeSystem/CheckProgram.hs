@@ -28,7 +28,7 @@ checkProgram = fmap (reverse . snd) . foldM step (M.empty, [])
     step (ifaces, acc) (LoadedModule name imports exports md) = do
         deps  <- traverse (interfaceFor ifaces name) imports
         typed <- inModule name (inferModuleWith (imported deps) md)
-        iface <- inModule name (interfaceOf name exports (foldMap ifaceGenerics deps) typed)
+        iface <- inModule name (interfaceOf name exports (foldMap ifaceGenerics deps) (foldMap ifaceArities deps) typed)
         pure (M.insert name iface ifaces, CheckedModule name imports iface typed : acc)
 
     interfaceFor ifaces name i =

@@ -1,4 +1,5 @@
 module Transform.EtaSaturate ( etaSaturate
+                             , etaSaturateWith
                              ) where
 
 import Core.Expression  (Expr (..), Term (..), patternVars)
@@ -63,7 +64,13 @@ import           Data.String.Interpolate          (iii)
 etaSaturate :: (IsString s, Ord s, Show s)
             => Module (Expr (MType s) s) s
             -> Either s (Module (Expr (MType s) s) s)
-etaSaturate md = do
+etaSaturate = etaSaturateWith mempty
+
+etaSaturateWith :: (IsString s, Ord s, Show s)
+                => Set s
+                -> Module (Expr (MType s) s) s
+                -> Either s (Module (Expr (MType s) s) s)
+etaSaturateWith importedNullary md = do
 
     fs' <- evalStateT (runReaderT (traverse eFun fs) nullaryTops) 0
 
@@ -72,7 +79,7 @@ etaSaturate md = do
     where
     fs = getFunDefns md
 
-    nullaryTops = S.fromList [ n | Fun n body <- fs, not (takesArguments body) ]
+    nullaryTops = importedNullary <> S.fromList [ n | Fun n body <- fs, not (takesArguments body) ]
 
     takesArguments = \case
         Lam _ (_:_) _ -> True
@@ -83,7 +90,8 @@ etaSaturate md = do
 type Sat s = ReaderT (Set s) (StateT Int (Either s))
 
 eFun :: (IsString s, Ord s, Show s) => Fun (Expr (MType s) s) s -> Sat s (Fun (Expr (MType s) s) s)
-eFun (Fun n body) =
+eFun (Fun n body) = do
+    lift (put 0)
     Fun n <$> case body of
                   -- Keeps its binders (none, for \ -> e: still a
                   -- 0-parameter function).

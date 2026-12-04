@@ -25,6 +25,7 @@ library
     import:           common
     exposed-modules:  Core.Expression
                       Core.Module
+                      Link
                       Loader
                       Parse.Expression
                       Parse.Lex

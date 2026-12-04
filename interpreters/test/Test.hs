@@ -120,6 +120,18 @@ main = defaultMain $ testGroup "interpreters"
             Left err -> assertFailure [i|load: #{err}|]
             Right md -> runsModuleTo md "5"
 
+    , testGroup "compiled a module at a time"
+
+        [ testCase "an imported 0-parameter function is called on reference" $
+            runsWith "import Inc\nmain = inc 41" "42"
+
+        , testCase "a generic's private 0-parameter helper is called on reference where it's specialised" $
+            runsWith "import Gen\nmain = apply (\\x. x + 1) 1" "12"
+
+        , testCase "two modules' copies of a specialisation link as one" $
+            runsWith "import Gen\nimport UsesGen\nmain = apply (\\x. x) 1 + b" "21"
+        ]
+
     , testGroup "too many arguments are rejected"
 
         [ testCase "to a function" $
@@ -158,7 +170,28 @@ fetch = \case
         , "    Nothing -> mapMaybe f ys"
         , "    Just z -> Cons z (mapMaybe f ys)"
         ]
+    ModuleName ["Inc"] -> pure . Right $ C8.unlines
+        [ "plus a b = a + b"
+        , "inc = plus 1"
+        ]
+    ModuleName ["Gen"] -> pure . Right $ C8.unlines
+        [ "export apply"
+        , "add a b = a + b"
+        , "bump = add 10"
+        , "apply : (a -> Int) -> a -> Int"
+        , "apply f x = let g = \\y. f y in bump (g x)"
+        ]
+    ModuleName ["UsesGen"] -> pure . Right $ C8.unlines
+        [ "import Gen"
+        , "b = apply (\\x. x) 0"
+        ]
     name -> libraryDir >>= \lib -> fromDisk [lib] name
+
+runsWith :: ByteString -> String -> Assertion
+runsWith src expected =
+    loadProgramWith fetch src >>= \case
+        Left err   -> assertFailure [i|load: #{err}|]
+        Right mods -> runsModuleTo mods expected
 
 runsTo :: ByteString -> String -> Assertion
 runsTo src expected =

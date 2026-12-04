@@ -55,7 +55,7 @@ anf (HModule fs) =
 nFun :: (Monad m, Ord s, IsString s)
      => Set s -> HFun t s -> Anf s m (NFun t s)
 nFun globals (HFun n t fvs vs expr) = do
-    modify $ \st -> st { used = S.unions [globals, fvs, S.fromList vs] }
+    put $ NState 0 (S.unions [globals, fvs, S.fromList vs])
     NFun n t fvs vs <$> normalise expr
 
 normalise :: (Monad m, Ord s, IsString s) => HExpr t s -> Anf s m (NExpr t s)

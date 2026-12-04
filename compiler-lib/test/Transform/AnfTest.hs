@@ -128,14 +128,14 @@ tests = testGroup "Anf"
                     (atom (var "f")))
             ]
 
-    , testCase "fresh names are unique across the whole module" $
+    , testCase "fresh names are numbered per function" $
         normsModuleTo [("main", "f (g x)"), ("other", "h (k y)")]
             [ fun "main" [] []
                 (nlet "anf_0" (capp (var "g") [var "x"])
                     (capp (var "f") [var "anf_0"]))
             , fun "other" [] []
-                (nlet "anf_1" (capp (var "k") [var "y"])
-                    (capp (var "h") [var "anf_1"]))
+                (nlet "anf_0" (capp (var "k") [var "y"])
+                    (capp (var "h") [var "anf_0"]))
             ]
 
     , testCase "constructor fields are let-bound" $
