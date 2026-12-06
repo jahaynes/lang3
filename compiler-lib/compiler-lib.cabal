@@ -44,7 +44,9 @@ library
                       Transform.ClosureConvert
                       Transform.EtaSaturate
                       Transform.Hoist
-                      Transform.Monomorphise
+                      Transform.Monomorphise.Module
+                      Transform.Monomorphise.Program
+                      Transform.Monomorphise.Specialise
                       TypeSystem.CallGraph
                       TypeSystem.CheckProgram
                       TypeSystem.Common

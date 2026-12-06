@@ -1,13 +1,12 @@
 module Transform.MonomorphiseProgramTest ( tests ) where
 
-import Core.Expression         (Expr)
-import Core.Module             (Fun (..), Module (..), ModuleName (..))
-import Loader                  (LoadedModule, fromDisk, libraryDir, loadWith)
-import Pipeline                (monomorphiseProgram)
-import Transform.Monomorphise  (linkSpecialisations)
-import TypeSystem.CheckProgram (CheckedModule (..), checkProgram)
-import TypeSystem.Interface    (Interface (..))
-import TypeSystem.Types        (MType)
+import Core.Expression                (Expr)
+import Core.Module                    (Fun (..), Module (..), ModuleName (..))
+import Loader                         (LoadedModule, fromDisk, libraryDir, loadWith)
+import Transform.Monomorphise.Program (linkSpecialisations, monomorphiseProgram)
+import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
+import TypeSystem.Interface           (Interface (..))
+import TypeSystem.Types               (MType)
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8

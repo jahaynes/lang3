@@ -3,12 +3,12 @@ module Transform.MonomorphiseTest ( tests ) where
 import Core.Expression
 import Core.Module
 import Parse.LexAndParse
-import Support                   (withPrelude)
-import Transform.Monomorphise
-import TypeSystem.Common         (mTypeOf)
+import Support                       (withPrelude)
+import Transform.Monomorphise.Module (monomorphise)
+import TypeSystem.Common             (mTypeOf)
 import TypeSystem.InferModule
 import TypeSystem.Types
-import TypeSystem.TypesCallGraph (freeVars)
+import TypeSystem.TypesCallGraph     (freeVars)
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8

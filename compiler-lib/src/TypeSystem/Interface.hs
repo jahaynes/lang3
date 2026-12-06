@@ -1,22 +1,24 @@
 module TypeSystem.Interface ( Interface (..)
                             , imported
                             , interfaceOf
+                            , isGeneric
                             ) where
 
-import Core.Expression           (Expr (..))
-import Core.Module               (Fun (..), Module (..), ModuleName)
-import Rename                    (Exports (..), canonicalExports)
-import TypeSystem.Common         (numToVar, typeOf)
-import TypeSystem.InferModule    (Imported (..), constructorTypes)
-import TypeSystem.Types          (DCon (..), DataDefn (..), Polytype (..), Type (..))
-import TypeSystem.TypesCallGraph (freeVars)
-import Transform.Monomorphise    (isGeneric)
+import Core.Expression             (Expr (..))
+import Core.Module                 (Fun (..), Module (..), ModuleName)
+import Rename                      (Exports (..), canonicalExports)
+import TypeSystem.Common           (numToVar, typeOf)
+import TypeSystem.ConstraintSolver (freeInType)
+import TypeSystem.InferModule      (Imported (..), constructorTypes)
+import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..))
+import TypeSystem.TypesCallGraph   (freeVars)
 
 import           Data.ByteString  (ByteString)
 import           Data.List        (nub)
 import           Data.Map.Strict  (Map)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import           Data.String      (IsString)
 import           GHC.Fingerprint  (Fingerprint, fingerprintString)
 
 data Interface =
@@ -116,3 +118,6 @@ canonical t = Forall (map (renaming M.!) vars) (rename t)
 imported :: [Interface] -> Imported ByteString
 imported = foldMap $ \i ->
     Imported (ifaceConstructors i <> ifaceFunctions i) (ifaceTypes i)
+
+isGeneric :: (IsString s, Ord s) => Expr (Type s) s -> Bool
+isGeneric = not . S.null . freeInType . typeOf

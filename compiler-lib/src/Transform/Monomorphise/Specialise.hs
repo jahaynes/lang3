@@ -1,18 +1,12 @@
-module Transform.Monomorphise ( isGeneric
-                              , linkSpecialisations
-                              , monomorphise
-                              , monomorphiseModule
-                              ) where
+module Transform.Monomorphise.Specialise ( specialiseFrom ) where
 
 import Core.Expression             (Expr (..), Term (..), patternVars)
-import Core.Module                 (Fun (..), Module (..), entryPoint)
-import Link                        (linkBy)
-import TypeSystem.CallGraph        (CallGraph (..))
+import Core.Module                 (Fun (..), Module (..))
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, substituteType,
                                     traverseExprType, typeOf)
 import TypeSystem.ConstraintSolver (freeInType)
+import TypeSystem.Interface        (isGeneric)
 import TypeSystem.Types            (MType (..), Type (..), renderName, renderType, typeInt)
-import TypeSystem.TypesCallGraph   (buildModuleGraph)
 
 import           Control.Monad                (foldM)
 import           Control.Monad.Trans.Class    (lift)
@@ -27,31 +21,6 @@ import           Data.Set                     (Set)
 import qualified Data.Set as S
 import           Data.String                  (IsString, fromString)
 import           Data.String.Interpolate      (iii)
-
-monomorphise :: (IsString s, Ord s, Show s)
-             => Module (Expr (Type s) s) s
-             -> Either s (Module (Expr (MType s) s) s)
-monomorphise md =
-    specialiseFrom mempty isRoot md
-
-    where
-    called = let CallGraph cg = buildModuleGraph md
-             in S.unions (M.elems cg)
-
-    isRoot (Fun n e) = not (isGeneric e) || n `S.notMember` called
-
-monomorphiseModule :: (IsString s, Ord s, Show s)
-                   => Map s (Expr (Type s) s)
-                   -> Module (Expr (Type s) s) s
-                   -> Either s (Module (Expr (MType s) s) s)
-monomorphiseModule importedGenerics =
-    specialiseFrom importedGenerics isRoot
-
-    where
-    isRoot (Fun n e) = not (isGeneric e) || n == entryPoint
-
-isGeneric :: (IsString s, Ord s) => Expr (Type s) s -> Bool
-isGeneric = not . S.null . freeInType . typeOf
 
 specialiseFrom :: (IsString s, Ord s, Show s)
                => Map s (Expr (Type s) s)
@@ -78,9 +47,6 @@ specialiseFrom importedGenerics isRoot md = do
             substituted = mapExprType (substituteType (Subst subst)) e
         e' <- specExpr substituted
         Fun n <$> lift (monoExpr e')
-
-linkSpecialisations :: (Eq a, Ord s, Show s, IsString s) => [[Fun a s]] -> Either s [Fun a s]
-linkSpecialisations = linkBy (\(Fun n _) -> n)
 
 quantified :: Ord s => Expr (Type s) s -> Set s
 quantified = foldMap freeInType . exprTypes
@@ -148,11 +114,6 @@ specExpr = go S.empty
         BinOp t op a b ->
             BinOp t op <$> go bound a <*> go bound b
 
--- | Get-or-create the specialisation of a generic function's body at one
--- concrete instantiation. The memo entry is recorded before recursing into
--- the specialised body, so a generic that calls itself (or a function in
--- its own binding group) at the same instantiation resolves back to the
--- copy already being built, instead of looping forever.
 specialise :: (IsString s, Ord s, Show s) => s
                                           -> Set s
                                           -> Expr (Type s) s
@@ -202,7 +163,6 @@ specialisationName origName args =
     spine (TyApp f x) acc = spine f (x : acc)
     spine t           acc = (t, acc)
 
--- | The quantified variables of a type, in order of first appearance.
 typeVarsInOrder :: Ord s => Set s -> Type s -> [s]
 typeVarsInOrder qs = nubOrd . go
     where
@@ -219,9 +179,6 @@ typeVarsInOrder qs = nubOrd . go
         | x `S.member` seen = goN seen xs
         | otherwise         = x : goN (S.insert x seen) xs
 
--- | Match a generalised function's own type against one concrete
--- instantiation of it, recovering the substitution from each quantified
--- variable to the concrete type it stands for at that use.
 matchInstantiation :: (IsString s, Ord s, Show s) => Set s
                                                   -> Type s
                                                   -> Type s
@@ -258,11 +215,6 @@ matchInstantiation qs generalised concrete = go generalised concrete
             at #{renderType concrete}
         |]
 
--- | Bind whatever 'matchInstantiation' left out: a quantified variable that
--- doesn't occur in the function's own type, so no use of the function can
--- pin it down (or, for a root, every quantified variable). Every such
--- variable defaults to the same placeholder -- which one doesn't matter,
--- since nothing ever observes a value of that type.
 totalise :: (IsString s, Ord s) => Set s -> Map s (Type s) -> Map s (Type s)
 totalise qs matched =
     matched <> M.fromSet (const typeInt) (qs S.\\ M.keysSet matched)

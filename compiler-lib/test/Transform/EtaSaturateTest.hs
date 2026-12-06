@@ -4,7 +4,7 @@ import Core.Expression
 import Core.Module
 import Parse.LexAndParse
 import Transform.EtaSaturate
-import Transform.Monomorphise
+import Transform.Monomorphise.Module (monomorphise)
 import TypeSystem.InferModule
 import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
 
