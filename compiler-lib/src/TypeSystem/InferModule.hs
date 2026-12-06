@@ -67,9 +67,13 @@ inferModuleWith imported md = do
     checkDuplicates $ [ n | Fun n _ <- funDefns ]
                    <> [ c | DataDefn _ _ cs <- dataDefns, DCon c _ <- cs ]
 
+    let tyArities = typeArities (importedTypeArities imported) dataDefns
+
+    mapM_ (checkFieldKinds tyArities) dataDefns
+
     ctorEnv <- foldM dataDefnToType (importedEnv imported) dataDefns
 
-    sigs <- checkTypeSigs (importedTypeArities imported) dataDefns (M.keysSet untyped) (getTypeSigs md)
+    sigs <- checkTypeSigs tyArities (M.keysSet untyped) (getTypeSigs md)
 
     let sigEnv = M.map (\t -> Forall (S.toList (freeInType t)) t) sigs
 
@@ -130,42 +134,49 @@ dataDefnToType env (DataDefn typeName params dcons) =
                      in constructor #{renderName dc} of data type #{renderName typeName}
                  |]
 
--- | Each signature is for a function defined in the module, there's at
--- most one per function, and it only uses type constructors that exist,
--- each applied to as many arguments as it has parameters.
+-- | Each signature is for a function defined in the module, and there's at
+-- most one per function.
 checkTypeSigs :: (IsString s, Ord s, Show s) => Map s Int
-                                             -> [DataDefn s]
                                              -> Set s
                                              -> [TypeSig s]
                                              -> Either s (Map s (Type s))
-checkTypeSigs importedArities dataDefns defined = foldM add mempty
+checkTypeSigs tyArities defined = foldM add mempty
 
     where
     add acc (TypeSig n t)
-        | n `M.member` acc       = failS [iii|duplicate type signature for #{renderName n}|]
+        | n `M.member` acc         = failS [iii|duplicate type signature for #{renderName n}|]
         | not (S.member n defined) = failS [iii|type signature for #{renderName n}, which is not defined|]
-        | otherwise              = M.insert n t acc <$ checkKinds n t
+        | otherwise                = M.insert n t acc
+                                         <$ checkKinds tyArities [iii|the type signature for #{renderName n}|] t
 
-    tyArities = M.fromList ( [ (c, 0) | TyCon c <- [typeInt, typeString] ]
-                          <> [ (c, length ps) | DataDefn c ps _ <- dataDefns ] )
-                `M.union` importedArities
+checkFieldKinds :: (IsString s, Ord s, Show s) => Map s Int -> DataDefn s -> Either s ()
+checkFieldKinds tyArities (DataDefn typeName _ dcons) =
+    sequence_ [ checkKinds tyArities [iii|constructor #{renderName dc} of data type #{renderName typeName}|] f
+              | DCon dc fields <- dcons, f <- fields ]
 
-    checkKinds n = go []
+typeArities :: (IsString s, Ord s) => Map s Int -> [DataDefn s] -> Map s Int
+typeArities imported dataDefns =
+    M.fromList ( [ (c, 0) | TyCon c <- [typeInt, typeString] ]
+              <> [ (c, length ps) | DataDefn c ps _ <- dataDefns ] )
+    `M.union` imported
+
+checkKinds :: (IsString s, Ord s, Show s) => Map s Int -> String -> Type s -> Either s ()
+checkKinds tyArities context = go []
+    where
+    go args = \case
+        TyApp f x  -> go [] x *> go (x : args) f
+        TyArr ps r -> mapM_ (go []) (r : ps) *> noArgs
+        TyVar _    -> pure ()
+        TyCon c    -> case M.lookup c tyArities of
+            Nothing -> failS [iii|unknown type #{renderName c} in #{context}|]
+            Just k | k == length args -> pure ()
+                   | otherwise -> failS [iii|
+                         type #{renderName c} takes #{k :: Int} argument(s), but is given
+                         #{length args} in #{context}
+                     |]
         where
-        go args = \case
-            TyApp f x  -> go [] x *> go (x : args) f
-            TyArr ps r -> mapM_ (go []) (r : ps) *> noArgs
-            TyVar _    -> pure ()
-            TyCon c    -> case M.lookup c tyArities of
-                Nothing -> failS [iii|unknown type #{renderName c} in the type signature for #{renderName n}|]
-                Just k | k == length args -> pure ()
-                       | otherwise -> failS [iii|
-                             type #{renderName c} takes #{k :: Int} argument(s), but is given
-                             #{length args} in the type signature for #{renderName n}
-                         |]
-            where
-            noArgs | null args = pure ()
-                   | otherwise = failS [iii|a function type is applied to arguments in the type signature for #{renderName n}|]
+        noArgs | null args = pure ()
+               | otherwise = failS [iii|a function type is applied to arguments in #{context}|]
 
 -- | Check a function's definition against its declared type. The declared
 -- type's variables are rigid: the definition has to work for every type

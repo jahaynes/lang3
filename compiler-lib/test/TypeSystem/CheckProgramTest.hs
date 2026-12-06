@@ -93,6 +93,26 @@ tests = testGroup "CheckProgram"
             failsWith [("A", "T a = C a")] "import A\nf : T -> Int\nf t = 1\nmain = 1"
                 "type A.T takes 1 argument(s), but is given 0"
 
+        , testCase "a constructor field missing its type's arguments" $
+            failsWith [] "Maybe a = Nothing | Just a\nW = W Maybe\nmain = 1"
+                "type Main.Maybe takes 1 argument(s), but is given 0 in constructor Main.W of data type Main.W"
+
+        , testCase "a constructor field given too many type arguments" $
+            failsWith [] "Maybe a = Nothing | Just a\nW = W (Maybe Int Int)\nmain = 1"
+                "type Main.Maybe takes 1 argument(s), but is given 2"
+
+        , testCase "a constructor field misusing an imported type, in the importing module" $
+            failsWith [("A", "T a = C a")] "import A\nW = W T\nmain = 1"
+                "In <main>: type A.T takes 1 argument(s), but is given 0"
+
+        , testCase "a function type applied to arguments in a constructor field" $
+            failsWith [] "W = W ((Int -> Int) Int)\nmain = 1"
+                "a function type is applied to arguments in constructor Main.W"
+
+        , testCase "well-kinded constructor fields are accepted" $
+            agrees [("A", "T a = C a")]
+                   "import A\nW a = W (T a) (T (T Int)) (a -> Int)\nmain = case W (C 1) (C (C 2)) (\\x. 3) of\n  W _ _ _ -> 1"
+
         , testCase "an abstract type can be named in a signature" $
             agrees [("A", "export T mk get\nT = C Int\nmk = C 1\nget t = case t of\n  C n -> n")]
                    "import A\nf : T -> Int\nf t = get t\nmain = f mk"
