@@ -4,19 +4,20 @@ module Pipeline ( compile
                 , compileTyped
                 ) where
 
-import Core.Expression               (Expr)
-import Core.Module                   (Module (..))
-import Link                          (link)
-import Loader                        (LoadedModule)
-import Transform.Anf                 (NModule, anf)
-import Transform.ClosureConvert      (closureConvert)
-import Transform.EtaSaturate         (etaSaturateWith)
-import Transform.Hoist               (hoist)
-import Transform.Monomorphise.Module (monomorphise, monomorphiseModule)
-import TypeSystem.CheckProgram       (CheckedModule (..), checkProgram)
-import TypeSystem.InferModule        (inferModule)
-import TypeSystem.Interface          (Interface (..))
-import TypeSystem.Types              (MType, Type)
+import Core.Expression                (Expr)
+import Core.Module                    (Module (..))
+import Link                           (link)
+import Loader                         (LoadedModule)
+import Transform.Anf                  (NModule, anf)
+import Transform.ClosureConvert       (closureConvert)
+import Transform.EtaSaturate          (etaSaturateWith)
+import Transform.Hoist                (hoist)
+import Transform.Monomorphise.Module  (monomorphise)
+import Transform.Monomorphise.Program (monomorphiseChecked)
+import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
+import TypeSystem.InferModule         (inferModule)
+import TypeSystem.Interface           (Interface (..))
+import TypeSystem.Types               (MType, Type)
 
 import           Data.ByteString (ByteString)
 import qualified Data.Map.Strict as M
@@ -29,11 +30,9 @@ compile md = inferModule md >>= compileTyped
 compileProgram :: [LoadedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
 compileProgram mods = do
     checked <- checkProgram mods
-    let ifaces = M.fromList [ (cmName c, cmInterface c) | c <- checked ]
-        fromImports f c = foldMap (\i -> maybe mempty f (M.lookup i ifaces)) (cmImports c)
-        compileOne c = do
-            mono <- monomorphiseModule (fromImports ifaceGenerics c) (cmTyped c)
-            compileModule (M.keysSet (M.filter (== 0) (fromImports ifaceArities c))) mono
+    let compileOne c = do
+            mono <- monomorphiseChecked c
+            compileModule (M.keysSet (M.filter (== 0) (foldMap ifaceArities (cmImported c)))) mono
     traverse compileOne checked >>= link
 
 compileModule :: Set ByteString

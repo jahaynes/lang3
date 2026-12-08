@@ -1,4 +1,5 @@
 module Transform.Monomorphise.Program ( linkSpecialisations
+                                      , monomorphiseChecked
                                       , monomorphiseProgram
                                       ) where
 
@@ -11,21 +12,16 @@ import TypeSystem.Interface          (Interface (..))
 import TypeSystem.Types              (MType)
 
 import           Data.ByteString (ByteString)
-import qualified Data.Map.Strict as M
 import           Data.String     (IsString)
 
 monomorphiseProgram :: [CheckedModule] -> Either ByteString (Module (Expr (MType ByteString) ByteString) ByteString)
 monomorphiseProgram checked = do
-    monos <- traverse mono checked
+    monos <- traverse monomorphiseChecked checked
     funs  <- linkSpecialisations (map getFunDefns monos)
     pure (Module (concatMap getDataDefns monos) (concatMap getTypeSigs monos) funs)
 
-    where
-    ifaces = M.fromList [ (cmName c, cmInterface c) | c <- checked ]
-
-    mono c = monomorphiseModule (foldMap generics (cmImports c)) (cmTyped c)
-
-    generics i = maybe mempty ifaceGenerics (M.lookup i ifaces)
+monomorphiseChecked :: CheckedModule -> Either ByteString (Module (Expr (MType ByteString) ByteString) ByteString)
+monomorphiseChecked c = monomorphiseModule (foldMap ifaceGenerics (cmImported c)) (cmTyped c)
 
 linkSpecialisations :: (Eq a, Ord s, Show s, IsString s) => [[Fun a s]] -> Either s [Fun a s]
 linkSpecialisations = linkBy (\(Fun n _) -> n)

@@ -13,8 +13,8 @@ module Loader ( Fetch
               ) where
 
 import Core.Expression   (Expr)
-import Core.Module       (Export, Header (..), Module, ModuleName (..), mainModuleName, preludeName,
-                          renderModuleName)
+import Core.Module       (Export, Header (..), Module, ModuleName (..), inImportOrder, inModule,
+                          mainModuleName, moduleLabel, preludeName, renderModuleName)
 import Parse.LexAndParse (runModuleWithHeader)
 import Rename            (Exports, renameModule)
 
@@ -25,7 +25,6 @@ import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
 import           Data.ByteString            (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import qualified Data.Map.Strict as M
 import           Data.Set                   (Set)
 import qualified Data.Set as S
 import           System.Directory           (doesFileExist)
@@ -84,7 +83,7 @@ data Loaded =
 
 loadWith :: Monad m => Fetch m -> ByteString -> m (Either ByteString [LoadedModule])
 loadWith fetch rootSrc = runExceptT $ do
-    (header, root) <- inModule (labelOf mainModuleName) (liftE (runModuleWithHeader rootSrc))
+    (header, root) <- liftE (inModule mainModuleName (runModuleWithHeader rootSrc))
     ExceptT (loadRoot fetch header root)
 
 loadModule :: Monad m => Fetch m -> [ModuleName] -> Src -> m (Either ByteString [LoadedModule])
@@ -94,18 +93,18 @@ loadRoot :: Monad m => Fetch m -> Header ByteString -> Src -> m (Either ByteStri
 loadRoot fetch header root = runExceptT $ do
     let rootParsed = parsed mainModuleName header root
     loaded <- foldM (visit [mainModuleName]) (Loaded S.empty []) (importsOf rootParsed)
-    renameAll (reverse (rootParsed : order loaded))
+    liftE (renameAll (reverse (rootParsed : order loaded)))
 
     where
     visit stack acc name
         | name `elem` stack =
             throwE $ "Import cycle: "
-                  <> BS.intercalate " -> " (map labelOf (dropWhile (/= name) (reverse (name : stack))))
+                  <> BS.intercalate " -> " (map moduleLabel (dropWhile (/= name) (reverse (name : stack))))
         | name `S.member` done acc =
             pure acc
         | otherwise = do
             src           <- ExceptT (fetch name)
-            (header', md) <- inModule (labelOf name) (liftE (runModuleWithHeader src))
+            (header', md) <- liftE (inModule name (runModuleWithHeader src))
             let p = parsed name header' md
             acc'          <- foldM (visit (name : stack)) acc (importsOf p)
             pure acc' { done  = S.insert name (done acc')
@@ -115,9 +114,9 @@ loadRoot fetch header root = runExceptT $ do
 loadPrelude :: Monad m => Fetch m -> m (Either ByteString LoadedModule)
 loadPrelude fetch = runExceptT $ do
     src          <- ExceptT (fetch preludeName)
-    (header, md) <- inModule (labelOf preludeName) (liftE (runModuleWithHeader src))
+    (header, md) <- liftE (inModule preludeName (runModuleWithHeader src))
     case headerImports header of
-        []  -> renameAll [parsed preludeName header md] >>= \case
+        []  -> liftE (renameAll [parsed preludeName header md]) >>= \case
                    [m] -> pure m
                    _   -> throwE "Internal error: renaming the prelude gave other than one module"
         i:_ -> throwE $ "The prelude can't import anything, but imports " <> renderModuleName i
@@ -133,26 +132,11 @@ withPrelude self imports
     | self == preludeName || preludeName `elem` imports = imports
     | otherwise                                         = preludeName : imports
 
-renameAll :: Monad m => [Parsed] -> ExceptT ByteString m [LoadedModule]
-renameAll = fmap (reverse . snd) . foldM step (M.empty, [])
-    where
-    step (exports, acc) (Parsed name imports exportList md) = do
-        importExports <- traverse (\i -> maybe (throwE (missing name i)) (\ex -> pure (i, ex))
-                                                (M.lookup i exports))
-                                  imports
-        (ex, md') <- inModule (labelOf name) (liftE (renameModule name importExports exportList md))
-        pure (M.insert name ex exports, LoadedModule name imports ex md' : acc)
-
-    missing name i = "Internal error: " <> renderModuleName name <> " was renamed before its import "
-                  <> renderModuleName i
-
-labelOf :: ModuleName -> ByteString
-labelOf name
-    | name == mainModuleName = "<main>"
-    | otherwise              = renderModuleName name
-
-inModule :: Functor m => ByteString -> ExceptT ByteString m a -> ExceptT ByteString m a
-inModule label (ExceptT m) = ExceptT $ either (\e -> Left ("In " <> label <> ": " <> e)) Right <$> m
+renameAll :: [Parsed] -> Either ByteString [LoadedModule]
+renameAll = inImportOrder "renamed" (\(Parsed name imports _ _) -> (name, imports)) $
+    \(Parsed name imports exportList md) importExports -> do
+        (ex, md') <- renameModule name importExports exportList md
+        pure (ex, LoadedModule name imports ex md')
 
 liftE :: Monad m => Either e a -> ExceptT e m a
 liftE = ExceptT . pure

@@ -5,7 +5,10 @@ module Core.Module ( Export (..)
                    , ModuleName (..)
                    , TypeSig (..)
                    , entryPoint
+                   , inImportOrder
+                   , inModule
                    , mainModuleName
+                   , moduleLabel
                    , preludeName
                    , qualify
                    , qualifyFunction
@@ -14,8 +17,10 @@ module Core.Module ( Export (..)
 
 import TypeSystem.Types (DataDefn, Type)
 
+import           Control.Monad   (foldM)
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as M
 import           Data.String     (IsString)
 
 data Module a s =
@@ -74,3 +79,27 @@ qualifyFunction m x = renderModuleName m <> "." <> x
 
 entryPoint :: IsString s => s
 entryPoint = "Main.main"
+
+moduleLabel :: ModuleName -> ByteString
+moduleLabel name
+    | name == mainModuleName = "<main>"
+    | otherwise              = renderModuleName name
+
+inModule :: ModuleName -> Either ByteString a -> Either ByteString a
+inModule name = either (\e -> Left ("In " <> moduleLabel name <> ": " <> e)) Right
+
+inImportOrder :: ByteString
+              -> (a -> (ModuleName, [ModuleName]))
+              -> (a -> [(ModuleName, r)] -> Either ByteString (r, b))
+              -> [a]
+              -> Either ByteString [b]
+inImportOrder verb nameAndImports step = fmap (reverse . snd) . foldM go (M.empty, [])
+    where
+    go (done, acc) x = do
+        let (name, imports) = nameAndImports x
+        deps   <- traverse (\i -> maybe (Left (missing name i)) (\r -> Right (i, r)) (M.lookup i done)) imports
+        (r, y) <- inModule name (step x deps)
+        pure (M.insert name r done, y : acc)
+
+    missing name i = "Internal error: " <> renderModuleName name <> " was " <> verb <> " before its import "
+                  <> renderModuleName i
