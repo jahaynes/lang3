@@ -21,32 +21,14 @@ parseExpr :: Parser ParseState (Expr () ByteString)
 parseExpr = parseBoolOr
 
 parseBoolOr :: Parser ParseState (Expr () ByteString)
-parseBoolOr = do
-    x  <- parseBoolAnd
-    ys <- many $ do op <- boolOr
-                    y  <- parseBoolAnd
-                    pure (op, y)
-    pure $ foldl' (\e (o, y) -> BinOp () o e y) x ys
-
-    where
-    boolOr :: Parser ParseState Op
-    boolOr = parseSatisfy "boolOr" $ \case
-                 TOr -> Just Or
-                 _   -> Nothing
+parseBoolOr = leftAssoc parseBoolAnd $ parseSatisfy "boolOr" $ \case
+    TOr -> Just Or
+    _   -> Nothing
 
 parseBoolAnd :: Parser ParseState (Expr () ByteString)
-parseBoolAnd = do
-    x  <- parseComp
-    ys <- many $ do op <- boolAnd
-                    y  <- parseComp
-                    pure (op, y)
-    pure $ foldl' (\e (o, y) -> BinOp () o e y) x ys
-
-    where
-    boolAnd :: Parser ParseState Op
-    boolAnd = parseSatisfy "boolAnd" $ \case
-                  TAnd -> Just And
-                  _    -> Nothing
+parseBoolAnd = leftAssoc parseComp $ parseSatisfy "boolAnd" $ \case
+    TAnd -> Just And
+    _    -> Nothing
 
 parseComp :: Parser ParseState (Expr () ByteString)
 parseComp = sumExpr <|> parseSum
@@ -68,34 +50,24 @@ parseComp = sumExpr <|> parseSum
                  _      -> Nothing
 
 parseSum :: Parser ParseState (Expr () ByteString)
-parseSum = do
-    x  <- parseProduct
-    ys <- many $ do op <- sumOp
-                    y  <- parseProduct
-                    pure (op, y)
-    pure $ foldl' (\e (o, y) -> BinOp () o e y) x ys
-
-    where
-    sumOp :: Parser ParseState Op
-    sumOp = parseSatisfy "sumOp" $ \case
-                TPlus  -> Just Plus
-                TMinus -> Just Minus
-                _      -> Nothing
+parseSum = leftAssoc parseProduct $ parseSatisfy "sumOp" $ \case
+    TPlus  -> Just Plus
+    TMinus -> Just Minus
+    _      -> Nothing
 
 parseProduct :: Parser ParseState (Expr () ByteString)
-parseProduct = do
-    x  <- parseApply
-    ys <- many $ do op <- mulOp
-                    y  <- parseApply
-                    pure (op, y)
-    pure $ foldl' (\e (o, y) -> BinOp () o e y) x ys
+parseProduct = leftAssoc parseApply $ parseSatisfy "mulOp" $ \case
+    TMul -> Just Times
+    TDiv -> Just Div
+    _    -> Nothing
 
-    where
-    mulOp :: Parser ParseState Op
-    mulOp = parseSatisfy "mulOp" $ \case
-                TMul -> Just Times
-                TDiv -> Just Div
-                _    -> Nothing
+leftAssoc :: Parser ParseState (Expr () ByteString)
+          -> Parser ParseState Op
+          -> Parser ParseState (Expr () ByteString)
+leftAssoc operand op = do
+    x  <- operand
+    ys <- many ((,) <$> op <*> operand)
+    pure $ foldl' (\e (o, y) -> BinOp () o e y) x ys
 
 parseApply :: Parser ParseState (Expr () ByteString)
 parseApply = parseCase <|> parseApp
