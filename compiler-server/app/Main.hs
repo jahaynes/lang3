@@ -2,14 +2,11 @@
 
 module Main ( main ) where
 
-import Interpret.Anf           (runAnf)
+import Interpret.Both          (Both (..), runBoth)
 import Interpret.Common        (Value, renderValue)
-import Interpret.Core          (runCore)
 import Core.Module             (renderModuleName)
 import Loader                  (LoadedModule (..), loadSource)
-import Pipeline                (compileProgram)
 import Pretty.Class            (prettyAnf, prettyModule)
-import TypeSystem.CheckProgram (inferProgram)
 
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
@@ -75,17 +72,20 @@ server staticDir libDir = compileH libDir
 compileH :: FilePath -> CompileReq -> Handler CompileResult
 compileH libDir (CompileReq src) = do
     loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
-    let (status, panes) = compilePanes loaded
+    let (status, panes) = compilePanes (withBoth loaded)
     pure . addHeader status $ panes <> notRun
   where
     notRun = pane "core" Skipped "not run: press Run" <> pane "anf" Skipped "not run: press Run"
 
-compilePanes :: Either ByteString [LoadedModule] -> (Text, Text)
+withBoth :: Either ByteString [LoadedModule] -> Either ByteString ([LoadedModule], Both)
+withBoth = fmap (\mods -> (mods, runBoth mods))
+
+compilePanes :: Either ByteString ([LoadedModule], Both) -> (Text, Text)
 compilePanes = \case
     Left err -> ("error", pane "output" Failed (decode err) <> pane "compiled" Skipped "not run: parse failed")
-    Right mods ->
+    Right (mods, both) ->
         let parsed = pane "output" Succeeded (decode (prettyModules mods))
-        in case compileProgram mods of
+        in case bothCompiled both of
             Left err -> ("error", parsed <> pane "compiled" Failed (decode err))
             Right nm -> ("ok",    parsed <> pane "compiled" Succeeded (decode (prettyAnf nm)))
 
@@ -94,17 +94,14 @@ prettyModules mods = C8.intercalate "\n" [ "-- " <> renderModuleName (lmName m) 
 
 runH :: FilePath -> CompileReq -> Handler RunResult
 runH libDir (CompileReq src) = do
-    parsed <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
-    let (status, panes) = compilePanes parsed
-    (core, anf) <- liftIO $ case parsed of
+    loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
+    let results         = withBoth loaded
+        (status, panes) = compilePanes results
+    (core, anf) <- liftIO $ case results of
         Left _   -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed")
-        Right mods -> do
-            core <- either (pure . NotRun . ("not run: " <>) . decode)
-                           (interpret . runCore)
-                           (inferProgram mods)
-            anf  <- either (const (pure (NotRun "not run: compile failed")))
-                           (interpret . runAnf)
-                           (compileProgram mods)
+        Right (_, both) -> do
+            core <- either (pure . NotRun . ("not run: " <>) . decode) interpret (bothCore both)
+            anf  <- either (const (pure (NotRun "not run: compile failed"))) interpret (bothAnf both)
             pure (core, anf)
     let runStatus = case (core, anf) of
             (Ran a, Ran b) | a == b    -> "ok"

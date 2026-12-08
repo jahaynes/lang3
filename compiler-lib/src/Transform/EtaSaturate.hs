@@ -2,10 +2,11 @@ module Transform.EtaSaturate ( etaSaturate
                              , etaSaturateWith
                              ) where
 
-import Core.Expression   (Expr (..), Term (..), patternVars)
+import Core.Expression   (Expr (..), Term (..), patternVars, takesArguments)
 import Core.Module       (Fun (..), Module (..))
 import TypeSystem.Class  (TypeOf (..))
-import TypeSystem.Types  (MType (..), mArity, mTyArr)
+import Transform.Names   (numbered)
+import TypeSystem.Types  (MType (..), arity, tyArr)
 
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.Reader       (ReaderT, asks, local, runReaderT)
@@ -81,10 +82,6 @@ etaSaturateWith importedNullary md = do
 
     nullaryTops = importedNullary <> S.fromList [ n | Fun n body <- fs, not (takesArguments body) ]
 
-    takesArguments = \case
-        Lam _ (_:_) _ -> True
-        _             -> False
-
 -- | Reads the 0-parameter top levels in scope, and threads the next
 -- fresh-name counter.
 type Sat s = ReaderT (Set s) (StateT Int (Either s))
@@ -117,7 +114,7 @@ fresh :: IsString s => Sat s s
 fresh = do
     n <- lift get
     lift (put (n + 1))
-    pure (fromString ("eta$" ++ show n))
+    pure (numbered "eta$" n)
 
 saturate :: (IsString s, Ord s, Show s) => Expr (MType s) s -> Sat s (Expr (MType s) s)
 saturate expr =
@@ -136,7 +133,7 @@ saturate expr =
                 -- Inference has checked the arguments fit in the
                 -- constructor's missing fields.
                 DataCon t c ys | MTyArr ps r <- t, length args <= length ps ->
-                    saturate (DataCon (mTyArr (drop (length args) ps) r) c (ys ++ args))
+                    saturate (DataCon (tyArr (drop (length args) ps) r) c (ys ++ args))
                 _ -> do
                     hd'   <- case hd of
                                  Term Var{} -> pure hd
@@ -201,9 +198,9 @@ calleeArity :: (IsString s, Ord s) => Expr (MType s) s -> Sat s Int
 calleeArity = \case
     Term (Var t x) -> do
         nullary <- asks (S.member x)
-        pure (if nullary then 0 else mArity t)
+        pure (if nullary then 0 else arity t)
     e ->
-        pure (mArity (typeOf e))
+        pure (arity (typeOf e))
 
 -- | Call an (already saturated) head with (already saturated) arguments,
 -- passing it exactly as many as it takes.
@@ -231,7 +228,7 @@ call hd args = do
                     (argBinds, args') <- unzip <$> traverse share args
                     ys                <- traverse (const fresh) missing
                     let body  = App r hd' (args' ++ zipWith (\t y -> Term (Var t y)) missing ys)
-                        lam   = Lam (mTyArr missing r) ys body
+                        lam   = Lam (tyArr missing r) ys body
                         binds = hdBinds ++ concat argBinds
                     pure (foldr bind lam binds)
                 where n       = length args

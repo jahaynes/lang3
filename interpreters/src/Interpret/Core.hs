@@ -2,7 +2,7 @@ module Interpret.Core ( runCore
                       , evalCore
                       ) where
 
-import Core.Expression  (Expr (..), Op (..), Term (..))
+import Core.Expression  (Expr (..), Term (..), shortCircuitsOn)
 import Core.Module      (Fun (..), Module (..), entryPoint)
 import Interpret.Common
 import TypeSystem.Types (DataDefn (..), DCon (..), Type, renderName)
@@ -71,13 +71,9 @@ eval arities = go
             (env', body) <- firstMatch env v alts
             go env' body
 
-        BinOp _ And a b -> do
+        BinOp _ op a b | Just stop <- shortCircuitsOn op -> do
             a' <- asBool =<< go env a
-            if a' then go env b else pure (vBool False)
-
-        BinOp _ Or a b -> do
-            a' <- asBool =<< go env a
-            if a' then pure (vBool True) else go env b
+            if a' == stop then pure (vBool stop) else go env b
 
         BinOp _ op a b -> do
             a' <- go env a

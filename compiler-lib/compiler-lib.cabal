@@ -24,6 +24,7 @@ common common
 library
     import:           common
     exposed-modules:  Core.Expression
+                      Core.FreeVars
                       Core.Module
                       Link
                       Loader
@@ -36,6 +37,7 @@ library
                       Pipeline
                       Pretty.Anf
                       Pretty.Class
+                      Pretty.Common
                       Pretty.Expression
                       Pretty.Module
                       Rename
@@ -47,6 +49,7 @@ library
                       Transform.Monomorphise.Module
                       Transform.Monomorphise.Program
                       Transform.Monomorphise.Specialise
+                      Transform.Names
                       TypeSystem.CallGraph
                       TypeSystem.CheckProgram
                       TypeSystem.Class

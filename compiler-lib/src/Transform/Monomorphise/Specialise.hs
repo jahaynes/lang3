@@ -1,6 +1,6 @@
 module Transform.Monomorphise.Specialise ( specialiseFrom ) where
 
-import Core.Expression             (Expr (..), Term (..), patternVars)
+import Core.Expression             (Expr, Term (..), traverseScoped)
 import Core.Module                 (Fun (..), Module (..))
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, substituteType,
@@ -75,45 +75,15 @@ type Mono s = RWST -- Reader: the module's top-level functions by name, with
                    (Either s)
 
 specExpr :: (IsString s, Ord s, Show s) => Expr (Type s) s -> Mono s (Expr (Type s) s)
-specExpr = go S.empty
-
+specExpr = traverseScoped var pure S.empty
     where
-    go bound = \case
-
-        Term (Var t x) | x `S.notMember` bound ->
-
+    var bound = \case
+        Var t x | x `S.notMember` bound ->
             asks (M.lookup x) >>= \case
-
-                Just (qs, body) | not (S.null qs) ->
-                    Term . Var t <$> specialise x qs body t
-
-                _ ->
-                    pure (Term (Var t x))
-
-        Term tm ->
-            pure (Term tm)
-
-        App t f xs ->
-            App t <$> go bound f <*> traverse (go bound) xs
-
-        Lam t vs body ->
-            Lam t vs <$> go (bound <> S.fromList vs) body
-
-        Let bs body ->
-            let bound' = bound <> S.fromList [ n | (_, n, _) <- bs ]
-            in Let <$> traverse (\(t, n, e) -> (,,) t n <$> go bound' e) bs
-                   <*> go bound' body
-
-        DataCon t c xs ->
-            DataCon t c <$> traverse (go bound) xs
-
-        Case t scrut alts ->
-            Case t <$> go bound scrut <*> traverse alt alts
-            where
-            alt (p, e) = (,) p <$> go (bound <> S.fromList (patternVars p)) e
-
-        BinOp t op a b ->
-            BinOp t op <$> go bound a <*> go bound b
+                Just (qs, body) | not (S.null qs) -> Var t <$> specialise x qs body t
+                _                                 -> pure (Var t x)
+        tm ->
+            pure tm
 
 specialise :: (IsString s, Ord s, Show s) => s
                                           -> Set s

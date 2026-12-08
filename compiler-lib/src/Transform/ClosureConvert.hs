@@ -3,6 +3,7 @@ module Transform.ClosureConvert ( CCExpr (..)
                                 ) where
 
 import Core.Expression (Expr (..), Op, Pattern, Term (..), patternVars)
+import Core.FreeVars   (FVExpr (..), FVNode (..), annotate)
 import Core.Module     (Fun (..), Module (..))
 import Transform.Class
 import TypeSystem.Class (TypeOf (..))
@@ -72,7 +73,7 @@ ccExpr (FVExpr fvs expr) =
         FVLet bs body -> do
             scope <- ask
             let names   = map bindName bs
-                rhsFree = foldMap (freeVars . bindExpr) bs \\ S.fromList names
+                rhsFree = foldMap (exprFreeVars . bindExpr) bs \\ S.fromList names
                 bd | all (isLam . bindExpr) bs
                    , S.null (captures scope rhsFree) = Lifted
                    | otherwise                       = Local
@@ -116,70 +117,6 @@ bindName (_, n, _) = n
 
 bindExpr :: (t, s, e) -> e
 bindExpr (_, _, e) = e
-
-mapBindExpr :: (e -> e') -> (t, s, e) -> (t, s, e')
-mapBindExpr f (t, n, e) = (t, n, f e)
-
-data FVExpr t s
-    = FVExpr { freeVars :: !(Set s)
-             , _fvNode  :: !(FVNode t s)
-             }
-
-data FVNode t s
-    = FVTerm !(Term t s)
-    | FVApp !t !(FVExpr t s) ![FVExpr t s]
-    | FVLam !t ![s] !(FVExpr t s)
-    | FVLet ![(t, s, FVExpr t s)] !(FVExpr t s)
-    | FVDataCon !t !s ![FVExpr t s]
-    | FVCase !t !(FVExpr t s) ![(Pattern s, FVExpr t s)]
-    | FVBinOp !t !Op !(FVExpr t s) !(FVExpr t s)
-
-annotate :: Ord s => Expr t s -> FVExpr t s
-annotate = \case
-
-    Term t ->
-        FVExpr (termVars t) (FVTerm t)
-
-    App ty f xs ->
-        let f'  = annotate f
-            xs' = map annotate xs
-        in FVExpr (S.unions (freeVars f' : map freeVars xs'))
-                  (FVApp ty f' xs')
-
-    Lam ty ps b ->
-        let b' = annotate b
-        in FVExpr (freeVars b' \\ S.fromList ps)
-                  (FVLam ty ps b')
-
-    Let bs body ->
-        let bs'   = map (mapBindExpr annotate) bs
-            body' = annotate body
-        in FVExpr ((freeVars body' <> foldMap (freeVars . bindExpr) bs')
-                       \\ S.fromList (map bindName bs'))
-                  (FVLet bs' body')
-
-    DataCon ty c xs ->
-        let xs' = map annotate xs
-        in FVExpr (S.unions (map freeVars xs'))
-                  (FVDataCon ty c xs')
-
-    Case ty scrut alts ->
-        let scrut' = annotate scrut
-            alts'  = map (\(p, b) -> (p, annotate b)) alts
-        in FVExpr (S.unions (freeVars scrut'
-                                : [ freeVars b \\ S.fromList (patternVars p)
-                                  | (p, b) <- alts' ]))
-                  (FVCase ty scrut' alts')
-
-    BinOp ty op a b ->
-        let a' = annotate a
-            b' = annotate b
-        in FVExpr (freeVars a' <> freeVars b')
-                  (FVBinOp ty op a' b')
-
-    where
-    termVars (Var _ s) = S.singleton s
-    termVars _         = S.empty
 
 class (App a, BinOp a, Case a, Closure a, CTerm a, DataCon a, Let a)
     => ClosureConvert a

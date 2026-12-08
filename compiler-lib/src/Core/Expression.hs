@@ -2,10 +2,18 @@ module Core.Expression ( Expr (..)
                        , Op (..)
                        , Pattern (..)
                        , Term (..)
+                       , lambdaParams
                        , patternVars
+                       , shortCircuitsOn
+                       , takesArguments
+                       , traversePatternCons
+                       , traverseScoped
                        ) where
 
 import TypeSystem.Class (LitTypes (..), TypeOf (..))
+
+import           Data.Set (Set)
+import qualified Data.Set as S
 
 data Expr t s
     = Term !(Term t s)
@@ -56,3 +64,56 @@ patternVars = \case
     PVar v        -> [v]
     PDataCon _ ps -> concatMap patternVars ps
     _             -> []
+
+traversePatternCons :: Applicative f => (s -> f s) -> Pattern s -> f (Pattern s)
+traversePatternCons onCon = go
+    where
+    go = \case
+        PDataCon c ps -> PDataCon <$> onCon c <*> traverse go ps
+        PVar v        -> pure (PVar v)
+        PLitInt n     -> pure (PLitInt n)
+        PWild         -> pure PWild
+
+traverseScoped :: (Applicative f, Ord s)
+               => (Set s -> Term t s -> f (Term t s))
+               -> (s -> f s)
+               -> Set s
+               -> Expr t s
+               -> f (Expr t s)
+traverseScoped onTerm onCon = go
+    where
+    go bound = \case
+
+        Term tm -> Term <$> onTerm bound tm
+
+        App t f xs -> App t <$> go bound f <*> traverse (go bound) xs
+
+        Lam t vs body -> Lam t vs <$> go (bound <> S.fromList vs) body
+
+        Let bs body ->
+            let bound' = bound <> S.fromList [ n | (_, n, _) <- bs ]
+            in Let <$> traverse (\(t, n, e) -> (,,) t n <$> go bound' e) bs
+                   <*> go bound' body
+
+        DataCon t c xs -> DataCon t <$> onCon c <*> traverse (go bound) xs
+
+        Case t scrut alts -> Case t <$> go bound scrut <*> traverse (alt bound) alts
+
+        BinOp t op a b -> BinOp t op <$> go bound a <*> go bound b
+
+    alt bound (p, e) =
+        (,) <$> traversePatternCons onCon p <*> go (bound <> S.fromList (patternVars p)) e
+
+lambdaParams :: Expr t s -> ([s], Expr t s)
+lambdaParams = \case
+    Lam _ vs body -> (vs, body)
+    e             -> ([], e)
+
+takesArguments :: Expr t s -> Bool
+takesArguments = not . null . fst . lambdaParams
+
+shortCircuitsOn :: Op -> Maybe Bool
+shortCircuitsOn = \case
+    And -> Just False
+    Or  -> Just True
+    _   -> Nothing

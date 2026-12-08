@@ -5,15 +5,16 @@ module Transform.Anf ( CExpr (..)
                      , anf
                      ) where
 
-import Core.Expression (Op (..), Pattern (..), Term (..), patternVars)
+import Core.Expression (Op, Pattern (..), Term (..), patternVars, shortCircuitsOn)
 import Transform.Hoist (HExpr (..), HFun (..), HModule (..))
+import Transform.Names (numbered, renamed, withRenames)
 
-import           Control.Monad.Trans.RWS.Strict (RWST, ask, asks, evalRWST, get, gets, local, modify, put)
+import           Control.Monad.Trans.RWS.Strict (RWST, ask, evalRWST, get, gets, local, modify, put)
 import           Data.Map.Strict                (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                       (Set)
 import qualified Data.Set as S
-import           Data.String                    (IsString (..))
+import           Data.String                    (IsString)
 
 newtype NModule t s =
     NModule [NFun t s]
@@ -99,23 +100,17 @@ asAnfExpr expr k =
                 alts' <- traverse nAlt alts
                 k (Complex $ CCase ty scrut' alts')
 
-        HBinOp ty And a b ->
-            asAnfExpr (HCase ty a [ (true, b), (false, bool ty "False") ]) k
-
-        HBinOp ty Or a b ->
-            asAnfExpr (HCase ty a [ (true, bool ty "True"), (false, b) ]) k
+        HBinOp ty op a b | Just stop <- shortCircuitsOn op ->
+            asAnfExpr (HCase ty a [ (PDataCon (boolName v) [], if v == stop then HDataCon ty (boolName v) [] else b)
+                                  | v <- [True, False] ]) k
 
         HBinOp ty op a b ->
             asAtomicExpr a $ \a' ->
                 asAtomicExpr b $ \b' ->
                     k (Complex $ CBinOp ty op a' b')
 
-true, false :: IsString s => Pattern s
-true  = PDataCon "True"  []
-false = PDataCon "False" []
-
-bool :: t -> s -> HExpr t s
-bool ty c = HDataCon ty c []
+boolName :: IsString s => Bool -> s
+boolName v = if v then "True" else "False"
 
 nAlt :: (Monad m, Ord s, IsString s)
      => (Pattern s, HExpr t s)
@@ -194,15 +189,9 @@ bind n = do
 fresh :: (Monad m, Ord s, IsString s) => Anf s m s
 fresh = do
     NState n u <- get
-    let s = fromString ("anf_" <> show n)
+    let s = numbered "anf_" n
     put $ NState (n + 1) (S.insert s u)
     pure s
-
-renamed :: (Monad m, Ord s) => s -> Anf s m s
-renamed v = asks (M.findWithDefault v v)
-
-withRenames :: (Monad m, Ord s) => [(s, s)] -> Anf s m a -> Anf s m a
-withRenames rs = local (M.union (M.fromList rs))
 
 data Value t s
     = Atomic  !(Term t s)

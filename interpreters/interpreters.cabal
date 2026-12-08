@@ -19,6 +19,7 @@ common common
 library
     import:           common
     exposed-modules:  Interpret.Anf
+                      Interpret.Both
                       Interpret.Common
                       Interpret.Core
     hs-source-dirs:   src

@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Interpret.Anf           (runAnf)
+import Interpret.Both          (Both (..), runBoth)
 import Interpret.Common        (Value, renderValue)
 import Interpret.Core          (runCore)
 import Core.Module             (ModuleName (..))
@@ -9,6 +10,7 @@ import Pipeline                (compile, compileProgram)
 import TypeSystem.CheckProgram (inferProgram)
 import TypeSystem.InferModule  (inferModule)
 
+import           Control.Monad           (join)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.String.Interpolate (i)
@@ -200,12 +202,13 @@ runsTo src expected =
 
 runsModuleTo :: [LoadedModule] -> String -> Assertion
 runsModuleTo mods expected = do
-    check "core"               (inferProgram mods >>= runCore)
-    check "anf"                (compileProgram mods >>= runAnf)
+    check "core"               (join (bothCore both))
+    check "anf"                (join (bothAnf both))
     check "core, whole program" (inferModule md >>= runCore)
     check "anf, whole program"  (compile md >>= runAnf)
     where
-    md = foldMap lmModule mods
+    md   = foldMap lmModule mods
+    both = runBoth mods
 
     check :: String -> Either ByteString (Value ByteString) -> Assertion
     check stage = \case

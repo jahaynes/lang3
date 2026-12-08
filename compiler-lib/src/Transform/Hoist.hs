@@ -9,14 +9,15 @@ import Core.Expression          (Op, Pattern, Term (..), patternVars)
 import Core.Module              (Fun (..), Module (..))
 import Transform.Class
 import Transform.ClosureConvert (CCExpr (..))
+import Transform.Names          (numbered, renamed, withRenames)
 import TypeSystem.Class         (LitTypes, TypeOf (..))
 
-import           Control.Monad.Trans.RWS.Strict (RWST, ask, get, local, put, runRWST, tell)
+import           Control.Monad.Trans.RWS.Strict (RWST, get, local, put, runRWST, tell)
 import           Data.Map.Strict                (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                       (Set)
 import qualified Data.Set as S
-import           Data.String                    (IsString (..))
+import           Data.String                    (IsString)
 
 -- | Reader: renames of let-bound lambdas to their hoisted names.
 --   Writer: the hoisted functions.
@@ -56,9 +57,8 @@ hExpr e =
 
     case e of
 
-        CCTerm (Var ty v) -> do
-            v' <- M.findWithDefault v v <$> ask
-            pure $ term (Var ty v')
+        CCTerm (Var ty v) ->
+            term . Var ty <$> renamed v
 
         CCTerm t ->
             pure $ term t
@@ -120,13 +120,10 @@ fresh :: (Monad m, Semigroup s, IsString s) => H t s m s
 fresh = do
     (top, n) <- get
     put (top, n + 1)
-    pure $ top <> "$" <> fromString (show n)
+    pure (top <> numbered "$" n)
 
 shadow :: (Monad m, Ord s) => [s] -> H t s m a -> H t s m a
 shadow ns = local $ \rn -> foldr M.delete rn ns
-
-withRenames :: (Monad m, Ord s) => [(s, s)] -> H t s m a -> H t s m a
-withRenames rs = local $ M.union (M.fromList rs)
 
 newtype HModule t s =
     HModule [HFun t s]

@@ -1,13 +1,14 @@
 module Support ( withPrelude
                ) where
 
-import Core.Expression  (Expr (..), Pattern (..), Term (..))
+import Core.Expression  (Expr, Term (..), traverseScoped)
 import Core.Module      (Fun (..), Module (..), TypeSig (..), mainModuleName, qualify)
 import Loader           (LoadedModule (..), fromDisk, libraryDir, loadModule)
-import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
+import TypeSystem.Types (DCon (..), DataDefn (..))
 
-import           Data.ByteString (ByteString)
+import           Data.ByteString        (ByteString)
 import qualified Data.ByteString as BS
+import           Data.Functor.Identity  (runIdentity)
 
 withPrelude :: Module (Expr () ByteString) ByteString
             -> IO (Either ByteString (Module (Expr () ByteString) ByteString))
@@ -25,23 +26,10 @@ unqualifyMain (Module dds tss fds) =
 
     u n = maybe n id (BS.stripPrefix prefix n)
 
-    ty = \case
-        TyVar v    -> TyVar v
-        TyCon c    -> TyCon (u c)
-        TyArr ps r -> TyArr (map ty ps) (ty r)
-        TyApp f x  -> TyApp (ty f) (ty x)
+    ty = fmap u
 
-    pat = \case
-        PDataCon c ps -> PDataCon (u c) (map pat ps)
-        p             -> p
+    expr = runIdentity . traverseScoped (\_ -> pure . unqualifyTerm) (pure . u) mempty
 
-    expr = \case
-        Term (Var t v)     -> Term (Var t (u v))
-        Term (LitInt n)    -> Term (LitInt n)
-        Term (LitString s) -> Term (LitString s)
-        App t f xs         -> App t (expr f) (map expr xs)
-        Lam t vs b         -> Lam t vs (expr b)
-        Let bs b           -> Let [ (t, n, expr e) | (t, n, e) <- bs ] (expr b)
-        DataCon t c xs     -> DataCon t (u c) (map expr xs)
-        Case t s alts      -> Case t (expr s) [ (pat p, expr e) | (p, e) <- alts ]
-        BinOp t o a b      -> BinOp t o (expr a) (expr b)
+    unqualifyTerm = \case
+        Var t v -> Var t (u v)
+        tm      -> tm

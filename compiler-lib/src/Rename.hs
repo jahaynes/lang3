@@ -5,7 +5,7 @@ module Rename ( Exports (..)
               , renameModule
               ) where
 
-import Core.Expression  (Expr (..), Pattern (..), Term (..), patternVars)
+import Core.Expression  (Expr, Term (..), traverseScoped)
 import Core.Module      (Export (..), Fun (..), Module (..), ModuleName (..), TypeSig (..), preludeName,
                          qualify, qualifyFunction, renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
@@ -163,37 +163,8 @@ renameType env = go
         TyApp f x  -> TyApp <$> go f <*> go x
 
 renameExpr :: Env -> Set ByteString -> Expr t ByteString -> Either ByteString (Expr t ByteString)
-renameExpr env = go
+renameExpr env = traverseScoped var (resolve env Constructors)
     where
-    go locals = \case
-
-        Term (Var t v)
-            | v `S.member` locals -> pure (Term (Var t v))
-            | otherwise           -> Term . Var t <$> resolve env Functions v
-
-        Term (LitInt n)    -> pure (Term (LitInt n))
-        Term (LitString s) -> pure (Term (LitString s))
-
-        App t f xs -> App t <$> go locals f <*> traverse (go locals) xs
-
-        Lam t vs body -> Lam t vs <$> go (locals <> S.fromList vs) body
-
-        Let bs body -> do
-            let locals' = locals <> S.fromList [ n | (_, n, _) <- bs ]
-            bs' <- traverse (\(t, n, e) -> (\e' -> (t, n, e')) <$> go locals' e) bs
-            Let bs' <$> go locals' body
-
-        DataCon t c xs -> DataCon t <$> resolve env Constructors c <*> traverse (go locals) xs
-
-        Case t scrut alts -> Case t <$> go locals scrut <*> traverse (alt locals) alts
-
-        BinOp t op a b -> BinOp t op <$> go locals a <*> go locals b
-
-    alt locals (p, e) = (,) <$> renamePattern env p <*> go (locals <> S.fromList (patternVars p)) e
-
-renamePattern :: Env -> Pattern ByteString -> Either ByteString (Pattern ByteString)
-renamePattern env = \case
-    PDataCon c ps -> PDataCon <$> resolve env Constructors c <*> traverse (renamePattern env) ps
-    PVar v        -> pure (PVar v)
-    PLitInt n     -> pure (PLitInt n)
-    PWild         -> pure PWild
+    var locals = \case
+        Var t v | v `S.notMember` locals -> Var t <$> resolve env Functions v
+        tm                               -> pure tm

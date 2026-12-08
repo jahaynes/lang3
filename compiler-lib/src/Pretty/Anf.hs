@@ -7,7 +7,7 @@ module Pretty.Anf ( buildNModule
 import Core.Expression   (Term (..))
 import Pretty.Expression (buildOp, buildPattern, buildTerm)
 import Transform.Anf     (CExpr (..), NExpr (..), NFun (..), NModule (..))
-import TypeSystem.Types  (MType (..))
+import TypeSystem.Types  (ArrowStyle (..), MType, layoutType)
 
 import           Data.ByteString         (ByteString)
 import           Data.ByteString.Builder (Builder)
@@ -102,23 +102,8 @@ multiline = \case
     NLet {}          -> True
     NLetRec {}       -> True
 
--- | A monomorphic type, as in error messages: @(Int, Int) -> List Int@.
--- Arrows are n-ary, so a multi-parameter arrow lists its parameters as a
--- tuple to keep it distinct from a curried one.
 buildMType :: (s -> ByteString) -> MType s -> Builder
-buildMType toBS = mTypeAt toBS 0
-
-mTypeAt :: (s -> ByteString) -> Int -> MType s -> Builder
-mTypeAt toBS p = \case
-    MTyCon c    -> B.byteString (toBS c)
-    MTyApp f x  -> parensIf (p > 1) (mTypeAt toBS 1 f <> " " <> mTypeAt toBS 2 x)
-    MTyArr ps r -> parensIf (p > 0) (params ps <> " -> " <> mTypeAt toBS 0 r)
-    where
-    params [t] = mTypeAt toBS 1 t
-    params ts  = "(" <> mconcat (intersperse ", " (map (mTypeAt toBS 0) ts)) <> ")"
-
-    parensIf True  b = "(" <> b <> ")"
-    parensIf False b = b
+buildMType toBS = layoutType Tupled (B.byteString . toBS)
 
 braces :: (s -> ByteString) -> S.Set s -> Builder
 braces toBS vs =

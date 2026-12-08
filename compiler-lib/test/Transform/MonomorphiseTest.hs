@@ -1,6 +1,7 @@
 module Transform.MonomorphiseTest ( tests ) where
 
 import Core.Expression
+import Core.FreeVars                 (freeVars)
 import Core.Module
 import Parse.LexAndParse
 import Support                       (withPrelude)
@@ -8,7 +9,6 @@ import Transform.Monomorphise.Module (monomorphise)
 import TypeSystem.Class              (TypeOf (..))
 import TypeSystem.InferModule
 import TypeSystem.Types
-import TypeSystem.TypesCallGraph     (freeVars)
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -92,7 +92,7 @@ monosTo :: [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
 monosTo defs expected =
     runMono defs >>= \case
         Left err -> assertFailure (C8.unpack err)
-        Right md -> [ (n, renderType (unMono (typeOf e))) | Fun n e <- getFunDefns md ] @?= expected
+        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
 
 refersTo :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 refersTo defs name expected =
@@ -103,9 +103,3 @@ refersTo defs name expected =
             in fmap (S.toList . S.intersection globals . freeVars)
                     (lookup name [ (n, e) | Fun n e <- getFunDefns md ])
                    @?= Just expected
-
-unMono :: MType s -> Type s
-unMono = \case
-    MTyCon c    -> TyCon c
-    MTyArr ps r -> TyArr (map unMono ps) (unMono r)
-    MTyApp f x  -> TyApp (unMono f) (unMono x)

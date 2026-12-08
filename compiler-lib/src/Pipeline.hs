@@ -1,4 +1,5 @@
 module Pipeline ( compile
+                , compileChecked
                 , compileProgram
                 , compileModule
                 , compileTyped
@@ -16,11 +17,11 @@ import Transform.Monomorphise.Module  (monomorphise)
 import Transform.Monomorphise.Program (monomorphiseChecked)
 import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
 import TypeSystem.InferModule         (inferModule)
-import TypeSystem.Interface           (Interface (..))
+import TypeSystem.Interface           (nullaryFunctions)
 import TypeSystem.Types               (MType, Type)
 
+import           Control.Monad   ((>=>))
 import           Data.ByteString (ByteString)
-import qualified Data.Map.Strict as M
 import           Data.Set        (Set)
 
 compile :: Module (Expr () ByteString) ByteString
@@ -28,12 +29,12 @@ compile :: Module (Expr () ByteString) ByteString
 compile md = inferModule md >>= compileTyped
 
 compileProgram :: [LoadedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
-compileProgram mods = do
-    checked <- checkProgram mods
-    let compileOne c = do
-            mono <- monomorphiseChecked c
-            compileModule (M.keysSet (M.filter (== 0) (foldMap ifaceArities (cmImported c)))) mono
-    traverse compileOne checked >>= link
+compileProgram = checkProgram >=> compileChecked
+
+compileChecked :: [CheckedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
+compileChecked = traverse compileOne >=> link
+    where
+    compileOne c = monomorphiseChecked c >>= compileModule (nullaryFunctions (cmImported c))
 
 compileModule :: Set ByteString
               -> Module (Expr (MType ByteString) ByteString) ByteString

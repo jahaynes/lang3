@@ -2,9 +2,11 @@ module TypeSystem.Interface ( Interface (..)
                             , imported
                             , interfaceOf
                             , isGeneric
+                            , nullaryFunctions
                             ) where
 
-import Core.Expression             (Expr (..))
+import Core.Expression             (Expr, lambdaParams)
+import Core.FreeVars               (freeVars)
 import Core.Module                 (Fun (..), Module (..), ModuleName)
 import Rename                      (Exports (..), canonicalExports)
 import TypeSystem.Class            (TypeOf (..))
@@ -12,11 +14,11 @@ import TypeSystem.Common           (canonical)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.InferModule      (Imported (..), constructorTypes)
 import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..))
-import TypeSystem.TypesCallGraph   (freeVars)
 
 import           Data.ByteString  (ByteString)
 import           Data.Map.Strict  (Map)
 import qualified Data.Map.Strict as M
+import           Data.Set         (Set)
 import qualified Data.Set as S
 import           Data.String      (IsString)
 import           GHC.Fingerprint  (Fingerprint, fingerprintString)
@@ -68,7 +70,7 @@ interfaceOf name exports importedGenerics importedArities md = do
 
         generics = reachable available [ n | n <- M.keys funs, n `M.member` available ]
 
-        ownArities = M.fromList [ (n, lambdaArity e) | Fun n e <- getFunDefns md ]
+        ownArities = M.fromList [ (n, length (fst (lambdaParams e))) | Fun n e <- getFunDefns md ]
 
         usedByGenerics = foldMap freeVars (M.elems generics)
 
@@ -80,10 +82,8 @@ interfaceOf name exports importedGenerics importedArities md = do
 
     pure (Interface types ctors' funs arities generics hash)
 
-    where
-    lambdaArity = \case
-        Lam _ vs _ -> length vs
-        _          -> 0
+nullaryFunctions :: [Interface] -> Set ByteString
+nullaryFunctions = M.keysSet . M.filter (== 0) . foldMap ifaceArities
 
 reachable :: Map ByteString (Expr t ByteString) -> [ByteString] -> Map ByteString (Expr t ByteString)
 reachable available = go M.empty

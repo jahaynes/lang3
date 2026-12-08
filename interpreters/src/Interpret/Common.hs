@@ -14,6 +14,7 @@ module Interpret.Common ( Env
                         ) where
 
 import Core.Expression  (Op (..), Pattern (..))
+import Pretty.Common    (parensIf)
 import TypeSystem.Types (renderName)
 
 import           Data.Map.Lazy           (Map)
@@ -42,10 +43,6 @@ renderValue = go False
     go _ (VData c [])    = renderName c
     go p (VData c xs)    = parensIf p (unwords (renderName c : map (go True) xs))
     go _ (VFun n _)      = [i|<function/#{n}>|]
-
-    parensIf :: Bool -> String -> String
-    parensIf True  s = [i|(#{s})|]
-    parensIf False s = s
 
 vBool :: IsString s => Bool -> Value s
 vBool b = VData (if b then "True" else "False") []
@@ -97,9 +94,6 @@ evalOp op a b =
         (LtEq, _, _) -> vBool . (/= GT) <$> cmp
         (Gt,   _, _) -> vBool . (== GT) <$> cmp
         (GtEq, _, _) -> vBool . (/= LT) <$> cmp
-
-        (And, _, _) -> vBool <$> ((&&) <$> asBool a <*> asBool b)
-        (Or,  _, _) -> vBool <$> ((||) <$> asBool a <*> asBool b)
 
         _ -> bad
 

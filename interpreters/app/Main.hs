@@ -1,12 +1,10 @@
 module Main (main) where
 
-import Interpret.Anf             (runAnf)
+import Interpret.Both            (Both (..), runBoth)
 import Interpret.Common          (Value, renderValue)
-import Interpret.Core            (runCore)
 import Loader                    (loadFile)
-import Pipeline                  (compileProgram)
-import TypeSystem.CheckProgram   (inferProgram)
 
+import           Control.Monad           (join)
 import           Data.ByteString         (ByteString)
 import           Data.String.Interpolate (i)
 import           System.Environment      (getArgs)
@@ -17,11 +15,10 @@ main :: IO ()
 main = getArgs >>= parseArgs [] >>= \case
 
     Just (roots, path) -> do
-        mods  <- orDie "load"  =<< loadFile roots path
-        typed <- orDie "type"  (inferProgram mods)
-
-        let core = runCore typed
-            anf  = compileProgram mods >>= runAnf
+        mods <- orDie "load" =<< loadFile roots path
+        let both = runBoth mods
+        core <- orDie "type" (bothCore both)
+        let anf = join (bothAnf both)
 
         putStrLn [i|core: #{showResult core}|]
         putStrLn [i|anf:  #{showResult anf}|]

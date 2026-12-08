@@ -1,13 +1,16 @@
 {-# LANGUAGE DeriveFunctor #-}
 
-module TypeSystem.Types ( DataDefn (..)
+module TypeSystem.Types ( ArrowStyle (..)
+                        , DataDefn (..)
                         , DCon (..)
                         , MType (..)
                         , Polytype (..)
                         , Type (..)
+                        , TypeLike (..)
+                        , TypeView (..)
                         , arity
-                        , mArity
-                        , mTyArr
+                        , layoutType
+                        , layoutTypeAt
                         , renderName
                         , renderType
                         , tyArr
@@ -16,9 +19,10 @@ module TypeSystem.Types ( DataDefn (..)
                         , typeString
                         ) where
 
+import Pretty.Common    (parensIf)
 import TypeSystem.Class (LitTypes (..))
 
-import Data.List   (intercalate)
+import Data.List   (intercalate, intersperse)
 import Data.String (IsString)
 
 -- | Type application is curried: @Either a b@ is
@@ -35,64 +39,94 @@ data Type s = TyVar s
             | TyApp !(Type s) !(Type s)
                 deriving (Eq, Ord, Functor)
 
--- | An arrow from the given parameters. With none, it's just the result
--- type: @\\ -> e@ and @e []@ have @e@'s type.
-tyArr :: [Type s] -> Type s -> Type s
-tyArr [] r = r
-tyArr ps r = TyArr ps r
-
--- | How many arguments a value of this type takes at once: 0 for anything
--- but an arrow.
-arity :: Type s -> Int
-arity (TyArr ps _) = length ps
-arity _            = 0
-
-instance Show s => Show (Type s) where
-    show (TyVar v) = show v
-    show (TyCon c) = show c
-    show (TyArr ps r) = "(" ++ showParams (map show ps) ++ " -> " ++ show r ++ ")"
-    show (TyApp t1 t2) = "(" ++ show t1 ++ " " ++ show t2 ++ ")"
-
 data MType s = MTyCon s
              | MTyArr ![MType s] !(MType s)
              | MTyApp !(MType s) !(MType s)
                 deriving (Eq, Ord, Functor)
 
--- | The 'MType' counterpart of 'tyArr'.
-mTyArr :: [MType s] -> MType s -> MType s
-mTyArr [] r = r
-mTyArr ps r = MTyArr ps r
+data TypeView s t = VarView s
+                  | ConView s
+                  | ArrView [t] t
+                  | AppView t t
 
--- | The 'MType' counterpart of 'arity'.
-mArity :: MType s -> Int
-mArity (MTyArr ps _) = length ps
-mArity _             = 0
+class TypeLike t where
+    viewType :: t s -> TypeView s (t s)
+    arrow    :: [t s] -> t s -> t s
+
+instance TypeLike Type where
+    viewType = \case
+        TyVar v    -> VarView v
+        TyCon c    -> ConView c
+        TyArr ps r -> ArrView ps r
+        TyApp f x  -> AppView f x
+    arrow = TyArr
+
+instance TypeLike MType where
+    viewType = \case
+        MTyCon c    -> ConView c
+        MTyArr ps r -> ArrView ps r
+        MTyApp f x  -> AppView f x
+    arrow = MTyArr
+
+-- | An arrow from the given parameters. With none, it's just the result
+-- type: @\\ -> e@ and @e []@ have @e@'s type.
+tyArr :: TypeLike t => [t s] -> t s -> t s
+tyArr [] r = r
+tyArr ps r = arrow ps r
+
+-- | How many arguments a value of this type takes at once: 0 for anything
+-- but an arrow.
+arity :: TypeLike t => t s -> Int
+arity t = case viewType t of
+    ArrView ps _ -> length ps
+    _            -> 0
+
+instance Show s => Show (Type s) where
+    show = showType
 
 instance Show s => Show (MType s) where
-    show (MTyCon c) = show c
-    show (MTyArr ps r) = "(" ++ showParams (map show ps) ++ " -> " ++ show r ++ ")"
-    show (MTyApp t1 t2) = "(" ++ show t1 ++ " " ++ show t2 ++ ")"
+    show = showType
 
-showParams :: [String] -> String
-showParams [p] = p
-showParams ps  = "(" ++ intercalate ", " ps ++ ")"
+showType :: (TypeLike t, Show s) => t s -> String
+showType t = case viewType t of
+    VarView v    -> show v
+    ConView c    -> show c
+    ArrView ps r -> "(" ++ showParams (map showType ps) ++ " -> " ++ showType r ++ ")"
+    AppView f x  -> "(" ++ showType f ++ " " ++ showType x ++ ")"
+    where
+    showParams [p] = p
+    showParams ps  = "(" ++ intercalate ", " ps ++ ")"
+
+-- | How an arrow's parameters are written: 'Tupled' as in error messages,
+-- @(Int, Int) -> Int@; 'Curried' as in source, @Int -> Int -> Int@ (where a
+-- curried type is @Int -> (Int -> Int)@).
+data ArrowStyle = Tupled | Curried
+
+layoutType :: (TypeLike t, IsString b, Monoid b) => ArrowStyle -> (s -> b) -> t s -> b
+layoutType style = layoutTypeAt style 0
+
+-- | At precedence 0 (anywhere), 1 (an arrow's parameter, or the head of an
+-- application) or 2 (an application's argument).
+layoutTypeAt :: (TypeLike t, IsString b, Monoid b) => ArrowStyle -> Int -> (s -> b) -> t s -> b
+layoutTypeAt style p0 name = go p0
+    where
+    go p t = case viewType t of
+        VarView v    -> name v
+        ConView c    -> name c
+        AppView f x  -> parensIf (p > (1 :: Int)) (go 1 f <> " " <> go 2 x)
+        ArrView ps r -> parensIf (p > 0) (arrowParts ps r)
+
+    arrowParts ps r = case (style, ps) of
+        (Tupled, [q]) -> go 1 q <> " -> " <> go 0 r
+        (Tupled, _)   -> "(" <> commas (map (go 0) ps) <> ") -> " <> go 0 r
+        (Curried, _)  -> mconcat (intersperse " -> " (map (go 1) (ps ++ [r])))
+
+    commas = mconcat . intersperse ", "
 
 -- | A type as it reads in an error message: @(Int, Int) -> List a@.
 -- Names are shown without the quotes 'show' gives a String.
-renderType :: Show s => Type s -> String
-renderType = go 0
-    where
-    go :: Show s => Int -> Type s -> String
-    go _ (TyVar v)    = renderName v
-    go _ (TyCon c)    = renderName c
-    go p (TyApp f x)  = parensIf (p > 1) (go 1 f ++ " " ++ go 2 x)
-    go p (TyArr ps r) = parensIf (p > 0) (params ps ++ " -> " ++ go 0 r)
-
-    params [t] = go 1 t
-    params ts  = "(" ++ intercalate ", " (map (go 0) ts) ++ ")"
-
-    parensIf True  s = "(" ++ s ++ ")"
-    parensIf False s = s
+renderType :: (TypeLike t, Show s) => t s -> String
+renderType = layoutType Tupled renderName
 
 -- | A name as it reads in an error message, without the quotes 'show'
 -- gives a String or ByteString.
