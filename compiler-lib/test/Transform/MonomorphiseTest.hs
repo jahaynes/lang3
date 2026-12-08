@@ -5,7 +5,7 @@ import Core.Module
 import Parse.LexAndParse
 import Support                       (withPrelude)
 import Transform.Monomorphise.Module (monomorphise)
-import TypeSystem.Common             (mTypeOf)
+import TypeSystem.Class              (TypeOf (..))
 import TypeSystem.InferModule
 import TypeSystem.Types
 import TypeSystem.TypesCallGraph     (freeVars)
@@ -92,7 +92,7 @@ monosTo :: [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
 monosTo defs expected =
     runMono defs >>= \case
         Left err -> assertFailure (C8.unpack err)
-        Right md -> [ (n, renderType (unMono (mTypeOf e))) | Fun n e <- getFunDefns md ] @?= expected
+        Right md -> [ (n, renderType (unMono (typeOf e))) | Fun n e <- getFunDefns md ] @?= expected
 
 refersTo :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 refersTo defs name expected =

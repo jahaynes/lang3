@@ -49,6 +49,7 @@ library
                       Transform.Monomorphise.Specialise
                       TypeSystem.CallGraph
                       TypeSystem.CheckProgram
+                      TypeSystem.Class
                       TypeSystem.Common
                       TypeSystem.ConstraintSolver
                       TypeSystem.InferExpression

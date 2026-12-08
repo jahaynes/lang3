@@ -5,12 +5,9 @@ module TypeSystem.Common ( GroupState (..)
                          , freshTVar
                          , instantiate
                          , mapExprType
-                         , mTypeOf
                          , numToVar
                          , substituteType
-                         , termType
                          , traverseExprType
-                         , typeOf
                          ) where
 
 import Core.Expression  (Expr (..), Term (..))
@@ -55,39 +52,6 @@ instantiate (Forall as t) = do
     as' <- mapM (const freshTVar) as
     let s = Subst $ M.fromList $ zip as as'
     pure $ substituteType s t
-
-typeOf :: IsString s => Expr (Type s) s -> Type s
-typeOf = \case
-    Term t        -> termType t
-    App t _ _     -> t
-    Lam t _ _     -> t
-    Let _ body    -> typeOf body
-    DataCon t _ _ -> t
-    Case t _ _    -> t
-    BinOp t _ _ _ -> t
-
-termType :: IsString s => Term (Type s) s -> Type s
-termType = \case
-    Var t _     -> t
-    LitInt _    -> typeInt
-    LitString _ -> typeString
-
--- | The 'MType' counterpart of 'typeOf'.
-mTypeOf :: IsString s => Expr (MType s) s -> MType s
-mTypeOf = \case
-    Term t        -> mTermType t
-    App t _ _     -> t
-    Lam t _ _     -> t
-    Let _ body    -> mTypeOf body
-    DataCon t _ _ -> t
-    Case t _ _    -> t
-    BinOp t _ _ _ -> t
-
-    where
-    mTermType = \case
-        Var t _     -> t
-        LitInt _    -> MTyCon "Int"
-        LitString _ -> MTyCon "String"
 
 mapExprType :: (t -> u) -> Expr t s -> Expr u s
 mapExprType f = runIdentity . traverseExprType (Identity . f)

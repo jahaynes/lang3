@@ -2,9 +2,9 @@ module Transform.EtaSaturate ( etaSaturate
                              , etaSaturateWith
                              ) where
 
-import Core.Expression  (Expr (..), Term (..), patternVars)
-import Core.Module      (Fun (..), Module (..))
-import TypeSystem.Common (mTypeOf)
+import Core.Expression   (Expr (..), Term (..), patternVars)
+import Core.Module       (Fun (..), Module (..))
+import TypeSystem.Class  (TypeOf (..))
 import TypeSystem.Types  (MType (..), mArity, mTyArr)
 
 import           Control.Monad.Trans.Class        (lift)
@@ -203,7 +203,7 @@ calleeArity = \case
         nullary <- asks (S.member x)
         pure (if nullary then 0 else mArity t)
     e ->
-        pure (mArity (mTypeOf e))
+        pure (mArity (typeOf e))
 
 -- | Call an (already saturated) head with (already saturated) arguments,
 -- passing it exactly as many as it takes.
@@ -216,14 +216,14 @@ call hd args = do
         -- A 0-parameter top level is called on reference, and its result
         -- then called with the arguments.
         _ | nullaryHead ->
-            let called = App (mTypeOf hd) hd []
+            let called = App (typeOf hd) hd []
             in if null args then pure called else call called args
 
         -- e [] is e.
         _ | null args ->
             pure hd
 
-        _ -> case mTypeOf hd of
+        _ -> case typeOf hd of
             MTyArr ps r
                 | n == m -> pure (App r hd args)
                 | n <  m -> do
@@ -249,7 +249,7 @@ share e
     | isValue e = pure ([], e)
     | otherwise = do
           a <- fresh
-          pure ([(a, e)], Term (Var (mTypeOf e) a))
+          pure ([(a, e)], Term (Var (typeOf e) a))
 
 isValue :: Expr t s -> Bool
 isValue = \case
@@ -258,7 +258,7 @@ isValue = \case
     _      -> False
 
 bind :: IsString s => (s, Expr (MType s) s) -> Expr (MType s) s -> Expr (MType s) s
-bind (a, rhs) body = Let [(mTypeOf rhs, a, rhs)] body
+bind (a, rhs) body = Let [(typeOf rhs, a, rhs)] body
 
 -- | \ -> e, as a value, is e.
 unNullary :: Expr t s -> Expr t s

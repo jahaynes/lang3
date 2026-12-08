@@ -2,8 +2,9 @@ module Transform.Monomorphise.Specialise ( specialiseFrom ) where
 
 import Core.Expression             (Expr (..), Term (..), patternVars)
 import Core.Module                 (Fun (..), Module (..))
+import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, substituteType,
-                                    traverseExprType, typeOf)
+                                    traverseExprType)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.Interface        (isGeneric)
 import TypeSystem.Types            (MType (..), Type (..), renderName, renderType, typeInt)

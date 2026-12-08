@@ -4,6 +4,7 @@ module TypeSystem.InferExpression ( Env
                                   ) where
 
 import Core.Expression
+import TypeSystem.Class
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver (Constraint (..))
 import TypeSystem.Types

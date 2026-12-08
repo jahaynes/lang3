@@ -7,6 +7,7 @@ module TypeSystem.InferModule ( Imported (..)
 import Core.Expression             (Expr)
 import Core.Module                 (Fun (..), Module (..), TypeSig (..))
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
+import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver
 import TypeSystem.InferExpression

@@ -5,10 +5,11 @@ module Transform.Hoist ( HExpr (..)
                        , hoist
                        ) where
 
-import Core.Expression          (LitTypes, Op, Pattern, Term (..), atomType, patternVars)
+import Core.Expression          (Op, Pattern, Term (..), patternVars)
 import Core.Module              (Fun (..), Module (..))
 import Transform.Class
 import Transform.ClosureConvert (CCExpr (..))
+import TypeSystem.Class         (LitTypes, TypeOf (..))
 
 import           Control.Monad.Trans.RWS.Strict (RWST, ask, get, local, put, runRWST, tell)
 import           Data.Map.Strict                (Map)
@@ -43,10 +44,10 @@ hFun (Fun name e) = do
 
         -- Top level function
         CCClosure _ env ps body ->
-            HFun name (ccTypeOf e) env ps <$> shadow ps (hExpr body)
+            HFun name (typeOf e) env ps <$> shadow ps (hExpr body)
 
         _nonFunction ->
-            HFun name (ccTypeOf e) mempty [] <$> hExpr e
+            HFun name (typeOf e) mempty [] <$> hExpr e
 
 hExpr :: (Hoist a, Monad m, Ord s, IsString s, Semigroup s)
       => CCExpr t s
@@ -114,16 +115,6 @@ emit :: (Monad m, Ord s, IsString s, Semigroup s)
 emit k ty env ps body = do
     body' <- shadow (S.toList env <> ps) (hExpr body)
     tell [HFun k ty env ps body']
-
-ccTypeOf :: LitTypes t => CCExpr t s -> t
-ccTypeOf = \case
-    CCTerm a           -> atomType a
-    CCApp t _ _        -> t
-    CCClosure t _ _ _  -> t
-    CCLet _ body       -> ccTypeOf body
-    CCDataCon t _ _    -> t
-    CCCase t _ _       -> t
-    CCBinOp t _ _ _    -> t
 
 fresh :: (Monad m, Semigroup s, IsString s) => H t s m s
 fresh = do

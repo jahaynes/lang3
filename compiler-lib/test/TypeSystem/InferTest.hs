@@ -6,7 +6,7 @@ import Loader                 (loadSource)
 import Parse.LexAndParse
 import Pipeline               (compileProgram)
 import Support                (withPrelude)
-import TypeSystem.Common      (typeOf)
+import TypeSystem.Class       (TypeOf (..))
 import TypeSystem.InferModule
 import TypeSystem.Types
 

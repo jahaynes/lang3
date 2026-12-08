@@ -1,11 +1,11 @@
 module Core.Expression ( Expr (..)
-                       , LitTypes (..)
                        , Op (..)
                        , Pattern (..)
                        , Term (..)
-                       , atomType
                        , patternVars
                        ) where
+
+import TypeSystem.Class (LitTypes (..), TypeOf (..))
 
 data Expr t s
     = Term !(Term t s)
@@ -17,18 +17,21 @@ data Expr t s
     | BinOp !t !Op !(Expr t s) !(Expr t s)
         deriving (Eq, Show)
 
-class LitTypes t where
-    litIntType, litStringType :: t
+instance TypeOf Expr where
+    typeOf = \case
+        Term t        -> typeOf t
+        App t _ _     -> t
+        Lam t _ _     -> t
+        Let _ body    -> typeOf body
+        DataCon t _ _ -> t
+        Case t _ _    -> t
+        BinOp t _ _ _ -> t
 
-instance LitTypes () where
-    litIntType    = ()
-    litStringType = ()
-
-atomType :: LitTypes t => Term t s -> t
-atomType = \case
-    Var t _     -> t
-    LitInt _    -> litIntType
-    LitString _ -> litStringType
+instance TypeOf Term where
+    typeOf = \case
+        Var t _     -> t
+        LitInt _    -> litIntType
+        LitString _ -> litStringType
 
 data Op = Plus | Minus | Times | Div
         | Equals | NotEquals | Lt | LtEq | Gt | GtEq

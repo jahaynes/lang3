@@ -5,6 +5,7 @@ module Transform.ClosureConvert ( CCExpr (..)
 import Core.Expression (Expr (..), Op, Pattern, Term (..), patternVars)
 import Core.Module     (Fun (..), Module (..))
 import Transform.Class
+import TypeSystem.Class (TypeOf (..))
 
 import           Control.Monad.Trans.Reader (ReaderT, ask, local, runReaderT)
 import           Data.Map.Strict            (Map)
@@ -184,6 +185,16 @@ class (App a, BinOp a, Case a, Closure a, CTerm a, DataCon a, Let a)
     => ClosureConvert a
 
 instance ClosureConvert CCExpr
+
+instance TypeOf CCExpr where
+    typeOf = \case
+        CCTerm a          -> typeOf a
+        CCApp t _ _       -> t
+        CCClosure t _ _ _ -> t
+        CCLet _ body      -> typeOf body
+        CCDataCon t _ _   -> t
+        CCCase t _ _      -> t
+        CCBinOp t _ _ _   -> t
 
 instance App CCExpr where
     app = CCApp
