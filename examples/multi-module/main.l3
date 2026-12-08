@@ -1,0 +1,17 @@
+import Data.List
+import Data.Tree
+import Data.RedBlackTree
+import Util
+
+xs = Cons 3 (Cons 1 (Cons 3 (range 4)))
+
+tree = Data.Tree.fromList xs
+
+redBlack = Data.RedBlackTree.fromList xs
+
+found = sum (map (\x. if Data.RedBlackTree.member x redBlack then 1 else 0) (range 6))
+
+main = sum (map double (Data.Tree.toList tree))
+     + Data.Tree.depth tree * 100
+     + Data.RedBlackTree.depth redBlack * 1000
+     + found

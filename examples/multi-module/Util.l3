@@ -1,0 +1,9 @@
+import Data.List
+
+export double range
+
+double x = x * 2
+
+range n = if n == 0 then Nil else Cons n (range (n - 1))
+
+hidden = 99
