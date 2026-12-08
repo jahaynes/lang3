@@ -4,8 +4,8 @@ module Pretty.Anf ( buildNModule
                   , buildMType
                   ) where
 
-import Core.Expression   (Op (..), Term (..))
-import Pretty.Expression (buildPattern, buildTerm)
+import Core.Expression   (Term (..))
+import Pretty.Expression (buildOp, buildPattern, buildTerm)
 import Transform.Anf     (CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types  (MType (..))
 
@@ -82,7 +82,7 @@ buildNExprAt i0 toBS ty = expr i0
                    <> map (alt (i + 2)) alts
 
         CBinOp _ op a b ->
-            unwordsB [term a, opB op, term b]
+            unwordsB [term a, buildOp op, term b]
 
     alt i (p, body) =
         mconcat [ nl i, buildPattern toBS p, " ->", hanging i body ]
@@ -101,21 +101,6 @@ multiline = \case
     CExpr _          -> False
     NLet {}          -> True
     NLetRec {}       -> True
-
-opB :: Op -> Builder
-opB = \case
-    Plus   -> "+"
-    Minus  -> "-"
-    Times  -> "*"
-    Div    -> "/"
-    Equals -> "=="
-    NotEquals -> "/="
-    Lt     -> "<"
-    LtEq   -> "<="
-    Gt     -> ">"
-    GtEq   -> ">="
-    And    -> "&&"
-    Or     -> "||"
 
 -- | A monomorphic type, as in error messages: @(Int, Int) -> List Int@.
 -- Arrows are n-ary, so a multi-parameter arrow lists its parameters as a

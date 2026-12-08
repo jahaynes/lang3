@@ -1,5 +1,6 @@
 module Pretty.Expression ( buildExpr
                          , buildExprAt
+                         , buildOp
                          , buildPattern
                          , buildTerm
                          ) where
@@ -76,6 +77,9 @@ buildExprAt col toBS e = evalState (go e) col
     letParts f e1              = (str (toBS f), e1)
 
     names = str . C8.unwords . map toBS
+
+buildOp :: Op -> Builder
+buildOp = B.byteString . opBS
 
 opBS :: Op -> ByteString
 opBS = \case
