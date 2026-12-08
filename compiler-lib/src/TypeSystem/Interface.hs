@@ -8,14 +8,13 @@ import Core.Expression             (Expr (..))
 import Core.Module                 (Fun (..), Module (..), ModuleName)
 import Rename                      (Exports (..), canonicalExports)
 import TypeSystem.Class            (TypeOf (..))
-import TypeSystem.Common           (numToVar)
+import TypeSystem.Common           (canonical)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.InferModule      (Imported (..), constructorTypes)
 import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..))
 import TypeSystem.TypesCallGraph   (freeVars)
 
 import           Data.ByteString  (ByteString)
-import           Data.List        (nub)
 import           Data.Map.Strict  (Map)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -96,25 +95,6 @@ reachable available = go M.empty
             case M.lookup n available of
                 Nothing -> go acc ns
                 Just e  -> go (M.insert n e acc) (S.toList (freeVars e) <> ns)
-
-canonical :: Type ByteString -> Polytype ByteString
-canonical t = Forall (map (renaming M.!) vars) (rename t)
-
-    where
-    vars     = nub (go t)
-    renaming = M.fromList (zip vars (map numToVar [0 ..]))
-
-    go = \case
-        TyVar v    -> [v]
-        TyCon _    -> []
-        TyArr ps r -> concatMap go ps <> go r
-        TyApp f x  -> go f <> go x
-
-    rename = \case
-        TyVar v    -> TyVar (renaming M.! v)
-        TyCon c    -> TyCon c
-        TyArr ps r -> TyArr (map rename ps) (rename r)
-        TyApp f x  -> TyApp (rename f) (rename x)
 
 imported :: [Interface] -> Imported ByteString
 imported = foldMap $ \i ->

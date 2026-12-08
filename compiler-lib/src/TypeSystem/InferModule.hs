@@ -17,6 +17,7 @@ import TypeSystem.TypesCallGraph   (buildModuleGraph)
 import           Control.Monad                    (foldM, mapAndUnzipM)
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (evalStateT)
+import           Data.Containers.ListUtils        (nubOrd)
 import           Data.List                        (group, sort)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
@@ -246,21 +247,16 @@ inferGroup prevEnv grp = do
     pure (envDelta, generalised)
 
 -- | Substitute the solution into an expression's annotations, then rename
--- the type variables left over to a0, b0, ...
+-- the type variables left over to a0, b0, ... in order of first appearance,
+-- its own type's first, so they don't depend on inference's counter.
 generalise :: (IsString s, Ord s) => Subst s -> Expr (Type s) s -> Expr (Type s) s
 generalise subst tex =
 
-    mapExprType (rename sub) tex'
+    mapExprType (renameTypeVars (canonicalNames vs)) tex'
 
     where
     tex' = mapExprType (substituteType subst) tex
-    sub  = M.fromList $ zip (S.toList (typeVars tex')) (map numToVar [0..])
-
-    rename :: Ord s => Map s s -> Type s -> Type s
-    rename _ t@TyCon{}   = t
-    rename m (TyVar v)   = TyVar (M.findWithDefault v v m)
-    rename m (TyArr ps r) = TyArr (map (rename m) ps) (rename m r)
-    rename m (TyApp f x) = TyApp (rename m f) (rename m x)
+    vs   = nubOrd (concatMap typeVarsInOrder (typeOf tex' : exprTypes tex'))
 
 typeVars :: Ord s => Expr (Type s) s -> Set s
 typeVars = foldMap freeInType . exprTypes

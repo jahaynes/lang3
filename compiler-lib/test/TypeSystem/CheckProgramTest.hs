@@ -5,7 +5,7 @@ import Core.Module             (Fun (..), Module (..), ModuleName (..))
 import Loader                  (LoadedModule (..), fromDisk, libraryDir, loadWith)
 import TypeSystem.CheckProgram (CheckedModule (..), checkProgram, inferProgram)
 import TypeSystem.Class        (TypeOf (..))
-import TypeSystem.Common       (numToVar)
+import TypeSystem.Common       (canonical)
 import TypeSystem.InferModule  (inferModule)
 import TypeSystem.Interface    (Interface (..))
 import TypeSystem.Types        (Polytype (..), Type (..), renderType)
@@ -65,6 +65,13 @@ tests = testGroup "CheckProgram"
 
         , testCase "doesn't change with a private function" $
             sameHash "export f\nf x = x\ng = 1" "export f\nf x = x\ng = True"
+
+        , testCase "doesn't change with how many type variables a private function uses" $ do
+            let nested k = iterate (\e -> "i (" <> e <> ")") "n" !! k
+                src k    = "export f\ng : Int -> Int\ng n = let i x = x in " <> nested k
+                        <> "\nf x y = case g 1 of _ -> x"
+            hs <- traverse (hashOf . src) [0 .. 30 :: Int]
+            nub hs @?= take 1 hs
 
         , testCase "doesn't change with how a signature names its type variables" $
             sameHash "k : a -> b -> a\nk x y = x" "k : q -> p -> q\nk x y = x"
@@ -173,22 +180,6 @@ failsWith mods src needle = do
         Left err | needle `BS.isInfixOf` err -> pure ()
                  | otherwise -> assertFailure $ "error " <> show err <> " doesn't mention " <> show needle
         Right _ -> assertFailure "expected an error"
-
-canonical :: Type ByteString -> Polytype ByteString
-canonical t = Forall (map (sub M.!) vs) (go t)
-    where
-    vs  = nub (vars t)
-    sub = M.fromList (zip vs (map numToVar [0 ..]))
-    vars = \case
-        TyVar v    -> [v]
-        TyCon _    -> []
-        TyArr ps r -> concatMap vars ps <> vars r
-        TyApp f x  -> vars f <> vars x
-    go = \case
-        TyVar v    -> TyVar (sub M.! v)
-        TyCon c    -> TyCon c
-        TyArr ps r -> TyArr (map go ps) (go r)
-        TyApp f x  -> TyApp (go f) (go x)
 
 render :: Polytype ByteString -> String
 render (Forall [] t) = renderType t

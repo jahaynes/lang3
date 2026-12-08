@@ -4,7 +4,7 @@ import Core.Expression             (Expr (..), Term (..), patternVars)
 import Core.Module                 (Fun (..), Module (..))
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, substituteType,
-                                    traverseExprType)
+                                    traverseExprType, typeVarsInOrder)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.Interface        (isGeneric)
 import TypeSystem.Types            (MType (..), Type (..), renderName, renderType, typeInt)
@@ -134,7 +134,7 @@ specialise origName qs body concreteTy = do
 
             let subst    = totalise qs matched
                 specName = specialisationName origName
-                               [ subst M.! v | v <- typeVarsInOrder qs (typeOf body) ]
+                               [ subst M.! v | v <- typeVarsInOrder (typeOf body), v `S.member` qs ]
 
             put $! M.insert (origName, concreteTy) specName memo
 
@@ -163,22 +163,6 @@ specialisationName origName args =
 
     spine (TyApp f x) acc = spine f (x : acc)
     spine t           acc = (t, acc)
-
-typeVarsInOrder :: Ord s => Set s -> Type s -> [s]
-typeVarsInOrder qs = nubOrd . go
-    where
-    go = \case
-        TyVar v | v `S.member` qs -> [v]
-        TyVar _    -> []
-        TyCon _    -> []
-        TyApp f x  -> go f <> go x
-        TyArr ps r -> concatMap go ps <> go r
-
-    nubOrd = goN S.empty
-    goN _ [] = []
-    goN seen (x : xs)
-        | x `S.member` seen = goN seen xs
-        | otherwise         = x : goN (S.insert x seen) xs
 
 matchInstantiation :: (IsString s, Ord s, Show s) => Set s
                                                   -> Type s

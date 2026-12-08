@@ -1,13 +1,17 @@
 module TypeSystem.Common ( GroupState (..)
                          , Infer
                          , Subst (..)
+                         , canonical
+                         , canonicalNames
                          , exprTypes
                          , freshTVar
                          , instantiate
                          , mapExprType
                          , numToVar
+                         , renameTypeVars
                          , substituteType
                          , traverseExprType
+                         , typeVarsInOrder
                          ) where
 
 import Core.Expression  (Expr (..), Term (..))
@@ -15,6 +19,7 @@ import TypeSystem.Types
 
 import           Control.Monad.Trans.State.Strict (StateT, get, put)
 import           Data.Char                        (chr)
+import           Data.Containers.ListUtils         (nubOrd)
 import           Data.Functor.Identity            (Identity (..))
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
@@ -52,6 +57,27 @@ instantiate (Forall as t) = do
     as' <- mapM (const freshTVar) as
     let s = Subst $ M.fromList $ zip as as'
     pure $ substituteType s t
+
+typeVarsInOrder :: Ord s => Type s -> [s]
+typeVarsInOrder = nubOrd . go
+    where
+    go = \case
+        TyVar v    -> [v]
+        TyCon _    -> []
+        TyArr ps r -> concatMap go ps <> go r
+        TyApp f x  -> go f <> go x
+
+canonicalNames :: (IsString s, Ord s) => [s] -> Map s s
+canonicalNames vs = M.fromList (zip vs (map numToVar [0 ..]))
+
+renameTypeVars :: Ord s => Map s s -> Type s -> Type s
+renameTypeVars m = substituteType (Subst (M.map TyVar m))
+
+canonical :: (IsString s, Ord s) => Type s -> Polytype s
+canonical t = Forall (map (names M.!) vs) (renameTypeVars names t)
+    where
+    vs    = typeVarsInOrder t
+    names = canonicalNames vs
 
 mapExprType :: (t -> u) -> Expr t s -> Expr u s
 mapExprType f = runIdentity . traverseExprType (Identity . f)
