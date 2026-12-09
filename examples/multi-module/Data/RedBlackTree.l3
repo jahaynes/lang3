@@ -1,4 +1,5 @@
 import Data.List
+import Data.Ord
 
 export Color(..) RedBlackTree(..) insert member fromList toList size depth
 
@@ -6,13 +7,16 @@ Color = Red | Black
 
 RedBlackTree a = E | T Color (RedBlackTree a) a (RedBlackTree a)
 
-insert : Int -> RedBlackTree Int -> RedBlackTree Int
+insert : Ord a => a -> RedBlackTree a -> RedBlackTree a
 insert x t = blacken (ins x t)
 
-ins : Int -> RedBlackTree Int -> RedBlackTree Int
+ins : Ord a => a -> RedBlackTree a -> RedBlackTree a
 ins x t = case t of
     E -> T Red E x E
-    T c l y r -> if x < y then balance c (ins x l) y r else if y < x then balance c l y (ins x r) else t
+    T c l y r -> case compare x y of
+        LT -> balance c (ins x l) y r
+        GT -> balance c l y (ins x r)
+        EQ -> t
 
 blacken : RedBlackTree a -> RedBlackTree a
 blacken t = case t of
@@ -27,12 +31,15 @@ balance c l x r = case T c l x r of
     T Black a x (T Red b y (T Red c z d)) -> T Red (T Black a x b) y (T Black c z d)
     t -> t
 
-member : Int -> RedBlackTree Int -> Bool
+member : Ord a => a -> RedBlackTree a -> Bool
 member x t = case t of
     E -> False
-    T _ l y r -> if x < y then member x l else if y < x then member x r else True
+    T _ l y r -> case compare x y of
+        LT -> member x l
+        GT -> member x r
+        EQ -> True
 
-fromList : List Int -> RedBlackTree Int
+fromList : Ord a => List a -> RedBlackTree a
 fromList xs = case xs of
     Nil -> E
     Cons y ys -> insert y (fromList ys)
@@ -53,7 +60,4 @@ size t = case t of
 depth : RedBlackTree a -> Int
 depth t = case t of
     E -> 0
-    T _ l _ r -> 1 + bigger (depth l) (depth r)
-
-bigger : Int -> Int -> Int
-bigger a b = if a < b then b else a
+    T _ l _ r -> 1 + max (depth l) (depth r)

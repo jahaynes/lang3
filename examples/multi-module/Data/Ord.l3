@@ -1,0 +1,14 @@
+export Ord(..) Ordering(..) max
+
+Ordering = LT | EQ | GT
+
+class Ord a
+    compare : a -> a -> Ordering
+
+instance Ord Int
+    compare x y = if x < y then LT else if y < x then GT else EQ
+
+max : Ord a => a -> a -> a
+max a b = case compare a b of
+    LT -> b
+    _ -> a
