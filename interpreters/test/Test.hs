@@ -213,6 +213,46 @@ main = defaultMain $ testGroup "interpreters"
                 ])
         ]
 
+    , testGroup "equality"
+
+        [ testCase "== and /= use a type's Eq instance" $
+            runsTo (C8.unlines
+                [ "Mod3 = Mod3 Int"
+                , "instance Eq Mod3"
+                , "    equals a b = case a of"
+                , "        Mod3 x -> case b of"
+                , "            Mod3 y -> (x - y) / 3 * 3 == x - y"
+                , "b2i b = if b then 1 else 0"
+                , "main = b2i (Mod3 1 == Mod3 7) + 10 * b2i (Mod3 1 /= Mod3 2) + 100 * b2i (Mod3 1 /= Mod3 4)"
+                ]) "11"
+
+        , testCase "Eq at a parameterised type, through a generic function" $
+            runsTo (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "instance Eq a => Eq (List a)"
+                , "    equals xs ys = case xs of"
+                , "        Nil -> case ys of"
+                , "            Nil -> True"
+                , "            _ -> False"
+                , "        Cons x xt -> case ys of"
+                , "            Nil -> False"
+                , "            Cons y yt -> x == y && xt == yt"
+                , "elem x xs = case xs of"
+                , "    Nil -> False"
+                , "    Cons y ys -> x == y || elem x ys"
+                , "b2i b = if b then 1 else 0"
+                , "main = b2i (elem True (Cons False (Cons True Nil)))"
+                , "     + 10 * b2i (elem (Cons 1 Nil) (Cons (Cons 2 Nil) Nil))"
+                , "     + 100 * b2i (\"ab\" == \"ab\")"
+                ]) "101"
+
+        , testCase "comparing functions is rejected" $
+            rejected "main = if (\\x. x) == (\\x. x) then 1 else 0"
+
+        , testCase "comparing a type with no Eq instance is rejected" $
+            rejected "Box = Box Int\nmain = if Box 1 == Box 1 then 1 else 0"
+        ]
+
     , testGroup "polymorphic recursion"
 
         [ testCase "at a larger type is rejected" $

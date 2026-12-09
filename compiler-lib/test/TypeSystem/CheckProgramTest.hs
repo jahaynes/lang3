@@ -3,6 +3,7 @@ module TypeSystem.CheckProgramTest ( tests ) where
 import Core.Expression         (Expr)
 import Core.Module             (Fun (..), Module (..), ModuleName (..))
 import Loader                  (LoadedModule (..), fromDisk, libraryDir, loadWith)
+import Support                 (notPrelude)
 import TypeSystem.CheckProgram (CheckedModule (..), checkProgram, inferProgram)
 import TypeSystem.Class        (TypeOf (..))
 import TypeSystem.Common       (canonical)
@@ -210,8 +211,11 @@ ifaceOf :: [(ByteString, ByteString)] -> ByteString -> IO Interface
 ifaceOf mods name = do
     program <- loaded mods ("import " <> name <> "\nmain = 1")
     checked <- either (assertFailure . C8.unpack) pure (checkProgram program)
+    keep    <- notPrelude
     case [ cmInterface c | c <- checked, cmName c == ModuleName (C8.split '.' name) ] of
-        i : _ -> pure i
+        i : _ -> pure i { ifaceArities   = M.filterWithKey (\f _ -> keep f) (ifaceArities i)
+                        , ifaceClasses   = M.filterWithKey (\c _ -> keep c) (ifaceClasses i)
+                        , ifaceInstances = M.filterWithKey (\(c, _) _ -> keep c) (ifaceInstances i) }
         []    -> assertFailure ("no module " <> C8.unpack name)
 
 hashOf :: ByteString -> IO String

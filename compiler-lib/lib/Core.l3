@@ -1,1 +1,18 @@
 Bool = False | True
+
+class Eq a
+    equals : a -> a -> Bool
+
+instance Eq Int
+    equals x y = x == y
+
+instance Eq String
+    equals x y = x == y
+
+instance Eq Bool
+    equals x y = case x of
+        True -> y
+        False -> if y then False else True
+
+notEquals : Eq a => a -> a -> Bool
+notEquals x y = if equals x y then False else True

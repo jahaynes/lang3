@@ -5,7 +5,7 @@ module Rename ( Exports (..)
               , renameModule
               ) where
 
-import Core.Expression  (Expr, Term (..), traverseScoped)
+import Core.Expression  (Expr (..), Op (..), Term (..), traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), InstanceDefn (..), Module (..), ModuleName (..),
                          TypeSig (..), instanceFunName, preludeName, qualify, qualifyFunction, renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
@@ -83,8 +83,8 @@ data Env =
 renameModule :: ModuleName
              -> [(ModuleName, Exports)]
              -> Maybe [Export ByteString]
-             -> Module (Expr t ByteString) ByteString
-             -> Either ByteString (Exports, Module (Expr t ByteString) ByteString)
+             -> Module (Expr () ByteString) ByteString
+             -> Either ByteString (Exports, Module (Expr () ByteString) ByteString)
 renameModule self imports exportList md = do
     visible <- maybe (pure own) (restrictExports md own) exportList
     dds     <- traverse dataDefn (getDataDefns md)
@@ -127,7 +127,10 @@ renameModule self imports exportList md = do
 
     instanceMethods (InstanceDefn _ _ _ ms) = ms
 
-    fun instanceFuns (Fun f e) = Fun (M.findWithDefault (qf f) f instanceFuns) <$> renameExpr env S.empty e
+    fun instanceFuns (Fun f e) = Fun (M.findWithDefault (qf f) f instanceFuns) <$> renameExpr env S.empty (operators e)
+
+    operators | self == preludeName = id
+              | otherwise           = operatorMethods
 
 restrictExports :: Module a ByteString -> Exports -> [Export ByteString] -> Either ByteString Exports
 restrictExports md own = fmap mconcat . traverse one
@@ -200,6 +203,26 @@ renameType env = go
 
 renamePred :: Env -> Pred ByteString -> Either ByteString (Pred ByteString)
 renamePred env (Pred c t) = Pred <$> resolve env Types c <*> renameType env t
+
+-- | Outside the prelude, == and /= are Eq's. The prelude's own are the
+-- primitives its instances are built from.
+operatorMethods :: Expr () ByteString -> Expr () ByteString
+operatorMethods = go
+    where
+    go = \case
+        Term tm        -> Term tm
+        App t f xs     -> App t (go f) (map go xs)
+        Lam t vs body  -> Lam t vs (go body)
+        Let bs body    -> Let [ (t, n, go e) | (t, n, e) <- bs ] (go body)
+        DataCon t c xs -> DataCon t c (map go xs)
+        Case t s alts  -> Case t (go s) [ (p, go e) | (p, e) <- alts ]
+        BinOp t op a b ->
+            case op of
+                Equals    -> call "Core.equals"
+                NotEquals -> call "Core.notEquals"
+                _         -> BinOp t op (go a) (go b)
+            where
+            call f = App t (Term (Var () f)) [go a, go b]
 
 renameExpr :: Env -> Set ByteString -> Expr t ByteString -> Either ByteString (Expr t ByteString)
 renameExpr env = traverseScoped var (resolve env Constructors)

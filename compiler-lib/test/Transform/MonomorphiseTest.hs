@@ -4,7 +4,7 @@ import Core.Expression
 import Core.FreeVars                 (freeVars)
 import Core.Module
 import Parse.LexAndParse
-import Support                       (withPrelude)
+import Support                       (withPrelude, withoutPrelude)
 import Transform.Monomorphise.Module (monomorphise)
 import TypeSystem.Class              (TypeOf (..))
 import TypeSystem.InferModule
@@ -92,7 +92,7 @@ monosTo :: [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
 monosTo defs expected =
     runMono defs >>= \case
         Left err -> assertFailure (C8.unpack err)
-        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
+        Right md -> withoutPrelude md >>= \md' -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md' ] @?= expected
 
 refersTo :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 refersTo defs name expected =

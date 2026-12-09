@@ -2,13 +2,13 @@ module TypeSystem.InferTest ( tests ) where
 
 import Core.Expression
 import Core.Module
-import Loader                 (loadSource)
+import Loader                  (loadSource)
 import Parse.LexAndParse
-import Pipeline               (compileProgram)
-import Support                (withPrelude)
+import Pipeline                (compileProgram)
+import Support                 (withPrelude, withoutPrelude)
 import TypeSystem.CheckProgram (inferProgram)
-import TypeSystem.Classes     (renderPred)
-import TypeSystem.Class       (TypeOf (..))
+import TypeSystem.Classes      (renderPred)
+import TypeSystem.Class        (TypeOf (..))
 import TypeSystem.InferModule
 import TypeSystem.Types
 
@@ -133,8 +133,16 @@ tests = testGroup "Infer"
     , testCase "logic is on Bools" $
         typesTo [("main", "\\x y. x && y || True")] [("main", "(Bool, Bool) -> Bool")]
 
-    , testCase "equality is polymorphic and gives a Bool" $
+    , testCase "equality is Eq's, and gives a Bool" $
         typesTo [("eq", "\\x y. x == y")] [("eq", "(a0, a0) -> Bool")]
+
+    , testCase "equality on functions is rejected" $
+        failsWith [("main", "(\\x. x) == (\\x. x)")] "no instance for Eq"
+
+    , testCase "equality on a type without an Eq instance is rejected" $
+        failsModuleWith [listDefn]
+            [("main", BinOp () Equals (DataCon () "Cons" [int 1, DataCon () "Nil" []]) (DataCon () "Nil" []))]
+            "no instance for Eq"
 
     , testCase "equality's operands must have the same type" $
         failsWith [("main", "1 == True")] "Unification fail"
@@ -142,7 +150,7 @@ tests = testGroup "Infer"
     , testCase "subtraction and division are on Ints" $
         typesTo [("main", "\\x y. x - y / 2")] [("main", "(Int, Int) -> Int")]
 
-    , testCase "inequality is polymorphic and gives a Bool" $
+    , testCase "inequality is Eq's, and gives a Bool" $
         typesTo [("ne", "\\x y. x /= y")] [("ne", "(a0, a0) -> Bool")]
 
     , testCase "ordering comparisons are on Ints and give a Bool" $ do
@@ -164,8 +172,13 @@ tests = testGroup "Infer"
         failsWith [("main", "True && 1")] "Unification fail"
 
     , testCase "a binop is annotated with its result type" $
+        annotatesTo [("main", "1 < 2")] "main" $
+            BinOp typeBool Lt (Term (LitInt 1)) (Term (LitInt 2))
+
+    , testCase "== is a use of Eq's method" $
         annotatesTo [("main", "1 == 2")] "main" $
-            BinOp typeBool Equals (Term (LitInt 1)) (Term (LitInt 2))
+            App typeBool (Term (Var (TyArr [typeInt, typeInt] typeBool) "Core.equals"))
+                [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "a function called in a binop is found in the call graph" $
         typesTo [ ("main", "inc 1 + 1"), ("inc", "\\n. n + 1") ]
@@ -421,7 +434,7 @@ typesModuleTo :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> 
 typesModuleTo dataDefns defs expected =
     infer (mempty { getDataDefns = dataDefns, getFunDefns = [ Fun n e | (n, e) <- defs ] }) >>= \case
         Left err -> assertFailure $ "type error: " <> C8.unpack err
-        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
+        Right md -> withoutPrelude md >>= \md' -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md' ] @?= expected
 
 annotatesTo :: [(ByteString, ByteString)] -> ByteString -> Expr (Type ByteString) ByteString -> Assertion
 annotatesTo defs name expected =
@@ -455,7 +468,7 @@ typesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> [(B
 typesSignedTo sigs defs expected =
     inferEither (signedModule sigs defs) >>= \case
         Left err -> assertFailure (C8.unpack err)
-        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
+        Right md -> withoutPrelude md >>= \md' -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md' ] @?= expected
 
 annotatesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> ByteString
                   -> Expr (Type ByteString) ByteString -> Assertion

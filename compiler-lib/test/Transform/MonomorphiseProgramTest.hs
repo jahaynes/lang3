@@ -3,6 +3,7 @@ module Transform.MonomorphiseProgramTest ( tests ) where
 import Core.Expression                (Expr)
 import Core.Module                    (Fun (..), Module (..), ModuleName (..))
 import Loader                         (LoadedModule, fromDisk, libraryDir, loadWith)
+import Support                        (withoutPrelude)
 import Transform.Monomorphise.Program (linkSpecialisations, monomorphiseProgram)
 import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
 import TypeSystem.Interface           (Interface (..))
@@ -82,7 +83,7 @@ checked mods src = load mods src >>= either (assertFailure . C8.unpack) pure . c
 emits :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 emits mods src expected = do
     cs <- checked mods src
-    md <- either (assertFailure . C8.unpack) pure (monomorphiseProgram cs)
+    md <- either (assertFailure . C8.unpack) pure (monomorphiseProgram cs) >>= withoutPrelude
     sort (names md) @?= sort expected
 
 -- | The functions one module emits, before linking, in order.
