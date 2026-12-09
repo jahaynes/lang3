@@ -11,6 +11,7 @@ import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver
 import TypeSystem.InferExpression
+import TypeSystem.Recursion        (checkRecursion)
 import TypeSystem.Types
 import TypeSystem.TypesCallGraph   (buildModuleGraph)
 
@@ -95,7 +96,9 @@ inferModuleWith imported md = do
 
     (_, typed) <- evalStateT (foldM step (sigEnv `M.union` ctorEnv, mempty) plan) (GroupState 0)
 
-    pure md { getFunDefns = [ Fun n (typed M.! n) | Fun n _ <- funDefns ] }
+    let typedMd = md { getFunDefns = [ Fun n (typed M.! n) | Fun n _ <- funDefns ] }
+
+    typedMd <$ checkRecursion typedMd
 
 -- | Top-level functions and data constructors share one namespace.
 checkDuplicates :: (IsString s, Ord s, Show s) => [s] -> Either s ()

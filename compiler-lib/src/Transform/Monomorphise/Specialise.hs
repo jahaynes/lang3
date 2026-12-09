@@ -3,13 +3,12 @@ module Transform.Monomorphise.Specialise ( specialiseFrom ) where
 import Core.Expression             (Expr, Term (..), traverseScoped)
 import Core.Module                 (Fun (..), Module (..))
 import TypeSystem.Class            (TypeOf (..))
-import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, substituteType,
-                                    traverseExprType, typeVarsInOrder)
+import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, matchInstantiation,
+                                    substituteType, traverseExprType, typeVarsInOrder)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.Interface        (isGeneric)
-import TypeSystem.Types            (MType (..), Type (..), renderName, renderType, typeInt)
+import TypeSystem.Types            (MType (..), Type (..), renderName, typeInt)
 
-import           Control.Monad                (foldM)
 import           Control.Monad.Trans.Class    (lift)
 import           Control.Monad.Trans.RWS.CPS  (RWST, asks, evalRWST, get, put, tell)
 import           Data.Foldable                (toList)
@@ -133,42 +132,6 @@ specialisationName origName args =
 
     spine (TyApp f x) acc = spine f (x : acc)
     spine t           acc = (t, acc)
-
-matchInstantiation :: (IsString s, Ord s, Show s) => Set s
-                                                  -> Type s
-                                                  -> Type s
-                                                  -> Either s (Map s (Type s))
-matchInstantiation qs generalised concrete = go generalised concrete
-
-    where
-    go (TyVar v) ct
-        | v `S.member` qs = pure (M.singleton v ct)
-        | otherwise       = pure mempty
-
-    go (TyCon c) (TyCon c')
-        | c == c' = pure mempty
-
-    go (TyApp f x) (TyApp f' x') = do
-        a <- go f f'
-        b <- go x x'
-        merge a b
-
-    go (TyArr ps r) (TyArr ps' r')
-        | length ps == length ps' =
-            foldM merge mempty =<< sequence (go r r' : zipWith go ps ps')
-
-    go _ _ =
-        Left $ fromString [iii|
-            Monomorphise: can't match generalised type #{renderType generalised}
-            against concrete instantiation #{renderType concrete}
-        |]
-
-    merge a b
-        | and (M.intersectionWith (==) a b) = pure (a <> b)
-        | otherwise = Left $ fromString [iii|
-            Monomorphise: inconsistent instantiation of #{renderType generalised}
-            at #{renderType concrete}
-        |]
 
 totalise :: (IsString s, Ord s) => Set s -> Map s (Type s) -> Map s (Type s)
 totalise qs matched =

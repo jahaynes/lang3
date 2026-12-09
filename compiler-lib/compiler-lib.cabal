@@ -58,6 +58,7 @@ library
                       TypeSystem.InferExpression
                       TypeSystem.InferModule
                       TypeSystem.Interface
+                      TypeSystem.Recursion
                       TypeSystem.Types
                       TypeSystem.TypesCallGraph
     other-modules:    Paths_compiler_lib

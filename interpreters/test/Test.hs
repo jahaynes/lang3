@@ -150,6 +150,26 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "to a partial application" $
             rejected "plus a b = a + b\ninc = plus 1\nmain = inc 41 1"
         ]
+
+    , testGroup "polymorphic recursion"
+
+        [ testCase "at a larger type is rejected" $
+            rejected (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "f : a -> Int -> Int"
+                , "f x n = case n of"
+                , "  0 -> 0"
+                , "  _ -> f (Cons x Nil) (n - 1)"
+                , "main = f 1 3"
+                ])
+
+        , testCase "that swaps type variables runs" $
+            runsTo (C8.unlines
+                [ "f : a -> b -> Int -> Int"
+                , "f x y n = if n == 0 then 0 else 1 + f y x (n - 1)"
+                , "main = f 1 True 3"
+                ]) "3"
+        ]
     ]
 
 -- | Data.List and Data.Maybe from memory; anything else (Core) from the library directory.

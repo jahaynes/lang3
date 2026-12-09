@@ -219,6 +219,68 @@ tests = testGroup "Infer"
 
     , testCase "pipeline runs on a typed module, with Core in scope" $
         compiles "id x = x\nmain = case id True of\n  True -> 1\n  False -> 2"
+
+    , testGroup "polymorphic recursion"
+
+        [ testCase "a signed function calling itself at a larger type is rejected, though unused" $
+            rejectsWith (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "f : a -> Int -> Int"
+                , "f x n = case n of"
+                , "  0 -> 0"
+                , "  _ -> f (Cons x Nil) (n - 1)"
+                , "main = 7"
+                ]) "Main.f calls itself at type (Main.List a0, Int) -> Int"
+
+        , testCase "a cycle through a signed function is rejected" $
+            rejectsWith (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "g : a -> Int"
+                , "g x = h x"
+                , "h x = g (Cons x Nil)"
+                , "main = 7"
+                ]) "Main.h calls Main.g at type Main.List a0 -> Int"
+
+        , testCase "recursion over a nested data type is rejected" $
+            rejectsWith (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "Nested a = Done | N a (Nested (List a))"
+                , "depth : Nested a -> Int"
+                , "depth t = case t of"
+                , "  Done -> 0"
+                , "  N x rest -> 1 + depth rest"
+                , "main = 7"
+                ]) "polymorphic recursion is not supported"
+
+        , testCase "recursion that reorders type variables is accepted" $
+            compiles (C8.unlines
+                [ "f : a -> b -> Int -> Int"
+                , "f x y n = if n == 0 then 0 else f y x (n - 1)"
+                , "main = f 1 True 3"
+                ])
+
+        , testCase "recursion at a closed type is accepted" $
+            compiles (C8.unlines
+                [ "f : a -> Int -> Int"
+                , "f x n = if n == 0 then 0 else f True (n - 1)"
+                , "main = f 1 3"
+                ])
+
+        , testCase "recursion at the same type is accepted" $
+            compiles (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "Maybe a = Nothing | Just a"
+                , "map : (a -> b) -> List a -> List b"
+                , "map f xs = case xs of"
+                , "  Nil -> Nil"
+                , "  Cons y ys -> Cons (f y) (map f ys)"
+                , "catMaybes xs = case xs of"
+                , "  Nil -> Nil"
+                , "  Cons Nothing ys -> catMaybes ys"
+                , "  Cons (Just y) ys -> Cons y (catMaybes ys)"
+                , "main = catMaybes (map Just (Cons 1 Nil))"
+                ])
+        ]
     ]
 
 compiles :: ByteString -> Assertion
@@ -226,6 +288,13 @@ compiles src =
     fmap (>>= compileProgram) (loadSource [] src) >>= \case
             Left err -> assertFailure (C8.unpack err)
             Right _  -> pure ()
+
+rejectsWith :: ByteString -> String -> Assertion
+rejectsWith src msg =
+    fmap (>>= compileProgram) (loadSource [] src) >>= \case
+            Left err | msg `isInfixOf` C8.unpack err -> pure ()
+                     | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
+            Right _  -> assertFailure "expected an error"
 
 listDefn :: DataDefn ByteString
 listDefn = DataDefn "List" ["a"]

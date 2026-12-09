@@ -7,6 +7,7 @@ module TypeSystem.Common ( GroupState (..)
                          , freshTVar
                          , instantiate
                          , mapExprType
+                         , matchInstantiation
                          , numToVar
                          , renameTypeVars
                          , substituteType
@@ -17,13 +18,17 @@ module TypeSystem.Common ( GroupState (..)
 import Core.Expression  (Expr (..), Term (..))
 import TypeSystem.Types
 
+import           Control.Monad                    (foldM)
 import           Control.Monad.Trans.State.Strict (StateT, get, put)
 import           Data.Char                        (chr)
 import           Data.Containers.ListUtils         (nubOrd)
 import           Data.Functor.Identity            (Identity (..))
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
+import           Data.Set                         (Set)
+import qualified Data.Set as S
 import           Data.String                      (IsString, fromString)
+import           Data.String.Interpolate          (iii)
 
 newtype GroupState =
     GroupState { getVarNum :: Int
@@ -110,3 +115,39 @@ exprTypes = \case
     DataCon t _ xs    -> t : concatMap exprTypes xs
     Case t scrut alts -> t : exprTypes scrut ++ concatMap (exprTypes . snd) alts
     BinOp t _ a b     -> t : exprTypes a ++ exprTypes b
+
+matchInstantiation :: (IsString s, Ord s, Show s) => Set s
+                                                  -> Type s
+                                                  -> Type s
+                                                  -> Either s (Map s (Type s))
+matchInstantiation qs generalised concrete = go generalised concrete
+
+    where
+    go (TyVar v) ct
+        | v `S.member` qs = pure (M.singleton v ct)
+        | otherwise       = pure mempty
+
+    go (TyCon c) (TyCon c')
+        | c == c' = pure mempty
+
+    go (TyApp f x) (TyApp f' x') = do
+        a <- go f f'
+        b <- go x x'
+        merge a b
+
+    go (TyArr ps r) (TyArr ps' r')
+        | length ps == length ps' =
+            foldM merge mempty =<< sequence (go r r' : zipWith go ps ps')
+
+    go _ _ =
+        Left $ fromString [iii|
+            can't match generalised type #{renderType generalised}
+            against concrete instantiation #{renderType concrete}
+        |]
+
+    merge a b
+        | and (M.intersectionWith (==) a b) = pure (a <> b)
+        | otherwise = Left $ fromString [iii|
+            inconsistent instantiation of #{renderType generalised}
+            at #{renderType concrete}
+        |]
