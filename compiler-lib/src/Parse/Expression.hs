@@ -31,14 +31,11 @@ parseBoolAnd = leftAssoc parseComp $ parseSatisfy "boolAnd" $ \case
     _    -> Nothing
 
 parseComp :: Parser ParseState (Expr () ByteString)
-parseComp = sumExpr <|> parseSum
-    where
-    sumExpr = do
-        x <- parseSum
-        o <- compOp
-        y <- parseComp
-        pure $ BinOp () o x y
+parseComp = do
+    x <- parseSum
+    (BinOp () <$> compOp <*> pure x <*> parseSum) <|> pure x
 
+    where
     compOp :: Parser ParseState Op
     compOp = parseSatisfy "compOp" $ \case
                  TEqEq  -> Just Equals

@@ -50,6 +50,15 @@ tests = testGroup "Parse.Module"
             Left _  -> pure ()
             Right r -> assertFailure $ "expected a parse error, got " <> show r
 
+    , testCase "comparisons don't chain" $
+        case runModule "f = a == b == c" of
+            Left _  -> pure ()
+            Right r -> assertFailure $ "expected a parse error, got " <> show r
+
+    , testCase "parenthesised comparisons chain" $
+        funsAre "f = (a < b) == c"
+            [Fun "f" (BinOp () Equals (BinOp () Lt (var "a") (var "b")) (var "c"))]
+
     , testCase "data definition" $
         dataDefnsAre "List a = Nil | Cons a (List a)"
             [DataDefn "List" ["a"]
