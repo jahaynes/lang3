@@ -1,9 +1,8 @@
 module Transform.MonomorphiseProgramTest ( tests ) where
 
 import Core.Expression                (Expr)
-import Core.Module                    (Fun (..), Module (..), ModuleName (..))
+import Core.Module                    (Fun (..), Module (..), ModuleName (..), mainModuleName)
 import Loader                         (LoadedModule, fromDisk, libraryDir, loadWith)
-import Support                        (withoutPrelude)
 import Transform.Monomorphise.Program (linkSpecialisations, monomorphiseProgram)
 import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
 import TypeSystem.Interface           (Interface (..))
@@ -80,20 +79,25 @@ load mods src = do
 checked :: [(ByteString, ByteString)] -> ByteString -> IO [CheckedModule]
 checked mods src = load mods src >>= either (assertFailure . C8.unpack) pure . checkProgram
 
+-- | The functions the test's modules emit, linked.
 emits :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 emits mods src expected = do
     cs <- checked mods src
-    md <- either (assertFailure . C8.unpack) pure (monomorphiseProgram cs) >>= withoutPrelude
-    sort (names md) @?= sort expected
+    emitted <- emittedBy (mainModuleName : [ ModuleName (C8.split '.' n) | (n, _) <- mods ]) cs
+    sort emitted @?= sort expected
 
 -- | The functions one module emits, before linking, in order.
 emitsIn :: [(ByteString, ByteString)] -> ByteString -> ByteString -> [ByteString] -> Assertion
 emitsIn mods src name expected = do
     cs <- checked mods src
-    let only = [ c | c <- cs, cmName c == ModuleName [name] ]
-               <> [ c { cmTyped = mempty } | c <- cs, cmName c /= ModuleName [name] ]
-    md <- either (assertFailure . C8.unpack) pure (monomorphiseProgram only)
-    names md @?= expected
+    emitted <- emittedBy [ModuleName [name]] cs
+    emitted @?= expected
+
+emittedBy :: [ModuleName] -> [CheckedModule] -> IO [ByteString]
+emittedBy ms cs =
+    names <$> either (assertFailure . C8.unpack) pure (monomorphiseProgram only)
+    where
+    only = [ if cmName c `elem` ms then c else c { cmTyped = mempty } | c <- cs ]
 
 names :: Module (Expr (MType ByteString) ByteString) ByteString -> [ByteString]
 names md = [ n | Fun n _ <- getFunDefns md ]

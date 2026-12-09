@@ -3,7 +3,6 @@ module TypeSystem.CheckProgramTest ( tests ) where
 import Core.Expression         (Expr)
 import Core.Module             (Fun (..), Module (..), ModuleName (..))
 import Loader                  (LoadedModule (..), fromDisk, libraryDir, loadWith)
-import Support                 (notPrelude)
 import TypeSystem.CheckProgram (CheckedModule (..), checkProgram, inferProgram)
 import TypeSystem.Class        (TypeOf (..))
 import TypeSystem.Common       (canonical)
@@ -57,7 +56,7 @@ tests = testGroup "CheckProgram"
 
         , testCase "arities count a definition's parameters, not its type's" $
             ifaceOf [("A", "f x y = x + y\ng = f\nh = 1")] "A" >>= \i ->
-                ifaceArities i @?= M.fromList [("A.f", 2), ("A.g", 0), ("A.h", 0)]
+                ifaceArities i @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
         ]
 
     , testGroup "an interface's hash"
@@ -108,11 +107,11 @@ tests = testGroup "CheckProgram"
 
         , testCase "instances are visible through an import of an import" $
             ifaceOf [("A", sizeModule), ("B", "import A\nf = 1")] "B" >>= \i ->
-                M.keys (ifaceInstances i) @?= [("A.Size", "A.List"), ("A.Size", "Int")]
+                M.keys (ifaceInstances i) @?= [("A.Size", "A.List"), ("A.Size", "Int")] <> coreInstances
 
         , testCase "every visible instance method's arity is in the interface, point-free ones too" $
             ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \i ->
-                ifaceArities i @?= M.fromList [ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ]
+                ifaceArities i @?= M.fromList ([ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ] <> coreArities)
 
         , testCase "a generic instance's methods, and what they reach, are in the generics" $
             ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \i ->
@@ -211,12 +210,16 @@ ifaceOf :: [(ByteString, ByteString)] -> ByteString -> IO Interface
 ifaceOf mods name = do
     program <- loaded mods ("import " <> name <> "\nmain = 1")
     checked <- either (assertFailure . C8.unpack) pure (checkProgram program)
-    keep    <- notPrelude
     case [ cmInterface c | c <- checked, cmName c == ModuleName (C8.split '.' name) ] of
-        i : _ -> pure i { ifaceArities   = M.filterWithKey (\f _ -> keep f) (ifaceArities i)
-                        , ifaceClasses   = M.filterWithKey (\c _ -> keep c) (ifaceClasses i)
-                        , ifaceInstances = M.filterWithKey (\(c, _) _ -> keep c) (ifaceInstances i) }
+        i : _ -> pure i
         []    -> assertFailure ("no module " <> C8.unpack name)
+
+-- | Every module sees the prelude's instances.
+coreInstances :: [(ByteString, ByteString)]
+coreInstances = [("Eq", "Bool"), ("Eq", "Int"), ("Eq", "String")]
+
+coreArities :: [(ByteString, Int)]
+coreArities = [ ("Eq$" <> t <> "$Core.equals", 2) | (_, t) <- coreInstances ]
 
 hashOf :: ByteString -> IO String
 hashOf a = show . ifaceHash <$> ifaceOf [("A", a)] "A"

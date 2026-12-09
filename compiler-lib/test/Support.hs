@@ -1,49 +1,38 @@
-module Support ( notPrelude
-               , withPrelude
-               , withoutPrelude
+module Support ( checkMain
                ) where
 
-import Core.Expression  (Expr, Term (..), traverseScoped)
-import Core.Module      (ClassDefn (..), Fun (..), Module (..), TypeSig (..), mainModuleName, qualify)
-import Loader           (LoadedModule (..), fromDisk, libraryDir, loadModule, loadPrelude)
-import TypeSystem.Types (DCon (..), DataDefn (..))
+import Core.Expression         (Expr (..), Term (..), traversePatternCons)
+import Core.Module             (Fun (..), Module (..), TypeSig (..), mainModuleName, qualify)
+import Loader                  (fromDisk, libraryDir, loadModule)
+import TypeSystem.CheckProgram (CheckedModule (..), checkProgram)
+import TypeSystem.Types        (DCon (..), DataDefn (..), Type)
 
 import           Data.ByteString        (ByteString)
 import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as C8
 import           Data.Functor.Identity  (runIdentity)
-import qualified Data.Set as S
+import qualified Data.Map.Strict as M
 
-withPrelude :: Module (Expr () ByteString) ByteString
-            -> IO (Either ByteString (Module (Expr () ByteString) ByteString))
-withPrelude md = do
-    lib <- libraryDir
-    fmap (unqualifyMain . foldMap lmModule) <$> loadModule (fromDisk [lib]) [] md
+-- | Type-checks a module as Main, in a program with the prelude, and gives
+-- Main's typed module with its own names unqualified.
+checkMain :: Module (Expr () ByteString) ByteString
+          -> IO (Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString))
+checkMain md = do
+    lib    <- libraryDir
+    loaded <- loadModule (fromDisk [lib]) [] md
+    pure $ do
+        checked <- checkProgram =<< loaded
+        case [ cmTyped c | c <- checked, cmName c == mainModuleName ] of
+            typed : _ -> Right (unqualifyMain typed)
+            []        -> Left "no Main module"
 
--- | Whether a function or class is not one of the prelude's.
-notPrelude :: IO (ByteString -> Bool)
-notPrelude = do
-    lib <- libraryDir
-    loadPrelude (fromDisk [lib]) >>= \case
-        Left err -> fail (C8.unpack err)
-        Right lm ->
-            let md    = lmModule lm
-                names = S.fromList ([ f | Fun f _ <- getFunDefns md ] <> [ c | ClassDefn c _ _ <- getClasses md ])
-            in pure (`S.notMember` names)
-
--- | A module without the prelude's functions and signatures.
-withoutPrelude :: Module a ByteString -> IO (Module a ByteString)
-withoutPrelude md = do
-    keep <- notPrelude
-    pure md { getFunDefns = [ fd | fd@(Fun f _) <- getFunDefns md, keep f ]
-            , getTypeSigs = [ ts | ts@(TypeSig f _ _) <- getTypeSigs md, keep f ] }
-
-unqualifyMain :: Module (Expr t ByteString) ByteString -> Module (Expr t ByteString) ByteString
+unqualifyMain :: Module (Expr (Type ByteString) ByteString) ByteString
+              -> Module (Expr (Type ByteString) ByteString) ByteString
 unqualifyMain md =
     md { getDataDefns = [ DataDefn (u t) vs [ DCon (u c) (map ty fs) | DCon c fs <- dcs ]
                         | DataDefn t vs dcs <- getDataDefns md ]
        , getTypeSigs  = [ TypeSig (u f) ctx (ty t) | TypeSig f ctx t <- getTypeSigs md ]
-       , getFunDefns  = [ Fun (u f) (expr e) | Fun f e <- getFunDefns md ] }
+       , getFunDefns  = [ Fun (u f) (expr e) | Fun f e <- getFunDefns md ]
+       , getContexts  = M.mapKeys u (getContexts md) }
     where
     prefix = qualify mainModuleName ""
 
@@ -51,8 +40,16 @@ unqualifyMain md =
 
     ty = fmap u
 
-    expr = runIdentity . traverseScoped (\_ -> pure . unqualifyTerm) (pure . u) mempty
+    expr = \case
+        Term tm        -> Term (term tm)
+        App t f xs     -> App (ty t) (expr f) (map expr xs)
+        Lam t vs body  -> Lam (ty t) vs (expr body)
+        Let bs body    -> Let [ (ty t, n, expr e) | (t, n, e) <- bs ] (expr body)
+        DataCon t c xs -> DataCon (ty t) (u c) (map expr xs)
+        Case t s alts  -> Case (ty t) (expr s) [ (runIdentity (traversePatternCons (pure . u) p), expr e) | (p, e) <- alts ]
+        BinOp t op a b -> BinOp (ty t) op (expr a) (expr b)
 
-    unqualifyTerm = \case
-        Var t v -> Var t (u v)
-        tm      -> tm
+    term = \case
+        Var t v     -> Var (ty t) (u v)
+        LitInt n    -> LitInt n
+        LitString s -> LitString s

@@ -5,7 +5,6 @@ import Core.Module
 import Loader            (LoadedModule (..), fromDisk, libraryDir, loadPrelude, loadSource, loadWith,
                           moduleFilePath)
 import Parse.LexAndParse (runModule, runModuleWithHeader, runModuleWithImports)
-import Support           (withoutPrelude)
 import TypeSystem.Types  (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString        (ByteString)
@@ -96,8 +95,8 @@ tests = testGroup "Loader"
                 Right md -> do
                     [ dcs | DataDefn "M.Maybe" _ dcs <- getDataDefns md ]
                         @?= [[DCon "M.Nothing" [], DCon "M.Just" [TyVar "a"]]]
-                    getTypeSigs <$> withoutPrelude md
-                        >>= (@?= [TypeSig "Main.f" [] (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int"))])
+                    [ t | TypeSig "Main.f" _ t <- getTypeSigs md ]
+                        @?= [TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int")]
                     lookup "Main.f" [ (n, e) | Fun n e <- getFunDefns md ]
                         @?= Just (Lam () ["m"] (Case () (var "m") [ (PDataCon "M.Just" [PVar "n"], var "n")
                                                                   , (PDataCon "M.Nothing" [], int 0) ]))
@@ -140,8 +139,8 @@ tests = testGroup "Loader"
                      "import M\nf : M.Maybe Int -> Int\nf m = case m of\n  M.Just n -> n\n  M.Nothing -> 0\nmain = f (M.Just 1)" >>= \case
                     Left err -> assertFailure (C8.unpack err)
                     Right md -> do
-                        getTypeSigs <$> withoutPrelude md
-                            >>= (@?= [TypeSig "Main.f" [] (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int"))])
+                        [ t | TypeSig "Main.f" _ t <- getTypeSigs md ]
+                            @?= [TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int")]
                         lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ]
                             @?= Just (App () (var "Main.f") [DataCon () "M.Just" [int 1]])
 
@@ -290,10 +289,13 @@ tests = testGroup "Loader"
     ]
 
 load :: [(ByteString, ByteString)] -> ByteString -> IO (Either ByteString (Module (Expr () ByteString) ByteString))
-load mods src = do
+load mods src = fmap (foldMap lmModule) <$> loadModules mods src
+
+loadModules :: [(ByteString, ByteString)] -> ByteString -> IO (Either ByteString [LoadedModule])
+loadModules mods src = do
     lib <- libraryDir
     let fetch name = maybe (fromDisk [lib] name) (pure . Right) (M.lookup name table)
-    fmap (foldMap lmModule) <$> loadWith fetch src
+    loadWith fetch src
     where
     table = M.fromList [ (ModuleName (C8.split '.' n), s) | (n, s) <- mods ]
 
@@ -309,11 +311,14 @@ headerIs src expected =
         Left err     -> assertFailure $ "parse error: " <> C8.unpack err
         Right (h, _) -> h @?= expected
 
+-- | The functions the test's modules define, in the order they're loaded.
 loadsFuns :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 loadsFuns mods src expected =
-    load mods src >>= \case
-        Left err -> assertFailure (C8.unpack err)
-        Right md -> withoutPrelude md >>= \md' -> [ f | Fun f _ <- getFunDefns md' ] @?= expected
+    loadModules mods src >>= \case
+        Left err  -> assertFailure (C8.unpack err)
+        Right lms -> [ f | lm <- lms, lmName lm `elem` ours, Fun f _ <- getFunDefns (lmModule lm) ] @?= expected
+    where
+    ours = mainModuleName : [ ModuleName (C8.split '.' n) | (n, _) <- mods ]
 
 failsWith :: [(ByteString, ByteString)] -> ByteString -> ByteString -> Assertion
 failsWith mods src needle =

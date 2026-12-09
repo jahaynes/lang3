@@ -4,10 +4,9 @@ import Core.Expression
 import Core.FreeVars                 (freeVars)
 import Core.Module
 import Parse.LexAndParse
-import Support                       (withPrelude, withoutPrelude)
+import Support                       (checkMain)
 import Transform.Monomorphise.Module (monomorphise)
 import TypeSystem.Class              (TypeOf (..))
-import TypeSystem.InferModule
 import TypeSystem.Types
 
 import           Data.ByteString       (ByteString)
@@ -86,13 +85,13 @@ pair = DataDefn "Pair" ["a", "b"] [DCon "Pair" [TyVar "a", TyVar "b"]]
 runMono :: [(ByteString, ByteString)] -> IO (Either ByteString (Module (Expr (MType ByteString) ByteString) ByteString))
 runMono defs = case parseModule defs of
     Left err -> pure (Left err)
-    Right md -> (\loaded -> monomorphise =<< inferModule =<< loaded) <$> withPrelude md
+    Right md -> (>>= monomorphise) <$> checkMain md
 
 monosTo :: [(ByteString, ByteString)] -> [(ByteString, String)] -> Assertion
 monosTo defs expected =
     runMono defs >>= \case
         Left err -> assertFailure (C8.unpack err)
-        Right md -> withoutPrelude md >>= \md' -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md' ] @?= expected
+        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
 
 refersTo :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assertion
 refersTo defs name expected =

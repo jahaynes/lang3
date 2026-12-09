@@ -5,11 +5,10 @@ import Core.Module
 import Loader                  (loadSource)
 import Parse.LexAndParse
 import Pipeline                (compileProgram)
-import Support                 (withPrelude, withoutPrelude)
+import Support                 (checkMain)
 import TypeSystem.CheckProgram (inferProgram)
 import TypeSystem.Classes      (renderPred)
 import TypeSystem.Class        (TypeOf (..))
-import TypeSystem.InferModule
 import TypeSystem.Types
 
 import           Data.ByteString       (ByteString)
@@ -418,7 +417,7 @@ parseModule defs = (\fs -> mempty { getFunDefns = fs }) <$> traverse (\(n, src) 
 -- | Infers a module after merging Core into it.
 infer :: Module (Expr () ByteString) ByteString
       -> IO (Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString))
-infer md = (>>= inferModule) <$> withPrelude md
+infer = checkMain
 
 inferEither :: Either ByteString (Module (Expr () ByteString) ByteString)
             -> IO (Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString))
@@ -434,7 +433,7 @@ typesModuleTo :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> 
 typesModuleTo dataDefns defs expected =
     infer (mempty { getDataDefns = dataDefns, getFunDefns = [ Fun n e | (n, e) <- defs ] }) >>= \case
         Left err -> assertFailure $ "type error: " <> C8.unpack err
-        Right md -> withoutPrelude md >>= \md' -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md' ] @?= expected
+        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
 
 annotatesTo :: [(ByteString, ByteString)] -> ByteString -> Expr (Type ByteString) ByteString -> Assertion
 annotatesTo defs name expected =
@@ -468,7 +467,7 @@ typesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> [(B
 typesSignedTo sigs defs expected =
     inferEither (signedModule sigs defs) >>= \case
         Left err -> assertFailure (C8.unpack err)
-        Right md -> withoutPrelude md >>= \md' -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md' ] @?= expected
+        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
 
 annotatesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> ByteString
                   -> Expr (Type ByteString) ByteString -> Assertion
