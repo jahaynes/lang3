@@ -96,7 +96,7 @@ tests = testGroup "Loader"
                     [ dcs | DataDefn "M.Maybe" _ dcs <- getDataDefns md ]
                         @?= [[DCon "M.Nothing" [], DCon "M.Just" [TyVar "a"]]]
                     getTypeSigs md
-                        @?= [TypeSig "Main.f" (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int"))]
+                        @?= [TypeSig "Main.f" [] (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int"))]
                     lookup "Main.f" [ (n, e) | Fun n e <- getFunDefns md ]
                         @?= Just (Lam () ["m"] (Case () (var "m") [ (PDataCon "M.Just" [PVar "n"], var "n")
                                                                   , (PDataCon "M.Nothing" [], int 0) ]))
@@ -140,7 +140,7 @@ tests = testGroup "Loader"
                     Left err -> assertFailure (C8.unpack err)
                     Right md -> do
                         getTypeSigs md
-                            @?= [TypeSig "Main.f" (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int"))]
+                            @?= [TypeSig "Main.f" [] (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int"))]
                         lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ]
                             @?= Just (App () (var "Main.f") [DataCon () "M.Just" [int 1]])
 

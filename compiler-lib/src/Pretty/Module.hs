@@ -5,7 +5,7 @@ module Pretty.Module ( buildModule
 import Core.Expression   (Expr, lambdaParams)
 import Core.Module       (Fun (..), Module (..), TypeSig (..))
 import Pretty.Expression (buildExprAt)
-import TypeSystem.Types  (ArrowStyle (..), DCon (..), DataDefn (..), Type, layoutType, layoutTypeAt)
+import TypeSystem.Types  (ArrowStyle (..), DCon (..), DataDefn (..), Pred (..), Type, layoutType, layoutTypeAt)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
@@ -15,20 +15,20 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.List               (intersperse)
 
 buildModule :: Eq s => (s -> ByteString) -> Module (Expr t s) s -> Builder
-buildModule toBS (Module dds tss fds) =
+buildModule toBS (Module dds tss fds _ _ _) =
     mconcat . intersperse "\n\n" $
            map (buildDataDefn toBS) dds
         <> map funWithSig fds
         <> map (buildTypeSig toBS) orphanSigs
 
     where
-    sigFor f = [ts | ts@(TypeSig n _) <- tss, n == f]
+    sigFor f = [ts | ts@(TypeSig n _ _) <- tss, n == f]
 
     funWithSig fd@(Fun f _) =
         mconcat [ buildTypeSig toBS ts <> "\n" | ts <- sigFor f ]
             <> buildFun toBS fd
 
-    orphanSigs = [ts | ts@(TypeSig n _) <- tss, n `notElem` [f | Fun f _ <- fds]]
+    orphanSigs = [ts | ts@(TypeSig n _ _) <- tss, n `notElem` [f | Fun f _ <- fds]]
 
 buildFun :: (s -> ByteString) -> Fun (Expr t s) s -> Builder
 buildFun toBS (Fun f e) =
@@ -37,8 +37,14 @@ buildFun toBS (Fun f e) =
     in B.byteString header <> buildExprAt (BS.length header) toBS body
 
 buildTypeSig :: (s -> ByteString) -> TypeSig s -> Builder
-buildTypeSig toBS (TypeSig n t) =
-    B.byteString (toBS n) <> " : " <> buildType toBS t
+buildTypeSig toBS (TypeSig n ctx t) =
+    B.byteString (toBS n) <> " : " <> context <> buildType toBS t
+    where
+    context = case ctx of
+        []  -> mempty
+        [p] -> buildPred p <> " => "
+        ps  -> "(" <> mconcat (intersperse ", " (map buildPred ps)) <> ") => "
+    buildPred (Pred c ct) = B.byteString (toBS c) <> " " <> layoutTypeAt Curried 2 (B.byteString . toBS) ct
 
 buildDataDefn :: (s -> ByteString) -> DataDefn s -> Builder
 buildDataDefn toBS (DataDefn n vs dcs) =

@@ -17,7 +17,7 @@ import Transform.Monomorphise.Module  (monomorphise)
 import Transform.Monomorphise.Program (monomorphiseChecked)
 import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
 import TypeSystem.InferModule         (inferModule)
-import TypeSystem.Interface           (nullaryFunctions)
+import TypeSystem.Interface           (checkInstanceOrigins, nullaryFunctions)
 import TypeSystem.Types               (MType, Type)
 
 import           Control.Monad   ((>=>))
@@ -32,7 +32,9 @@ compileProgram :: [LoadedModule] -> Either ByteString (NModule (MType ByteString
 compileProgram = checkProgram >=> compileChecked
 
 compileChecked :: [CheckedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
-compileChecked = traverse compileOne >=> link
+compileChecked checked = do
+    checkInstanceOrigins (map cmInterface checked)
+    traverse compileOne checked >>= link
     where
     compileOne c = monomorphiseChecked c >>= compileModule (nullaryFunctions (cmImported c))
 

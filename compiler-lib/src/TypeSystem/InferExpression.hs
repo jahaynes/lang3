@@ -29,11 +29,11 @@ inferExpr env expr =
     case expr of
 
         Term t ->
-            (\t' -> ([], Term t')) <$> inferTerm env t
+            fmap Term <$> inferTerm env t
 
         Lam () vs e -> do
             tvs <- replicateM (length vs) freshTVar
-            let env' = M.fromList (zip vs (Forall [] <$> tvs)) `M.union` env
+            let env' = M.fromList (zip vs (Forall [] [] <$> tvs)) `M.union` env
             (cs, e') <- inferExpr env' e
             pure ( cs
                  , Lam (tyArr tvs (typeOf e')) vs e' )
@@ -57,7 +57,7 @@ inferExpr env expr =
         -- right-hand side, and in the body. Let-bound names are monomorphic.
         Let bs body -> do
             seeds <- traverse (\(_, _, e) -> seedType e) bs
-            let env' = M.fromList [ (n, Forall [] ty) | ((_, n, _), ty) <- zip bs seeds ]
+            let env' = M.fromList [ (n, Forall [] [] ty) | ((_, n, _), ty) <- zip bs seeds ]
                            `M.union` env
             (css, bs') <- mapAndUnzipM (\((_, n, e), ty) -> do
                               (cs, e') <- inferExpr env' e
@@ -116,11 +116,14 @@ binOpConstraints op ta tb =
     both ty = ([Equal ty ta, Equal ty tb], ty)
     compareInts = ([Equal typeInt ta, Equal typeInt tb], typeBool)
 
-inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term () s -> Infer s (Term (Type s) s)
+-- | A variable's use needs its type scheme's context, at the type it's used at.
+inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term () s -> Infer s ([Constraint s], Term (Type s) s)
 inferTerm env = \case
-    Var () x    -> (`Var` x) <$> (instantiate =<< lookupVar env x)
-    LitInt n    -> pure (LitInt n)
-    LitString s -> pure (LitString s)
+    Var () x    -> do
+        (ps, t) <- instantiateQual =<< lookupVar env x
+        pure (map Has ps, Var t x)
+    LitInt n    -> pure ([], LitInt n)
+    LitString s -> pure ([], LitString s)
 
 -- Each sub-pattern's own type is threaded up through its parent constructor's
 -- instantiated field types, rather than fixed ahead of time, so nested
@@ -135,7 +138,7 @@ inferPattern _ (PLitInt _) =
 
 inferPattern _ (PVar v) = do
     tv <- freshTVar
-    pure ([], tv, M.singleton v (Forall [] tv))
+    pure ([], tv, M.singleton v (Forall [] [] tv))
 
 inferPattern _ PWild = do
     tv <- freshTVar

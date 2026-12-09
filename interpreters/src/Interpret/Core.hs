@@ -5,19 +5,19 @@ module Interpret.Core ( runCore
 import Core.Expression  (Expr (..), Term (..), shortCircuitsOn)
 import Core.Module      (Fun (..), Module (..), entryPoint)
 import Interpret.Common
-import TypeSystem.Types (DataDefn (..), DCon (..), Type, renderName)
+import TypeSystem.Types (DataDefn (..), DCon (..), renderName)
 
 import           Data.Map.Lazy           (Map)
 import qualified Data.Map.Lazy as M
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
-runCore :: (Ord s, IsString s, Show s) => Module (Expr (Type s) s) s -> Eval s (Value s)
+runCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Value s)
 runCore md = do
     globals <- evalCore md
     lookupVar globals entryPoint
 
-evalCore :: (Ord s, IsString s, Show s) => Module (Expr (Type s) s) s -> Eval s (Env s)
+evalCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Env s)
 evalCore md =
     bindRec M.empty [ (n, \g -> eval arities g e) | Fun n e <- getFunDefns md ]
     where

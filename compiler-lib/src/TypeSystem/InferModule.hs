@@ -5,9 +5,10 @@ module TypeSystem.InferModule ( Imported (..)
                               ) where
 
 import Core.Expression             (Expr)
-import Core.Module                 (Fun (..), Module (..), TypeSig (..))
+import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..))
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
+import TypeSystem.Classes
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver
 import TypeSystem.InferExpression
@@ -15,11 +16,11 @@ import TypeSystem.Recursion        (checkRecursion)
 import TypeSystem.Types
 import TypeSystem.TypesCallGraph   (buildModuleGraph)
 
-import           Control.Monad                    (foldM, mapAndUnzipM)
+import           Control.Monad                    (foldM, forM_, mapAndUnzipM, unless, when)
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (evalStateT)
 import           Data.Containers.ListUtils        (nubOrd)
-import           Data.List                        (group, sort)
+import           Data.List                        (group, intercalate, sort)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                         (Set)
@@ -49,13 +50,14 @@ inferModule = inferModuleWith mempty
 data Imported s =
     Imported { importedEnv         :: !(Env s)
              , importedTypeArities :: !(Map s Int)
+             , importedClasses     :: !(ClassEnv s)
              } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Imported s) where
-    Imported e a <> Imported e' a' = Imported (e <> e') (a <> a')
+    Imported e a c <> Imported e' a' c' = Imported (e <> e') (a <> a') (c <> c')
 
 instance Ord s => Monoid (Imported s) where
-    mempty = Imported mempty mempty
+    mempty = Imported mempty mempty mempty
 
 inferModuleWith :: (IsString s, Ord s, Show s)
                 => Imported s
@@ -67,8 +69,7 @@ inferModuleWith imported md = do
         funDefns  = getFunDefns md
         untyped  = M.fromList [ (n, e) | Fun n e <- funDefns ]
 
-    checkDuplicates $ [ n | Fun n _ <- funDefns ]
-                   <> [ c | DataDefn _ _ cs <- dataDefns, DCon c _ <- cs ]
+    checkDuplicates $ [ t | DataDefn t _ _ <- dataDefns ] <> [ c | ClassDefn c _ _ <- getClasses md ]
 
     let tyArities = typeArities (importedTypeArities imported) dataDefns
 
@@ -76,29 +77,136 @@ inferModuleWith imported md = do
 
     ctorEnv <- foldM dataDefnToType (importedEnv imported) dataDefns
 
-    sigs <- checkTypeSigs tyArities (M.keysSet untyped) (getTypeSigs md)
+    classes <- M.fromList <$> traverse (checkClass tyArities) (getClasses md)
 
-    let sigEnv = M.map (\t -> Forall (S.toList (freeInType t)) t) sigs
+    let ownTypes = S.fromList [ t | DataDefn t _ _ <- dataDefns ]
+        classesOnly = ClassEnv classes mempty <> importedClasses imported
+
+    ce <- foldM (checkInstance tyArities (M.keysSet classes) ownTypes) classesOnly (getInstances md)
+
+    checkDuplicates $ [ n | Fun n _ <- funDefns ]
+                   <> [ c | DataDefn _ _ cs <- dataDefns, DCon c _ <- cs ]
+                   <> [ m | ClassDefn _ _ ms <- getClasses md, (m, _) <- ms ]
+
+    sigs <- checkTypeSigs tyArities ce (M.keysSet untyped) (getTypeSigs md)
+
+    let sigEnv = sigs `M.union` M.fromList (concatMap (instanceSigs ce) (getInstances md))
+
+        methodEnv = M.fromList [ (m, methodScheme c ci t)
+                               | (c, ci) <- M.toList classes, (m, t) <- M.toList (ciMethods ci) ]
 
         -- A reference to a signed function doesn't depend on its
         -- definition, so a signed function is always a group of its own.
+        -- So is an instance's method, which nothing refers to by name.
         CallGraph cg = buildModuleGraph md
-        plan = createPlan (CallGraph (M.map (S.\\ M.keysSet sigs) cg))
+        plan = createPlan (CallGraph (M.map (S.\\ M.keysSet sigEnv) cg))
 
         step (env, done) grp =
             case [ (n, untyped M.! n) | n <- S.toList grp ] of
                 [(n, e)] | Just sig <- M.lookup n sigEnv -> do
-                    e' <- checkSigned env n sig e
-                    pure (env, M.insert n e' done)
+                    typed <- checkSigned ce env n sig e
+                    pure (env, M.insert n typed done)
                 defs -> do
-                    (envDelta, typed) <- inferGroup env defs
+                    (envDelta, typed) <- inferGroup ce env defs
                     pure (envDelta `M.union` env, M.fromList typed `M.union` done)
 
-    (_, typed) <- evalStateT (foldM step (sigEnv `M.union` ctorEnv, mempty) plan) (GroupState 0)
+    (env, typed) <- evalStateT (foldM step (M.unions [sigEnv, methodEnv, ctorEnv], mempty) plan) (GroupState 0)
 
-    let typedMd = md { getFunDefns = [ Fun n (typed M.! n) | Fun n _ <- funDefns ] }
+    let typedMd = md { getFunDefns = [ Fun n (fst (typed M.! n)) | Fun n _ <- funDefns ]
+                     , getContexts = M.filter (not . null) (M.map snd typed) }
 
-    typedMd <$ checkRecursion typedMd
+    typedMd <$ checkRecursion ce env typedMd
+
+-- | A class's methods' types must each mention its type variable: a use of
+-- a method then says which instance it needs.
+checkClass :: (IsString s, Ord s, Show s) => Map s Int -> ClassDefn s -> Either s (s, ClassInfo s)
+checkClass tyArities (ClassDefn c v ms) = do
+    forM_ ms $ \(m, t) -> do
+        checkKinds tyArities [iii|the type of method #{renderName m}|] t
+        unless (v `S.member` freeInType t) $ failS [iii|
+            the type of method #{renderName m}, #{renderType t}, doesn't mention
+            class #{renderName c}'s type variable #{renderName v}
+        |]
+    pure (c, ClassInfo v (M.fromList ms))
+
+-- | Check an instance and add it to the instances. Its head is a type
+-- constructor applied to distinct type variables, its context only
+-- constrains those, and it defines each of its class's methods once. It
+-- can only be defined in its class's module or its type's (it can't be an
+-- orphan), so with imports acyclic, a duplicate is always either in this
+-- module or imported by it.
+checkInstance :: (IsString s, Ord s, Show s) => Map s Int
+                                             -> Set s
+                                             -> Set s
+                                             -> ClassEnv s
+                                             -> InstanceDefn s
+                                             -> Either s (ClassEnv s)
+checkInstance tyArities ownClasses ownTypes ce (InstanceDefn ctx c t ms) = do
+
+    ci <- maybe (failS [iii|unknown class #{renderName c} in instance #{described}|]) pure
+                (M.lookup c (ceClasses ce))
+
+    (k, vs) <- case splitTyCon t of
+        Just (k, args) | Just vs <- traverse asVar args, length (nubOrd vs) == length vs -> pure (k, vs)
+        _ -> failS [iii|
+                 the head of instance #{described} must be a type constructor
+                 applied to distinct type variables
+             |]
+
+    checkKinds tyArities [iii|instance #{described}|] t
+
+    forM_ ctx $ \p@(Pred c' ct) -> do
+        unless (c' `M.member` ceClasses ce) $
+            failS [iii|unknown class #{renderName c'} in the context of instance #{described}|]
+        case ct of
+            TyVar v | v `elem` vs -> pure ()
+            _ -> failS [iii|
+                     the context of instance #{described} can only constrain its
+                     type variables, not #{renderPred p}
+                 |]
+
+    unless (c `S.member` ownClasses || k `S.member` ownTypes) $ failS [iii|
+        orphan instance #{described}: it can only be defined in the module
+        defining #{renderName c} or the one defining #{renderName k}
+    |]
+
+    when ((c, k) `M.member` ceInstances ce) $
+        failS [iii|duplicate instance #{described}|]
+
+    case [ m | (m, _) <- ms, m `M.notMember` ciMethods ci ] of
+        m : _ -> failS [iii|#{renderName m} is not a method of class #{renderName c}, in instance #{described}|]
+        []    -> pure ()
+
+    case [ m | m : _ : _ <- group (sort (map fst ms)) ] of
+        m : _ -> failS [iii|instance #{described} defines #{renderName m} more than once|]
+        []    -> pure ()
+
+    case [ m | m <- M.keys (ciMethods ci), m `notElem` map fst ms ] of
+        m : _ -> failS [iii|instance #{described} doesn't define method #{renderName m}|]
+        []    -> pure ()
+
+    pure ce { ceInstances = M.insert (c, k) (InstanceInfo vs ctx (M.fromList ms)) (ceInstances ce) }
+
+    where
+    described = renderPred (Pred c t)
+
+    asVar = \case
+        TyVar v -> Just v
+        _       -> Nothing
+
+-- | Each of an instance's methods has its method's type, at the instance's
+-- head, with the instance's context.
+instanceSigs :: (IsString s, Ord s) => ClassEnv s -> InstanceDefn s -> [(s, Polytype s)]
+instanceSigs ce (InstanceDefn ctx c t ms) =
+    [ (f, Forall (vs <> fresh) ctx (substituteType su mt))
+    | (m, f) <- ms
+    , let mt     = ciMethods ci M.! m
+          others = filter (/= ciVar ci) (typeVarsInOrder mt)
+          fresh  = take (length others) [ v | n <- [0 ..], let v = numToVar n, v `notElem` vs ]
+          su     = Subst (M.fromList ((ciVar ci, t) : zip others (map TyVar fresh))) ]
+    where
+    ci = ceClasses ce M.! c
+    vs = S.toList (freeInType t)
 
 -- | Top-level functions and data constructors share one namespace.
 checkDuplicates :: (IsString s, Ord s, Show s) => [s] -> Either s ()
@@ -133,26 +241,37 @@ dataDefnToType env (DataDefn typeName params dcons) =
     go (DCon dc fields) =
         let escaping = foldMap freeInType fields S.\\ declared
         in if S.null escaping
-            then Right (dc, Forall params (tyArr fields resultTy))
+            then Right (dc, Forall params [] (tyArr fields resultTy))
             else Left $ fromString [iii|
                      undeclared type variable(s) #{unwords (map renderName (S.toList escaping))}
                      in constructor #{renderName dc} of data type #{renderName typeName}
                  |]
 
 -- | Each signature is for a function defined in the module, and there's at
--- most one per function.
+-- most one per function. Its context only constrains its type's variables.
 checkTypeSigs :: (IsString s, Ord s, Show s) => Map s Int
+                                             -> ClassEnv s
                                              -> Set s
                                              -> [TypeSig s]
-                                             -> Either s (Map s (Type s))
-checkTypeSigs tyArities defined = foldM add mempty
+                                             -> Either s (Map s (Polytype s))
+checkTypeSigs tyArities ce defined = foldM add mempty
 
     where
-    add acc (TypeSig n t)
+    add acc (TypeSig n ctx t)
         | n `M.member` acc         = failS [iii|duplicate type signature for #{renderName n}|]
         | not (S.member n defined) = failS [iii|type signature for #{renderName n}, which is not defined|]
-        | otherwise                = M.insert n t acc
-                                         <$ checkKinds tyArities [iii|the type signature for #{renderName n}|] t
+        | otherwise = do
+            checkKinds tyArities [iii|the type signature for #{renderName n}|] t
+            forM_ ctx $ \p@(Pred c ct) -> do
+                unless (c `M.member` ceClasses ce) $
+                    failS [iii|unknown class #{renderName c} in the type signature for #{renderName n}|]
+                case ct of
+                    TyVar v | v `S.member` freeInType t -> pure ()
+                    _ -> failS [iii|
+                             the type signature for #{renderName n} can only constrain
+                             type variables of its type, not #{renderPred p}
+                         |]
+            pure (M.insert n (Forall (S.toList (freeInType t)) (nubOrd ctx) t) acc)
 
 checkFieldKinds :: (IsString s, Ord s, Show s) => Map s Int -> DataDefn s -> Either s ()
 checkFieldKinds tyArities (DataDefn typeName _ dcons) =
@@ -186,13 +305,15 @@ checkKinds tyArities context = go []
 -- | Check a function's definition against its declared type. The declared
 -- type's variables are rigid: the definition has to work for every type
 -- they could stand for, so solving mustn't fix any of them to a particular
--- type, or two of them to each other.
-checkSigned :: (IsString s, Ord s, Show s) => Env s
+-- type, or two of them to each other. The class constraints it needs must
+-- be in its declared context. Returns it typed, and its context.
+checkSigned :: (IsString s, Ord s, Show s) => ClassEnv s
+                                           -> Env s
                                            -> s
                                            -> Polytype s
                                            -> Expr () s
-                                           -> Infer s (Expr (Type s) s)
-checkSigned env n (Forall vs declared) e = do
+                                           -> Infer s (Expr (Type s) s, [Pred s])
+checkSigned ce env n (Forall vs given declared) e = do
 
     rigid <- traverse (const freshTVar) vs
     let declared' = substituteType (Subst (M.fromList (zip vs rigid))) declared
@@ -207,12 +328,32 @@ checkSigned env n (Forall vs declared) e = do
                                 _       -> True ]
 
     case clash of
-        [] -> pure (generalise solved e')
+        [] -> pure ()
         (v, t) : _ -> lift . Left $ fromString [iii|
             #{renderName n} is less polymorphic than its type signature
             #{renderType declared}: type variable #{renderName v} would have to be
             #{describe t}
         |]
+
+    wanted <- lift (reduceAll ce [ substitutePred solved p | Has p <- cs ])
+
+    let fromRigid = Subst (M.fromList [ (u, TyVar v) | (v, TyVar u) <- zip vs images ])
+
+    case filter (`notElem` given) (map (substitutePred fromRigid) wanted) of
+        [] -> pure ()
+        p@(Pred _ (TyVar v)) : _ | v `elem` vs -> lift . Left $ fromString [iii|
+            #{renderName n} needs #{renderPred p}, which its type signature
+            #{renderQualType given declared} doesn't provide
+        |]
+        p : _ -> lift . Left $ fromString [iii|
+            #{renderName n} needs #{renderPred p}, which is ambiguous: no type
+            variable of its type says which instance to use
+        |]
+
+    let (rename, e'') = generaliseWith solved e'
+        toSolved      = substituteType solved . substituteType (Subst (M.fromList (zip vs rigid)))
+
+    pure (e'', [ Pred c (rename (toSolved t)) | Pred c t <- given ])
 
     where
     describe (TyVar _) = "the same type as another of its type variables"
@@ -221,10 +362,14 @@ checkSigned env n (Forall vs declared) e = do
 failS :: IsString s => String -> Either s a
 failS = Left . fromString
 
-inferGroup :: (IsString s, Ord s, Show s) => Env s
+-- | Infer a binding group. Every member gets the whole group's context,
+-- since each uses the others, so each member's type must mention every
+-- type variable the context constrains.
+inferGroup :: (IsString s, Ord s, Show s) => ClassEnv s
+                                          -> Env s
                                           -> [(s, Expr () s)]
-                                          -> Infer s (Env s, [(s, Expr (Type s) s)])
-inferGroup prevEnv grp = do
+                                          -> Infer s (Env s, [(s, (Expr (Type s) s, [Pred s]))])
+inferGroup ce prevEnv grp = do
 
     -- Assign fresh metavariables to all function names in this group (an
     -- arrow of them, for a lambda: see 'seedType')
@@ -232,7 +377,7 @@ inferGroup prevEnv grp = do
 
     -- Within the group, a function's name has the type of its definition
     -- (recursion is monomorphic).
-    let env = M.fromList (zip (map fst grp) (Forall [] <$> seeds)) `M.union` prevEnv
+    let env = M.fromList (zip (map fst grp) (Forall [] [] <$> seeds)) `M.union` prevEnv
 
     (css, typed) <- mapAndUnzipM (\((n, e), seed) -> do
                         (cs, e') <- inferExpr env e
@@ -241,25 +386,45 @@ inferGroup prevEnv grp = do
 
     solved <- lift (solveGroup (concat css))
 
-    -- Apply the mapping of metavariables to monotypes, and generalise
-    let generalised = [ (n, generalise solved e') | (n, e') <- typed ]
+    wanted <- lift (reduceAll ce [ substitutePred solved p | cs <- css, Has p <- cs ])
 
-        envDelta = M.fromList [ (n, Forall (S.toList (typeVars e')) (typeOf e'))
-                              | (n, e') <- generalised ]
+    -- Apply the mapping of metavariables to monotypes, and generalise
+    generalised <- lift $ traverse (\(n, e') -> do
+        let (rename, e'') = generaliseWith solved e'
+            ctx           = map (renamePred rename) wanted
+        case [ p | p@(Pred _ (TyVar v)) <- ctx, v `S.notMember` freeInType (typeOf e'') ] of
+            [] -> pure (n, (e'', ctx))
+            p : _ -> Left $ fromString [iii|
+                ambiguous constraint #{renderPred p} in #{renderName n}: its type
+                #{renderType (typeOf e'')} doesn't say which instance to use
+            |]) typed
+
+    let envDelta = M.fromList [ (n, Forall (S.toList (typeVars e'')) ctx (typeOf e''))
+                              | (n, (e'', ctx)) <- generalised ]
 
     pure (envDelta, generalised)
+
+    where
+    renamePred rename (Pred c t) = Pred c (rename t)
 
 -- | Substitute the solution into an expression's annotations, then rename
 -- the type variables left over to a0, b0, ... in order of first appearance,
 -- its own type's first, so they don't depend on inference's counter.
-generalise :: (IsString s, Ord s) => Subst s -> Expr (Type s) s -> Expr (Type s) s
-generalise subst tex =
+-- Returns the renaming too, for types the solution has been substituted
+-- into.
+generaliseWith :: (IsString s, Ord s) => Subst s -> Expr (Type s) s -> (Type s -> Type s, Expr (Type s) s)
+generaliseWith subst tex =
 
-    mapExprType (renameTypeVars (canonicalNames vs)) tex'
+    (rename, mapExprType rename tex')
 
     where
-    tex' = mapExprType (substituteType subst) tex
-    vs   = nubOrd (concatMap typeVarsInOrder (typeOf tex' : exprTypes tex'))
+    tex'   = mapExprType (substituteType subst) tex
+    vs     = nubOrd (concatMap typeVarsInOrder (typeOf tex' : exprTypes tex'))
+    rename = renameTypeVars (canonicalNames vs)
+
+renderQualType :: Show s => [Pred s] -> Type s -> String
+renderQualType [] t = renderType t
+renderQualType ps t = intercalate ", " (map renderPred ps) ++ " => " ++ renderType t
 
 typeVars :: Ord s => Expr (Type s) s -> Set s
 typeVars = foldMap freeInType . exprTypes

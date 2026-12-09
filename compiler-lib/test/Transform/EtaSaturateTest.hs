@@ -101,7 +101,7 @@ pairDefn :: DataDefn ByteString
 pairDefn = DataDefn "Pair" ["a", "b"] [DCon "Pair" [TyVar "a", TyVar "b"]]
 
 parseModule :: [DataDefn ByteString] -> [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule dataDefns defs = Module dataDefns [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+parseModule dataDefns defs = (\fs -> mempty { getDataDefns = dataDefns, getFunDefns = fs }) <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
 
 saturatesTo :: [(ByteString, ByteString)] -> ByteString -> String -> Assertion
 saturatesTo = saturatesModuleTo []

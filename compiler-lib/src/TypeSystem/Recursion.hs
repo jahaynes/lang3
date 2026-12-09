@@ -1,13 +1,15 @@
 module TypeSystem.Recursion ( checkRecursion ) where
 
 import Core.Expression             (Expr, Term (..), traverseScoped)
-import Core.Module                 (Fun (..), Module (..))
-import TypeSystem.CallGraph        (createPlan)
+import Core.Module                 (Fun (..), InstanceDefn (..), Module (..))
+import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
-import TypeSystem.Common           (matchInstantiation)
+import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), findMethod,
+                                    reduceTracing, renderPred, substitutePred)
+import TypeSystem.Common           (Subst (..), matchInstantiation)
 import TypeSystem.ConstraintSolver (freeInType)
-import TypeSystem.Types            (Type (..), renderName, renderType)
-import TypeSystem.TypesCallGraph   (buildModuleGraph)
+import TypeSystem.InferExpression  (Env)
+import TypeSystem.Types            (Polytype (..), Pred (..), Type (..), renderName, renderType)
 
 import           Data.Functor.Const      (Const (..))
 import qualified Data.Map.Strict as M
@@ -15,40 +17,85 @@ import qualified Data.Set as S
 import           Data.String             (IsString, fromString)
 import           Data.String.Interpolate (iii)
 
+-- | A call, and the types it instantiates the callee's type variables with.
+data Call s =
+    Call { callee   :: !s
+         , images   :: ![Type s]
+         , describe :: s -> String  -- ^ the error, given the caller
+         }
+
 -- | Rejects polymorphic recursion, which Specialise can't finish on. Within
 -- a cycle of the call graph, every call to a function in the cycle may only
 -- instantiate the callee's type variables with the caller's own type
 -- variables or with closed types, never with a type built around a type
 -- variable, like List a.
-checkRecursion :: (IsString s, Ord s, Show s) => Module (Expr (Type s) s) s -> Either s ()
-checkRecursion md =
-    sequence_ [ checkCall caller callee t
-              | grp <- createPlan (buildModuleGraph md)
+--
+-- A use of a method, or of a function with a context, also calls every
+-- instance its class constraints reduce through, with the instance's type
+-- variables instantiated by the head's arguments there. A definition only
+-- reaches another module's instances through the constraints on its own
+-- type variables, so a cycle through one, back into this module, shows up
+-- here as a constraint reduced through it.
+checkRecursion :: (IsString s, Ord s, Show s) => ClassEnv s -> Env s -> Module (Expr (Type s) s) s -> Either s ()
+checkRecursion ce env md = do
+
+    calls <- M.fromList <$> traverse (\(Fun n e) -> (,) n . concat <$> traverse use (uses e)) (getFunDefns md)
+
+    let graph = CallGraph (M.map (S.fromList . map callee) calls)
+
+    sequence_ [ check caller c
+              | grp <- createPlan graph
               , caller <- S.toList grp
-              , (callee, t) <- uses (funs M.! caller)
-              , callee `S.member` grp ]
+              , c <- calls M.! caller
+              , callee c `S.member` grp ]
 
     where
-    funs = M.fromList [ (n, e) | Fun n e <- getFunDefns md ]
-
-    checkCall caller callee t = do
-        let generalised = typeOf (funs M.! callee)
-        images <- matchInstantiation (freeInType generalised) generalised t
-        case filter grows (M.elems images) of
+    check caller c =
+        case filter grows (images c) of
             [] -> pure ()
-            _  -> Left $ fromString [iii|
-                      #{renderName caller} calls #{describe caller callee} at type
-                      #{renderType t}, which is larger than #{renderType generalised}:
-                      polymorphic recursion is not supported
-                  |]
+            _  -> Left $ fromString [iii|#{describe c caller}: polymorphic recursion is not supported|]
 
     grows = \case
         TyVar _ -> False
         image   -> not (S.null (freeInType image))
 
-    describe caller callee
-        | caller == callee = "itself"
-        | otherwise        = renderName callee
+    use (x, t) =
+        case (findMethod ce x, M.lookup x env) of
+            (Just (c, ci, mt), _) -> do
+                is <- matchInstantiation (freeInType mt) mt t
+                viaInstances [Pred c (M.findWithDefault (TyVar (ciVar ci)) (ciVar ci) is)]
+            (_, Just (Forall vs ps gt)) -> do
+                is <- matchInstantiation (S.fromList vs) gt t
+                let ownType = maybe gt typeOf (M.lookup x funs)
+                    direct  = Call x (M.elems is) $ \caller -> [iii|
+                                  #{describeFun caller} calls #{callName caller x} at type
+                                  #{renderType t}, which is larger than #{renderType ownType}
+                              |]
+                (direct :) <$> viaInstances (map (substitutePred (Subst is)) ps)
+            _ -> pure []
+
+    viaInstances ps = do
+        traces <- traverse (fmap snd . reduceTracing ce) ps
+        pure [ Call f args $ \caller -> [iii|
+                   #{describeFun caller} needs #{renderPred (Pred c (applied k args))}, so
+                   instance #{renderPred (Pred c (applied k (map TyVar (iiVars ii))))} is used
+                   at a larger type
+               |]
+             | ((c, k), args) <- concat traces
+             , Just ii <- [M.lookup (c, k) (ceInstances ce)]
+             , f <- M.elems (iiMethods ii) ]
+
+    applied k = foldl TyApp (TyCon k)
+
+    funs = M.fromList [ (n, e) | Fun n e <- getFunDefns md ]
+
+    instanceOf = M.fromList [ (f, Pred c t) | InstanceDefn _ c t ms <- getInstances md, (_, f) <- ms ]
+
+    describeFun f = maybe (renderName f) (\p -> "instance " ++ renderPred p) (M.lookup f instanceOf)
+
+    callName caller x
+        | caller == x = "itself"
+        | otherwise   = describeFun x
 
 uses :: Ord s => Expr t s -> [(s, t)]
 uses = getConst . traverseScoped var (const (Const [])) S.empty

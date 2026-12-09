@@ -5,6 +5,9 @@ import Data.ByteString (ByteString)
 data Token = TImport
            | TExport
 
+           | TClass
+           | TInstance
+
            | TLet
            | TIn
 
@@ -41,6 +44,8 @@ data Token = TImport
            | TEq
            | TColon
            | TArr
+           | TFatArr
+           | TComma
 
            | TPlusPlus
            | TPlus

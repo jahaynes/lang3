@@ -17,10 +17,11 @@ withPrelude md = do
     fmap (unqualifyMain . foldMap lmModule) <$> loadModule (fromDisk [lib]) [] md
 
 unqualifyMain :: Module (Expr t ByteString) ByteString -> Module (Expr t ByteString) ByteString
-unqualifyMain (Module dds tss fds) =
-    Module [ DataDefn (u t) vs [ DCon (u c) (map ty fs) | DCon c fs <- dcs ] | DataDefn t vs dcs <- dds ]
-           [ TypeSig (u f) (ty t) | TypeSig f t <- tss ]
-           [ Fun (u f) (expr e) | Fun f e <- fds ]
+unqualifyMain md =
+    md { getDataDefns = [ DataDefn (u t) vs [ DCon (u c) (map ty fs) | DCon c fs <- dcs ]
+                        | DataDefn t vs dcs <- getDataDefns md ]
+       , getTypeSigs  = [ TypeSig (u f) ctx (ty t) | TypeSig f ctx t <- getTypeSigs md ]
+       , getFunDefns  = [ Fun (u f) (expr e) | Fun f e <- getFunDefns md ] }
     where
     prefix = qualify mainModuleName ""
 

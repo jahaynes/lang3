@@ -48,17 +48,19 @@ parseToken = keyword
 
     where
     keyword :: Parser LexState Token
-    keyword = positioned TImport (string "import" <* notFollowedBy isAlphaNum)
-          <|> positioned TExport (string "export" <* notFollowedBy isAlphaNum)
-          <|> positioned TLet    (string "let"   <* notFollowedBy isAlphaNum)
-          <|> positioned TIn     (string "in"    <* notFollowedBy isAlphaNum)
-          <|> positioned TIf     (string "if"    <* notFollowedBy isAlphaNum)
-          <|> positioned TThen   (string "then"  <* notFollowedBy isAlphaNum)
-          <|> positioned TElse   (string "else"  <* notFollowedBy isAlphaNum)
-          <|> positioned TErr    (string "error" <* notFollowedBy isAlphaNum)
-          <|> positioned TCase   (string "case"  <* notFollowedBy isAlphaNum)
-          <|> positioned TOf     (string "of"    <* notFollowedBy isAlphaNum)
-          <|> positioned TWild   (string "_"     <* notFollowedBy isAlphaNum)
+    keyword = positioned TImport   (string "import"   <* notFollowedBy isAlphaNum)
+          <|> positioned TExport   (string "export"   <* notFollowedBy isAlphaNum)
+          <|> positioned TClass    (string "class"    <* notFollowedBy isAlphaNum)
+          <|> positioned TInstance (string "instance" <* notFollowedBy isAlphaNum)
+          <|> positioned TLet      (string "let"      <* notFollowedBy isAlphaNum)
+          <|> positioned TIn       (string "in"       <* notFollowedBy isAlphaNum)
+          <|> positioned TIf       (string "if"       <* notFollowedBy isAlphaNum)
+          <|> positioned TThen     (string "then"     <* notFollowedBy isAlphaNum)
+          <|> positioned TElse     (string "else"     <* notFollowedBy isAlphaNum)
+          <|> positioned TErr      (string "error"    <* notFollowedBy isAlphaNum)
+          <|> positioned TCase     (string "case"     <* notFollowedBy isAlphaNum)
+          <|> positioned TOf       (string "of"       <* notFollowedBy isAlphaNum)
+          <|> positioned TWild     (string "_"        <* notFollowedBy isAlphaNum)
 
     operator :: Parser LexState Token
     operator = positioned TEqEq     (string "==")
@@ -66,7 +68,9 @@ parseToken = keyword
            <|> positioned TGt       (string ">")
            <|> positioned TLtEq     (string "<=")
            <|> positioned TLt       (string "<")
+           <|> positioned TFatArr   (string "=>")
            <|> positioned TEq       (string "=")
+           <|> positioned TComma    (string ",")
            <|> positioned TColon    (string ":")
            <|> positioned TPlusPlus (string "++")
            <|> positioned TPlus     (string "+")
@@ -152,6 +156,10 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
 
         f TImport         = TAmbiguous
         f TExport         = TAmbiguous
+        f TClass          = TAmbiguous
+        f TInstance       = TAmbiguous
+        f TFatArr         = TAmbiguous
+        f TComma          = TNegate
         f TLet            = TAmbiguous
         f TLambda         = TAmbiguous
         f (TLitString _)  = TAmbiguous

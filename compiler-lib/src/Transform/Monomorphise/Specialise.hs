@@ -3,6 +3,7 @@ module Transform.Monomorphise.Specialise ( specialiseFrom ) where
 import Core.Expression             (Expr, Term (..), traverseScoped)
 import Core.Module                 (Fun (..), Module (..))
 import TypeSystem.Class            (TypeOf (..))
+import TypeSystem.Classes          (ClassEnv, resolveMethod)
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, matchInstantiation,
                                     substituteType, traverseExprType, typeVarsInOrder)
 import TypeSystem.ConstraintSolver (freeInType)
@@ -10,7 +11,7 @@ import TypeSystem.Interface        (isGeneric)
 import TypeSystem.Types            (MType (..), Type (..), renderName, typeInt)
 
 import           Control.Monad.Trans.Class    (lift)
-import           Control.Monad.Trans.RWS.CPS  (RWST, asks, evalRWST, get, put, tell)
+import           Control.Monad.Trans.RWS.CPS  (RWST, ask, asks, evalRWST, get, put, tell)
 import           Data.Foldable                (toList)
 import           Data.List                    (intercalate)
 import           Data.Map.Strict              (Map)
@@ -23,11 +24,12 @@ import           Data.String                  (IsString, fromString)
 import           Data.String.Interpolate      (iii)
 
 specialiseFrom :: (IsString s, Ord s, Show s)
-               => Map s (Expr (Type s) s)
+               => ClassEnv s
+               -> Map s (Expr (Type s) s)
                -> (Fun (Expr (Type s) s) s -> Bool)
                -> Module (Expr (Type s) s) s
                -> Either s (Module (Expr (MType s) s) s)
-specialiseFrom importedGenerics isRoot md = do
+specialiseFrom ce importedGenerics isRoot md = do
 
     let funs     = getFunDefns md
 
@@ -37,7 +39,7 @@ specialiseFrom importedGenerics isRoot md = do
 
         initial  = filter isRoot funs
 
-    (emitted, extras) <- evalRWST (traverse emitUnderOwnName initial) funMap mempty
+    (emitted, extras) <- evalRWST (traverse emitUnderOwnName initial) (ce, funMap) mempty
 
     pure md { getFunDefns = emitted ++ toList extras }
 
@@ -61,9 +63,9 @@ monoType (TyCon c)    = pure (MTyCon c)
 monoType (TyArr ps r) = MTyArr <$> traverse monoType ps <*> monoType r
 monoType (TyApp f x)  = MTyApp <$> monoType f <*> monoType x
 
-type Mono s = RWST -- Reader: the module's top-level functions by name, with
-                   -- their quantified type variables.
-                   (Map s (Set s, Expr (Type s) s))
+type Mono s = RWST -- Reader: the classes and instances, and the generic
+                   -- functions by name, with their quantified type variables.
+                   (ClassEnv s, Map s (Set s, Expr (Type s) s))
 
                    -- Writer: specialised copies, in the order they finish being built.
                    (Seq (Fun (Expr (MType s) s) s))
@@ -73,14 +75,18 @@ type Mono s = RWST -- Reader: the module's top-level functions by name, with
 
                    (Either s)
 
+-- | A method use is renamed to the function of the instance its type
+-- needs, which is then specialised like any other function.
 specExpr :: (IsString s, Ord s, Show s) => Expr (Type s) s -> Mono s (Expr (Type s) s)
 specExpr = traverseScoped var pure S.empty
     where
     var bound = \case
-        Var t x | x `S.notMember` bound ->
-            asks (M.lookup x) >>= \case
-                Just (qs, body) | not (S.null qs) -> Var t <$> specialise x qs body t
-                _                                 -> pure (Var t x)
+        Var t x | x `S.notMember` bound -> do
+            (ce, _) <- ask
+            x' <- lift (maybe (pure x) id (resolveMethod ce x t))
+            asks (M.lookup x' . snd) >>= \case
+                Just (qs, body) | not (S.null qs) -> Var t <$> specialise x' qs body t
+                _                                 -> pure (Var t x')
         tm ->
             pure tm
 

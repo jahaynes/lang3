@@ -1,12 +1,15 @@
-module Core.Module ( Export (..)
+module Core.Module ( ClassDefn (..)
+                   , Export (..)
                    , Fun (..)
                    , Header (..)
+                   , InstanceDefn (..)
                    , Module (..)
                    , ModuleName (..)
                    , TypeSig (..)
                    , entryPoint
                    , inImportOrder
                    , inModule
+                   , instanceFunName
                    , mainModuleName
                    , moduleLabel
                    , preludeName
@@ -15,11 +18,12 @@ module Core.Module ( Export (..)
                    , renderModuleName
                    ) where
 
-import TypeSystem.Types (DataDefn, Type)
+import TypeSystem.Types (DataDefn, Pred, Type)
 
 import           Control.Monad   (foldM)
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import           Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import           Data.String     (IsString)
 
@@ -27,13 +31,29 @@ data Module a s =
     Module { getDataDefns :: ![DataDefn s]
            , getTypeSigs  :: ![TypeSig s]
            , getFunDefns  :: ![Fun a s]
+           , getClasses   :: ![ClassDefn s]
+           , getInstances :: ![InstanceDefn s]
+           , getContexts  :: !(Map s [Pred s])
+             -- ^ each typed function's context, in its own type variables
            } deriving (Eq, Show)
 
-instance Semigroup (Module a s) where
-    Module dds tss fds <> Module dds' tss' fds' = Module (dds <> dds') (tss <> tss') (fds <> fds')
+instance Ord s => Semigroup (Module a s) where
+    Module dds tss fds cls ins ctx <> Module dds' tss' fds' cls' ins' ctx' =
+        Module (dds <> dds') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx')
 
-instance Monoid (Module a s) where
-    mempty = Module [] [] []
+instance Ord s => Monoid (Module a s) where
+    mempty = Module [] [] [] [] [] mempty
+
+-- | A class: its name, its type variable, and its methods' types.
+data ClassDefn s =
+    ClassDefn !s !s ![(s, Type s)]
+        deriving (Eq, Show)
+
+-- | An instance: its context, class and head. Its methods are top-level
+-- functions: each method's name, and the function defining it.
+data InstanceDefn s =
+    InstanceDefn ![Pred s] !s !(Type s) ![(s, s)]
+        deriving (Eq, Show)
 
 data Header s =
     Header { headerImports :: ![ModuleName]
@@ -46,7 +66,7 @@ data Export s = ExportFun !s            -- ^ f
                   deriving (Eq, Show)
 
 data TypeSig s =
-    TypeSig !s !(Type s)
+    TypeSig !s ![Pred s] !(Type s)
         deriving (Eq, Show)
 
 data Fun a s =
@@ -76,6 +96,11 @@ qualify m x
 -- same name, as in \id. Core.id id.
 qualifyFunction :: ModuleName -> ByteString -> ByteString
 qualifyFunction m x = renderModuleName m <> "." <> x
+
+-- | The function defining an instance's method: C$T$m. Nothing else can
+-- have a "$" in its name.
+instanceFunName :: ByteString -> ByteString -> ByteString -> ByteString
+instanceFunName cls tycon method = cls <> "$" <> tycon <> "$" <> method
 
 entryPoint :: IsString s => s
 entryPoint = "Main.main"

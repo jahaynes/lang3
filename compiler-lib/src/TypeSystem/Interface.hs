@@ -1,4 +1,6 @@
 module TypeSystem.Interface ( Interface (..)
+                            , checkInstanceOrigins
+                            , classEnvOfInterface
                             , imported
                             , interfaceOf
                             , isGeneric
@@ -7,13 +9,14 @@ module TypeSystem.Interface ( Interface (..)
 
 import Core.Expression             (Expr, lambdaParams)
 import Core.FreeVars               (freeVars)
-import Core.Module                 (Fun (..), Module (..), ModuleName)
+import Core.Module                 (Fun (..), Module (..), ModuleName, renderModuleName)
 import Rename                      (Exports (..), canonicalExports)
 import TypeSystem.Class            (TypeOf (..))
+import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), classEnvOf, methodScheme)
 import TypeSystem.Common           (canonical)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.InferModule      (Imported (..), constructorTypes)
-import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..))
+import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..), renderName)
 
 import           Data.ByteString  (ByteString)
 import           Data.Map.Strict  (Map)
@@ -21,6 +24,7 @@ import qualified Data.Map.Strict as M
 import           Data.Set         (Set)
 import qualified Data.Set as S
 import           Data.String      (IsString)
+import qualified Data.ByteString.Char8 as C8
 import           GHC.Fingerprint  (Fingerprint, fingerprintString)
 
 data Interface =
@@ -41,18 +45,30 @@ data Interface =
                 -- emits its own copy of it, specialised (see
                 -- 'Transform.Monomorphise.monomorphiseModule'), so it needs
                 -- the body, and everything the body needs specialising
+              , ifaceClasses      :: !(Map ByteString (ClassInfo ByteString))
+                -- ^ every class visible in the module: its own, and every one
+                -- it imports, directly or not, since a generic body from
+                -- another module can use any of their methods
+              , ifaceInstances    :: !(Map (ByteString, ByteString) (ByteString, InstanceInfo ByteString))
+                -- ^ every instance visible in the module, by class and head
+                -- constructor, with the module defining it: its own, and
+                -- every one it imports, directly or not. Instances are
+                -- always exported.
               , ifaceHash         :: !Fingerprint
                 -- ^ of all the above: an importer only needs re-checking
                 -- when the interfaces it imports change hash
               } deriving (Eq, Show)
 
+-- | A generic instance's methods go in 'ifaceGenerics', as any of them
+-- may be needed wherever a method is used, and every instance's methods'
+-- arities go in 'ifaceArities', since a method use names the method, not
+-- the function Specialise resolves it to.
 interfaceOf :: ModuleName
             -> Exports
-            -> Map ByteString (Expr (Type ByteString) ByteString)
-            -> Map ByteString Int
+            -> [Interface]
             -> Module (Expr (Type ByteString) ByteString) ByteString
             -> Either ByteString Interface
-interfaceOf name exports importedGenerics importedArities md = do
+interfaceOf name exports deps md = do
 
     let Exports funsOut consOut typesOut = canonicalExports name exports
 
@@ -62,25 +78,61 @@ interfaceOf name exports importedGenerics importedArities md = do
                               [ DataDefn t ps [ dc | dc@(DCon c _) <- dcs, c `S.member` consOut ]
                               | DataDefn t ps dcs <- getDataDefns md ]
 
-    let funs = M.fromList [ (n, canonical (typeOf e)) | Fun n e <- getFunDefns md, n `S.member` funsOut ]
+    let importedGenerics = foldMap ifaceGenerics deps
 
-        ctors' = M.map (\(Forall _ t) -> canonical t) ctors
+        importedArities = foldMap ifaceArities deps
+
+        own = classEnvOf md
+
+        classes = ceClasses own `M.union` foldMap ifaceClasses deps
+
+        instances = M.map ((,) (renderModuleName name)) (ceInstances own) `M.union` foldMap ifaceInstances deps
+
+        instanceFuns = S.fromList [ f | (_, ii) <- M.elems instances, f <- M.elems (iiMethods ii) ]
+
+        context n = M.findWithDefault [] n (getContexts md)
+
+        methods = M.fromList [ (m, canonical ps t)
+                             | (c, ci) <- M.toList (ceClasses own)
+                             , (m, mt) <- M.toList (ciMethods ci)
+                             , m `S.member` funsOut
+                             , let Forall _ ps t = methodScheme c ci mt ]
+
+        funs = M.fromList [ (n, canonical (context n) (typeOf e)) | Fun n e <- getFunDefns md, n `S.member` funsOut ]
+               `M.union` methods
+
+        ctors' = M.map (\(Forall _ _ t) -> canonical [] t) ctors
 
         available = M.fromList [ (n, e) | Fun n e <- getFunDefns md, isGeneric e ] `M.union` importedGenerics
 
-        generics = reachable available [ n | n <- M.keys funs, n `M.member` available ]
+        generics = reachable available [ n | n <- M.keys funs <> S.toList instanceFuns, n `M.member` available ]
 
         ownArities = M.fromList [ (n, length (fst (lambdaParams e))) | Fun n e <- getFunDefns md ]
 
         usedByGenerics = foldMap freeVars (M.elems generics)
 
         arities = M.restrictKeys ownArities funsOut
-                  `M.union` M.restrictKeys (ownArities `M.union` importedArities) usedByGenerics
+                  `M.union` M.restrictKeys (ownArities `M.union` importedArities) (usedByGenerics <> instanceFuns)
 
         hash = fingerprintString (show ( M.toList types, M.toList ctors', M.toList funs, M.toList arities
-                                       , M.toList generics ))
+                                       , M.toList generics, M.toList classes, M.toList instances ))
 
-    pure (Interface types ctors' funs arities generics hash)
+    pure (Interface types ctors' funs arities generics classes instances hash)
+
+classEnvOfInterface :: Interface -> ClassEnv ByteString
+classEnvOfInterface i = ClassEnv (ifaceClasses i) (M.map snd (ifaceInstances i))
+
+-- | With no orphans, local checks already make each instance unique in a
+-- program; this turns any slip into a proper error.
+checkInstanceOrigins :: [Interface] -> Either ByteString ()
+checkInstanceOrigins ifaces =
+    case [ (k, ms) | (k, ms) <- M.toList origins, S.size ms > 1 ] of
+        []               -> Right ()
+        ((c, t), ms) : _ -> Left $ "instance " <> C8.pack (renderName c) <> " " <> C8.pack (renderName t)
+                                <> " is defined in more than one module: "
+                                <> C8.intercalate ", " (S.toList ms)
+    where
+    origins = M.fromListWith (<>) [ (k, S.singleton m) | i <- ifaces, (k, (m, _)) <- M.toList (ifaceInstances i) ]
 
 nullaryFunctions :: [Interface] -> Set ByteString
 nullaryFunctions = M.keysSet . M.filter (== 0) . foldMap ifaceArities
@@ -98,7 +150,7 @@ reachable available = go M.empty
 
 imported :: [Interface] -> Imported ByteString
 imported = foldMap $ \i ->
-    Imported (ifaceConstructors i <> ifaceFunctions i) (ifaceTypes i)
+    Imported (ifaceConstructors i <> ifaceFunctions i) (ifaceTypes i) (classEnvOfInterface i)
 
 isGeneric :: (IsString s, Ord s) => Expr (Type s) s -> Bool
 isGeneric = not . S.null . freeInType . typeOf

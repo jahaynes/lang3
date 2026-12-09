@@ -6,14 +6,15 @@ module Rename ( Exports (..)
               ) where
 
 import Core.Expression  (Expr, Term (..), traverseScoped)
-import Core.Module      (Export (..), Fun (..), Module (..), ModuleName (..), TypeSig (..), preludeName,
-                         qualify, qualifyFunction, renderModuleName)
-import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
+import Core.Module      (ClassDefn (..), Export (..), Fun (..), InstanceDefn (..), Module (..), ModuleName (..),
+                         TypeSig (..), instanceFunName, preludeName, qualify, qualifyFunction, renderModuleName)
+import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import           Data.List             (nub)
+import qualified Data.Map.Strict as M
 import           Data.Set              (Set)
 import qualified Data.Set as S
 
@@ -38,11 +39,15 @@ primitiveTypes = ["Int", "String"]
 
 exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =
-    Exports { exFunctions    = S.fromList [ f | Fun f _ <- getFunDefns md ]
+    Exports { exFunctions    = S.fromList ([ f | Fun f _ <- getFunDefns md, f `S.notMember` instanceFuns ]
+                                           <> [ m | ClassDefn _ _ ms <- getClasses md, (m, _) <- ms ])
             , exConstructors = S.fromList [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
-            , exTypes        = S.fromList ([ t | DataDefn t _ _ <- getDataDefns md ] <> prims)
+            , exTypes        = S.fromList ([ t | DataDefn t _ _ <- getDataDefns md ]
+                                           <> [ c | ClassDefn c _ _ <- getClasses md ] <> prims)
             }
     where
+    instanceFuns = S.fromList [ f | InstanceDefn _ _ _ ms <- getInstances md, (_, f) <- ms ]
+
     prims | self == preludeName = primitiveTypes
           | otherwise           = []
 
@@ -84,8 +89,16 @@ renameModule self imports exportList md = do
     visible <- maybe (pure own) (restrictExports md own) exportList
     dds     <- traverse dataDefn (getDataDefns md)
     sigs    <- traverse typeSig  (getTypeSigs md)
-    funs    <- traverse fun      (getFunDefns md)
-    pure (visible, Module dds sigs funs)
+    classes <- traverse classDefn (getClasses md)
+    insts   <- traverse instanceDefn (getInstances md)
+    let instanceFuns = M.fromList [ (f, f') | (InstanceDefn _ _ _ ms, ms') <- zip (getInstances md) insts
+                                            , ((_, f), (_, f')) <- zip ms (instanceMethods ms') ]
+    funs    <- traverse (fun instanceFuns) (getFunDefns md)
+    pure (visible, md { getDataDefns = dds
+                      , getTypeSigs  = sigs
+                      , getFunDefns  = funs
+                      , getClasses   = classes
+                      , getInstances = insts })
 
     where
     own = exportsOf self md
@@ -96,9 +109,25 @@ renameModule self imports exportList md = do
     dataDefn (DataDefn t vs dcs) =
         DataDefn (q t) vs <$> traverse (\(DCon c fs) -> DCon (q c) <$> traverse (renameType env) fs) dcs
 
-    typeSig (TypeSig f t) = TypeSig (qf f) <$> renameType env t
+    typeSig (TypeSig f ctx t) = TypeSig (qf f) <$> traverse (renamePred env) ctx <*> renameType env t
 
-    fun (Fun f e) = Fun (qf f) <$> renameExpr env S.empty e
+    classDefn (ClassDefn c v ms) =
+        ClassDefn (q c) v <$> traverse (\(m, t) -> (,) (qf m) <$> renameType env t) ms
+
+    -- An instance's methods are its class's, so they're named in the
+    -- class's module.
+    instanceDefn (InstanceDefn ctx c t ms) = do
+        (classModule, c') <- resolveIn env Types c
+        ctx'              <- traverse (renamePred env) ctx
+        t'                <- renameType env t
+        let tycon = maybe "?" fst (splitTyCon t')
+            ms'   = [ (m', instanceFunName c' tycon m')
+                    | (m, _) <- ms, let m' = qualifyFunction classModule m ]
+        pure (InstanceDefn ctx' c' t' ms')
+
+    instanceMethods (InstanceDefn _ _ _ ms) = ms
+
+    fun instanceFuns (Fun f e) = Fun (M.findWithDefault (qf f) f instanceFuns) <$> renameExpr env S.empty e
 
 restrictExports :: Module a ByteString -> Exports -> [Export ByteString] -> Either ByteString Exports
 restrictExports md own = fmap mconcat . traverse one
@@ -111,10 +140,13 @@ restrictExports md own = fmap mconcat . traverse one
             | isType t  -> Right mempty { exTypes = S.singleton t }
             | otherwise -> Left $ "Exported type " <> t <> " is not defined"
         ExportTypeAll t ->
-            case [ dcs | DataDefn t' _ dcs <- getDataDefns md, t' == t ] of
-                dcs : _ -> Right mempty { exTypes        = S.singleton t
-                                        , exConstructors = S.fromList [ c | DCon c _ <- dcs ] }
-                []
+            case ( [ dcs | DataDefn t' _ dcs <- getDataDefns md, t' == t ]
+                 , [ ms | ClassDefn c _ ms <- getClasses md, c == t ] ) of
+                (dcs : _, _) -> Right mempty { exTypes        = S.singleton t
+                                             , exConstructors = S.fromList [ c | DCon c _ <- dcs ] }
+                (_, ms : _)  -> Right mempty { exTypes     = S.singleton t
+                                             , exFunctions = S.fromList (map fst ms) }
+                _
                     | isType t  -> Left $ "Exported type " <> t <> " has no constructors to export"
                     | otherwise -> Left $ "Exported type " <> t <> " is not defined"
 
@@ -127,14 +159,18 @@ splitQualified n =
         _             -> Nothing
 
 resolve :: Env -> Namespace -> ByteString -> Either ByteString ByteString
-resolve env ns name =
+resolve env ns name = snd <$> resolveIn env ns name
+
+-- | A name's module, and its qualified name.
+resolveIn :: Env -> Namespace -> ByteString -> Either ByteString (ModuleName, ByteString)
+resolveIn env ns name =
     case splitQualified name of
         Just (m, x) -> qualified m x
         Nothing
-            | name `S.member` inNamespace ns (envOwn env) -> Right (qualifyIn ns (envSelf env) name)
+            | name `S.member` inNamespace ns (envOwn env) -> Right (envSelf env, qualifyIn ns (envSelf env) name)
             | otherwise ->
                 case [ m | (m, ex) <- envImports env, name `S.member` inNamespace ns ex ] of
-                    [m] -> Right (qualifyIn ns m name)
+                    [m] -> Right (m, qualifyIn ns m name)
                     []  -> Left $ "Not in scope: " <> label <> " " <> name
                     ms  -> Left $ "Ambiguous " <> label <> " " <> name <> ": it could be "
                                <> BS.intercalate " or " [ renderModuleName m <> "." <> name | m <- ms ]
@@ -150,7 +186,7 @@ resolve env ns name =
                 Just ex -> from ex "export"
         where
         from ex verb
-            | x `S.member` inNamespace ns ex = Right (qualifyIn ns m x)
+            | x `S.member` inNamespace ns ex = Right (m, qualifyIn ns m x)
             | otherwise = Left $ renderModuleName m <> " does not " <> verb <> " " <> label <> " " <> x
 
 renameType :: Env -> Type ByteString -> Either ByteString (Type ByteString)
@@ -161,6 +197,9 @@ renameType env = go
         TyCon c    -> TyCon <$> resolve env Types c
         TyArr ps r -> TyArr <$> traverse go ps <*> go r
         TyApp f x  -> TyApp <$> go f <*> go x
+
+renamePred :: Env -> Pred ByteString -> Either ByteString (Pred ByteString)
+renamePred env (Pred c t) = Pred <$> resolve env Types c <*> renameType env t
 
 renameExpr :: Env -> Set ByteString -> Expr t ByteString -> Either ByteString (Expr t ByteString)
 renameExpr env = traverseScoped var (resolve env Constructors)

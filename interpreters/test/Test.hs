@@ -1,14 +1,15 @@
 module Main (main) where
 
-import Interpret.Anf           (runAnf)
-import Interpret.Both          (Both (..), runBoth)
-import Interpret.Common        (Value, renderValue)
-import Interpret.Core          (runCore)
-import Core.Module             (ModuleName (..))
-import Loader                  (LoadedModule (..), fromDisk, libraryDir, loadSource, loadWith)
-import Pipeline                (compile, compileProgram)
-import TypeSystem.CheckProgram (inferProgram)
-import TypeSystem.InferModule  (inferModule)
+import Interpret.Anf                 (runAnf)
+import Interpret.Both                (Both (..), runBoth)
+import Interpret.Common              (Value, renderValue)
+import Interpret.Core                (runCore)
+import Core.Module                   (ModuleName (..))
+import Loader                        (LoadedModule (..), fromDisk, libraryDir, loadSource, loadWith)
+import Pipeline                      (compile, compileProgram)
+import Transform.Monomorphise.Module (monomorphise)
+import TypeSystem.CheckProgram       (inferProgram)
+import TypeSystem.InferModule        (inferModule)
 
 import           Control.Monad           (join)
 import           Data.ByteString         (ByteString)
@@ -151,6 +152,67 @@ main = defaultMain $ testGroup "interpreters"
             rejected "plus a b = a + b\ninc = plus 1\nmain = inc 41 1"
         ]
 
+    , testGroup "typeclasses"
+
+        [ testCase "a method resolves to its instance at each type" $
+            runsTo (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "class Size a"
+                , "    size : a -> Int"
+                , "instance Size Int"
+                , "    size n = n * 10"
+                , "instance Size a => Size (List a)"
+                , "    size xs = case xs of"
+                , "        Nil -> 0"
+                , "        Cons y ys -> size y + size ys"
+                , "total : Size a => List a -> Int"
+                , "total xs = size xs + 1"
+                , "twice x = size x + size x"
+                , "main = total (Cons (Cons 1 Nil) (Cons (Cons 2 (Cons 3 Nil)) Nil)) + twice 100"
+                ]) "2061"
+
+        , testCase "an instance with a context of two constraints" $
+            runsTo (C8.unlines
+                [ "Pair a b = Pair a b"
+                , "class Size a"
+                , "    size : a -> Int"
+                , "instance Size Int"
+                , "    size n = n"
+                , "instance (Size a, Size b) => Size (Pair a b)"
+                , "    size p = case p of"
+                , "        Pair x y -> size x + size y"
+                , "main = size (Pair 1 (Pair 2 3))"
+                ]) "6"
+
+        , testCase "a 0-parameter use of a method" $
+            runsTo "class Size a\n    size : a -> Int\ninstance Size Int\n    size n = n + 1\ng = size\nmain = g 41" "42"
+
+        , testCase "classes and instances across modules" $
+            runsWith (C8.unlines
+                [ "import Data.Sz"
+                , "import Data.Pair"
+                , "Box = Box Int"
+                , "instance Size Box"
+                , "    size b = 1000"
+                , "    tag x y = y"
+                , "main = sizeAll (Cons (Pair 1 (Cons 2 Nil)) Nil) + size (Box 0) + tag 3 4 + size 5"
+                ]) "1012"
+
+        , testCase "a generic function is specialised at an instance its user doesn't import" $
+            runsWith "import Mid\nmain = sizeOne 41" "41"
+
+        , testCase "polymorphic recursion through an imported instance is rejected" $
+            rejectedWith (C8.unlines
+                [ "import Data.Sz"
+                , "Nested a = N a"
+                , "instance Size a => Size (Nested a)"
+                , "    size n = case n of"
+                , "        N x -> size (Cons (N (Cons x Nil)) Nil)"
+                , "    tag x y = y"
+                , "main = size (N 1)"
+                ])
+        ]
+
     , testGroup "polymorphic recursion"
 
         [ testCase "at a larger type is rejected" $
@@ -206,6 +268,38 @@ fetch = \case
         [ "import Gen"
         , "b = apply (\\x. x) 0"
         ]
+    ModuleName ["Data", "Sz"] -> pure . Right $ C8.unlines
+        [ "export Size(..) List(..) sizeAll"
+        , "List a = Nil | Cons a (List a)"
+        , "class Size a"
+        , "    size : a -> Int"
+        , "    tag : a -> b -> b"
+        , "sizeInt n = n"
+        , "instance Size Int"
+        , "    size = sizeInt"
+        , "    tag x y = y"
+        , "instance Size a => Size (List a)"
+        , "    size xs = case xs of"
+        , "        Nil -> 0"
+        , "        Cons y ys -> size y + size ys"
+        , "    tag x y = y"
+        , "sizeAll : Size a => List a -> Int"
+        , "sizeAll xs = size xs"
+        ]
+    ModuleName ["Data", "Pair"] -> pure . Right $ C8.unlines
+        [ "import Data.Sz"
+        , "Pair a b = Pair a b"
+        , "instance (Size a, Size b) => Size (Pair a b)"
+        , "    size p = case p of"
+        , "        Pair x y -> size x + size y"
+        , "    tag x y = y"
+        ]
+    ModuleName ["Mid"] -> pure . Right $ C8.unlines
+        [ "import Data.Sz"
+        , "export sizeOne"
+        , "sizeOne : Size a => a -> Int"
+        , "sizeOne x = size (Cons x Nil)"
+        ]
     name -> libraryDir >>= \lib -> fromDisk [lib] name
 
 runsWith :: ByteString -> String -> Assertion
@@ -224,7 +318,7 @@ runsModuleTo :: [LoadedModule] -> String -> Assertion
 runsModuleTo mods expected = do
     check "core"               (join (bothCore both))
     check "anf"                (join (bothAnf both))
-    check "core, whole program" (inferModule md >>= runCore)
+    check "core, whole program" (inferModule md >>= monomorphise >>= runCore)
     check "anf, whole program"  (compile md >>= runAnf)
     where
     md   = foldMap lmModule mods
@@ -236,8 +330,13 @@ runsModuleTo mods expected = do
         Right v  -> (stage, renderValue v) @?= (stage, expected)
 
 rejected :: ByteString -> Assertion
-rejected src =
-    loadSource [] src >>= \case
+rejected src = loadSource [] src >>= rejectedLoaded
+
+rejectedWith :: ByteString -> Assertion
+rejectedWith src = loadWith fetch src >>= rejectedLoaded
+
+rejectedLoaded :: Either ByteString [LoadedModule] -> Assertion
+rejectedLoaded = \case
         Left err -> assertFailure [i|load error: #{err}|]
         Right mods -> do
             case inferProgram mods of

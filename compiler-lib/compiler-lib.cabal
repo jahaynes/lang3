@@ -53,6 +53,7 @@ library
                       TypeSystem.CallGraph
                       TypeSystem.CheckProgram
                       TypeSystem.Class
+                      TypeSystem.Classes
                       TypeSystem.Common
                       TypeSystem.ConstraintSolver
                       TypeSystem.InferExpression

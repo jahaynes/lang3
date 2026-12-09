@@ -90,7 +90,7 @@ emitsIn :: [(ByteString, ByteString)] -> ByteString -> ByteString -> [ByteString
 emitsIn mods src name expected = do
     cs <- checked mods src
     let only = [ c | c <- cs, cmName c == ModuleName [name] ]
-               <> [ c { cmTyped = Module [] [] [] } | c <- cs, cmName c /= ModuleName [name] ]
+               <> [ c { cmTyped = mempty } | c <- cs, cmName c /= ModuleName [name] ]
     md <- either (assertFailure . C8.unpack) pure (monomorphiseProgram only)
     names md @?= expected
 

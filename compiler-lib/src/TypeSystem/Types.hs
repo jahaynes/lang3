@@ -5,6 +5,7 @@ module TypeSystem.Types ( ArrowStyle (..)
                         , DCon (..)
                         , MType (..)
                         , Polytype (..)
+                        , Pred (..)
                         , Type (..)
                         , TypeLike (..)
                         , TypeView (..)
@@ -13,6 +14,7 @@ module TypeSystem.Types ( ArrowStyle (..)
                         , layoutTypeAt
                         , renderName
                         , renderType
+                        , splitTyCon
                         , tyArr
                         , typeBool
                         , typeInt
@@ -133,8 +135,22 @@ renderType = layoutType Tupled renderName
 renderName :: Show s => s -> String
 renderName = filter (/= '"') . show
 
+-- | A type's head constructor and its arguments: List a is (List, [a]).
+splitTyCon :: Type s -> Maybe (s, [Type s])
+splitTyCon = go []
+    where
+    go args = \case
+        TyCon c   -> Just (c, args)
+        TyApp f x -> go (x : args) f
+        _         -> Nothing
+
+-- | A class constraint: a class, and the type it constrains.
+data Pred s =
+    Pred !s !(Type s)
+        deriving (Eq, Ord, Show)
+
 data Polytype s =
-    Forall [s] (Type s)
+    Forall [s] [Pred s] (Type s)
         deriving (Eq, Show)
 
 -- | A data type declaration: its name, its type parameters, and its

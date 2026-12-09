@@ -37,7 +37,7 @@ tests = testGroup "Parse.Module"
 
     , testCase "a signature can name a qualified type" $
         typeSigsAre "f : M.Maybe Int -> Data.List.List a"
-            [TypeSig "f" (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")]
+            [TypeSig "f" [] (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")]
                                 (TyApp (TyCon "Data.List.List") (TyVar "a")))]
 
     , testCase "spaces around the dot don't make a qualified name" $
@@ -80,22 +80,47 @@ tests = testGroup "Parse.Module"
 
     , testCase "type signature" $
         typeSigsAre "f : Int"
-            [TypeSig "f" (TyCon "Int")]
+            [TypeSig "f" [] (TyCon "Int")]
 
     , testCase "arrow chain is one n-ary arrow" $
         typeSigsAre "f : Int -> List a -> Bool"
-            [TypeSig "f" (TyArr [TyCon "Int", TyApp (TyCon "List") (TyVar "a")] (TyCon "Bool"))]
+            [TypeSig "f" [] (TyArr [TyCon "Int", TyApp (TyCon "List") (TyVar "a")] (TyCon "Bool"))]
 
     , testCase "parenthesised arrow is curried" $
         typeSigsAre "f : a -> (b -> c)"
-            [TypeSig "f" (TyArr [TyVar "a"] (TyArr [TyVar "b"] (TyVar "c")))]
+            [TypeSig "f" [] (TyArr [TyVar "a"] (TyArr [TyVar "b"] (TyVar "c")))]
+
+    , testCase "a signature's context" $
+        typeSigsAre "f : Show a => a -> String"
+            [TypeSig "f" [Pred "Show" (TyVar "a")] (TyArr [TyVar "a"] (TyCon "String"))]
+
+    , testCase "a signature's context of several constraints" $
+        typeSigsAre "f : (Show a, Eq b) => a -> b"
+            [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (TyArr [TyVar "a"] (TyVar "b"))]
+
+    , testCase "a class, its methods' types ending at the next method" $
+        parsed "class Show a\n    show : a -> String\n    showList : List a -> String\nmain = 1" $ \pm -> do
+            getClasses pm @?=
+                [ClassDefn "Show" "a" [ ("show", TyArr [TyVar "a"] (TyCon "String"))
+                                      , ("showList", TyArr [TyApp (TyCon "List") (TyVar "a")] (TyCon "String")) ]]
+            getFunDefns pm @?= [Fun "main" (int 1)]
+
+    , testCase "an instance's methods are functions named for it" $
+        parsed "instance Show a => Show (List a)\n    show xs = 1\n    other = 2\nmain = 1" $ \pm -> do
+            getInstances pm @?=
+                [InstanceDefn [Pred "Show" (TyVar "a")] "Show" (TyApp (TyCon "List") (TyVar "a"))
+                              [("show", "Show$List$show"), ("other", "Show$List$other")]]
+            getFunDefns pm @?=
+                [ Fun "Show$List$show"  (Lam () ["xs"] (int 1))
+                , Fun "Show$List$other" (int 2)
+                , Fun "main"            (int 1) ]
 
     , testCase "mixed module" $
         case runModule "Maybe a = Nothing | Just a\nid : a -> a\nid x = x\nmain = id 1" of
             Left err -> assertFailure $ "parse error: " <> C8.unpack err
             Right pm -> do
                 getDataDefns pm @?= [DataDefn "Maybe" ["a"] [DCon "Nothing" [], DCon "Just" [TyVar "a"]]]
-                getTypeSigs  pm @?= [TypeSig "id" (TyArr [TyVar "a"] (TyVar "a"))]
+                getTypeSigs  pm @?= [TypeSig "id" [] (TyArr [TyVar "a"] (TyVar "a"))]
                 getFunDefns pm @?=
                     [ Fun "id"   (Lam () ["x"] (var "x"))
                     , Fun "main" (App () (var "id") [int 1])

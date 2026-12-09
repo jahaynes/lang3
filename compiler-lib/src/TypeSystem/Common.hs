@@ -6,6 +6,7 @@ module TypeSystem.Common ( GroupState (..)
                          , exprTypes
                          , freshTVar
                          , instantiate
+                         , instantiateQual
                          , mapExprType
                          , matchInstantiation
                          , numToVar
@@ -58,10 +59,15 @@ substituteType         s (TyArr ps r)    = TyArr (map (substituteType s) ps) (su
 substituteType         s (t1 `TyApp` t2) = substituteType s t1 `TyApp` substituteType s t2
 
 instantiate :: (Monad m, Ord s, IsString s) => Polytype s -> StateT GroupState m (Type s)
-instantiate (Forall as t) = do
+instantiate = fmap snd . instantiateQual
+
+-- | A fresh instance of a type scheme, and of its context.
+instantiateQual :: (Monad m, Ord s, IsString s) => Polytype s -> StateT GroupState m ([Pred s], Type s)
+instantiateQual (Forall as ps t) = do
     as' <- mapM (const freshTVar) as
     let s = Subst $ M.fromList $ zip as as'
-    pure $ substituteType s t
+    pure ( [ Pred c (substituteType s ct) | Pred c ct <- ps ]
+         , substituteType s t )
 
 typeVarsInOrder :: Ord s => Type s -> [s]
 typeVarsInOrder = nubOrd . go
@@ -78,8 +84,11 @@ canonicalNames vs = M.fromList (zip vs (map numToVar [0 ..]))
 renameTypeVars :: Ord s => Map s s -> Type s -> Type s
 renameTypeVars m = substituteType (Subst (M.map TyVar m))
 
-canonical :: (IsString s, Ord s) => Type s -> Polytype s
-canonical t = Forall (map (names M.!) vs) (renameTypeVars names t)
+-- | A type scheme with its type variables renamed a0, b0, ... in order of
+-- appearance in its type.
+canonical :: (IsString s, Ord s) => [Pred s] -> Type s -> Polytype s
+canonical ps t = Forall (map (names M.!) vs) [ Pred c (renameTypeVars names ct) | Pred c ct <- ps ]
+                        (renameTypeVars names t)
     where
     vs    = typeVarsInOrder t
     names = canonicalNames vs

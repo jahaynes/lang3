@@ -78,7 +78,7 @@ tests = testGroup "Monomorphise"
     ]
 
 parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule defs = Module [pair] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+parseModule defs = (\fs -> mempty { getDataDefns = [pair], getFunDefns = fs }) <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
 
 pair :: DataDefn ByteString
 pair = DataDefn "Pair" ["a", "b"] [DCon "Pair" [TyVar "a", TyVar "b"]]

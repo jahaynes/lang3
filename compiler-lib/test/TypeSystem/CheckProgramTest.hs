@@ -8,12 +8,13 @@ import TypeSystem.Class        (TypeOf (..))
 import TypeSystem.Common       (canonical)
 import TypeSystem.InferModule  (inferModule)
 import TypeSystem.Interface    (Interface (..))
+import TypeSystem.Classes      (renderPred)
 import TypeSystem.Types        (Polytype (..), Type (..), renderType)
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.List             (nub)
+import           Data.List             (intercalate, nub)
 import qualified Data.Map.Strict as M
 
 import Test.Tasty       (TestTree, testGroup)
@@ -89,6 +90,59 @@ tests = testGroup "CheckProgram"
             differentHash "export T(..)\nT = C" "export T\nT = C"
         ]
 
+    , testGroup "classes"
+
+        [ testCase "an exported function's scheme has its context" $
+            ifaceOf [("A", sizeModule <> "f x = size x + 1")] "A" >>= \i ->
+                render <$> M.lookup "A.f" (ifaceFunctions i) @?= Just "forall a0. A.Size a0 => a0 -> Int"
+
+        , testCase "a method's scheme has its class's constraint" $
+            ifaceOf [("A", sizeModule)] "A" >>= \i ->
+                render <$> M.lookup "A.size" (ifaceFunctions i) @?= Just "forall a0. A.Size a0 => a0 -> Int"
+
+        , testCase "C(..) exports a class's methods, C only the class" $ do
+            withMethods <- ifaceOf [("A", "export Size(..)\n" <> sizeModule)] "A"
+            without     <- ifaceOf [("A", "export Size\n" <> sizeModule)] "A"
+            (M.keys (ifaceFunctions withMethods), M.keys (ifaceFunctions without)) @?= (["A.size"], [])
+
+        , testCase "instances are visible through an import of an import" $
+            ifaceOf [("A", sizeModule), ("B", "import A\nf = 1")] "B" >>= \i ->
+                M.keys (ifaceInstances i) @?= [("A.Size", "A.List"), ("A.Size", "Int")]
+
+        , testCase "every visible instance method's arity is in the interface, point-free ones too" $
+            ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \i ->
+                ifaceArities i @?= M.fromList [ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ]
+
+        , testCase "a generic instance's methods, and what they reach, are in the generics" $
+            ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \i ->
+                M.keys (ifaceGenerics i) @?= ["A.Size$A.List$A.size"]
+
+        , testCase "the hash changes with an instance" $
+            differentHash "class C a\n    c : a -> Int\nT = T" "class C a\n    c : a -> Int\nT = T\ninstance C T\n    c t = 1"
+
+        , testCase "agrees with checking the whole program at once" $
+            agrees [("A", sizeModule)] "import A\ntotal xs = size (Cons xs Nil) + 1\nmain = total 3"
+
+        , testCase "an orphan instance is rejected" $
+            failsWith [("A", sizeModule), ("B", "T = T")]
+                      "import A\nimport B\ninstance Size T\n    size t = 1\nmain = 1"
+                      "orphan instance A.Size B.T"
+
+        , testCase "an instance in its type's module, of an imported class, is accepted" $
+            agrees [("A", sizeModule), ("B", "import A\nT = T\ninstance Size T\n    size t = 1")]
+                   "import A\nimport B\nmain = size T"
+
+        , testCase "polymorphic recursion through an imported instance is rejected" $
+            failsWith [("A", sizeModule)]
+                      (C8.unlines [ "import A"
+                                  , "Nested a = N a"
+                                  , "instance Size a => Size (Nested a)"
+                                  , "    size n = case n of"
+                                  , "        N x -> size (Cons (N (Cons x Nil)) Nil)"
+                                  , "main = 1" ])
+                      "polymorphic recursion is not supported"
+        ]
+
     , testGroup "errors"
 
         [ testCase "a use that doesn't fit an imported type, in the module using it" $
@@ -150,7 +204,7 @@ agrees mods src = do
     types separate @?= types whole
     where
     types :: Module (Expr (Type ByteString) ByteString) ByteString -> [(ByteString, String)]
-    types md = [ (n, render (canonical (typeOf e))) | Fun n e <- getFunDefns md ]
+    types md = [ (n, render (canonical [] (typeOf e))) | Fun n e <- getFunDefns md ]
 
 ifaceOf :: [(ByteString, ByteString)] -> ByteString -> IO Interface
 ifaceOf mods name = do
@@ -182,5 +236,26 @@ failsWith mods src needle = do
         Right _ -> assertFailure "expected an error"
 
 render :: Polytype ByteString -> String
-render (Forall [] t) = renderType t
-render (Forall vs t) = "forall " <> unwords (map C8.unpack vs) <> ". " <> renderType t
+render (Forall vs ps t) = quantified <> context <> renderType t
+    where
+    quantified | null vs   = ""
+               | otherwise = "forall " <> unwords (map C8.unpack vs) <> ". "
+    context = case ps of
+        []  -> ""
+        [p] -> renderPred p <> " => "
+        _   -> "(" <> intercalate ", " (map renderPred ps) <> ") => "
+
+-- | A class with a point-free instance for Int, and a generic one for List.
+sizeModule :: ByteString
+sizeModule = C8.unlines
+    [ "List a = Nil | Cons a (List a)"
+    , "class Size a"
+    , "    size : a -> Int"
+    , "sizeInt n = n"
+    , "instance Size Int"
+    , "    size = sizeInt"
+    , "instance Size a => Size (List a)"
+    , "    size xs = case xs of"
+    , "        Nil -> 0"
+    , "        Cons y ys -> size y + size ys"
+    ]

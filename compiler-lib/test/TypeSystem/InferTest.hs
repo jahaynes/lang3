@@ -6,6 +6,8 @@ import Loader                 (loadSource)
 import Parse.LexAndParse
 import Pipeline               (compileProgram)
 import Support                (withPrelude)
+import TypeSystem.CheckProgram (inferProgram)
+import TypeSystem.Classes     (renderPred)
 import TypeSystem.Class       (TypeOf (..))
 import TypeSystem.InferModule
 import TypeSystem.Types
@@ -13,6 +15,7 @@ import TypeSystem.Types
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.List             (isInfixOf)
+import qualified Data.Map.Strict as M
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -220,6 +223,71 @@ tests = testGroup "Infer"
     , testCase "pipeline runs on a typed module, with Core in scope" $
         compiles "id x = x\nmain = case id True of\n  True -> 1\n  False -> 2"
 
+    , testGroup "typeclasses"
+
+        [ testCase "an unsigned function's context is the constraints it uses" $
+            contextIs (classC <> "f x = c x + 1\nmain = 1") "Main.f" ["Main.C a0"]
+
+        , testCase "a constraint on a constructed type reduces through its instance" $
+            contextIs (classC <> "f x = c (Cons x Nil)\nmain = 1") "Main.f" ["Main.C a0"]
+
+        , testCase "a constraint at a type with an instance and no context goes" $
+            contextIs (classC <> "f x = c 1 + x\nmain = 1") "Main.f" []
+
+        , testCase "a constraint at a type with no instance is rejected" $
+            rejectsWith (classC <> "main = c \"s\"") "no instance for Main.C String"
+
+        , testCase "a constraint on a type variable the type doesn't mention is ambiguous" $
+            rejectsWith (classC <> "main = c Nil") "ambiguous constraint Main.C a0 in Main.main"
+
+        , testCase "a signature must provide the constraints its definition needs" $
+            rejectsWith (classC <> "f : a -> Int\nf x = c x\nmain = 1")
+                "Main.f needs Main.C a, which its type signature a -> Int doesn't provide"
+
+        , testCase "a signature's context provides them" $
+            compiles (classC <> "f : C a => a -> Int\nf x = c (Cons x Nil)\nmain = f 2")
+
+        , testCase "a signature's context only constrains its type's variables" $
+            rejectsWith (classC <> "f : C Int => Int\nf = 1\nmain = 1") "can only constrain type variables"
+
+        , testCase "a method's type must mention its class's variable" $
+            rejectsWith "class D a\n    d : Int\nmain = 1" "doesn't mention class Main.D's type variable a"
+
+        , testCase "an instance's head is a constructor applied to distinct variables" $
+            rejectsWith (classC <> "Pair a b = Pair a b\ninstance C (Pair a a)\n    c p = 1\nmain = 1")
+                "must be a type constructor applied to distinct type variables"
+
+        , testCase "an instance's context only constrains its head's variables" $
+            rejectsWith (classC <> "Box a = Box a\ninstance C Int => C (Box a)\n    c b = 1\nmain = 1")
+                "can only constrain its type variables"
+
+        , testCase "an instance must define each method" $
+            rejectsWith "class D a\n    d : a -> Int\n    e : a -> Int\ninstance D Int\n    d n = n\nmain = 1"
+                "instance Main.D Int doesn't define method Main.e"
+
+        , testCase "an instance can only define its class's methods" $
+            rejectsWith (classC <> "Box a = Box a\ninstance C (Box a)\n    c b = 1\n    other b = 2\nmain = 1")
+                "Main.other is not a method of class Main.C"
+
+        , testCase "an instance is unique" $
+            rejectsWith (classC <> "instance C String\n    c s = 1\ninstance C String\n    c s = 2\nmain = 1")
+                "duplicate instance Main.C String"
+
+        , testCase "an instance method takes no more parameters than its type" $
+            rejectsWith (classC <> "instance C String\n    c s t = 1\nmain = 1") "arity mismatch"
+
+        , testCase "polymorphic recursion through instances is rejected" $
+            rejectsWith (classC <> nested "        N x -> c (Cons (N (Cons x Nil)) Nil)")
+                "instance Main.C (Main.Nested a) needs Main.C (Main.Nested (Main.List a0))"
+
+        , testCase "polymorphic recursion through a constrained function and instances is rejected" $
+            rejectsWith (classC <> nested "        N x -> g x" <> "g : C a => a -> Int\ng x = c (Cons (N (Cons x Nil)) Nil)\n")
+                "polymorphic recursion is not supported"
+
+        , testCase "an instance that only recurses at its own type is accepted" $
+            compiles (classC <> nested "        N x -> c x")
+        ]
+
     , testGroup "polymorphic recursion"
 
         [ testCase "a signed function calling itself at a larger type is rejected, though unused" $
@@ -289,6 +357,36 @@ compiles src =
             Left err -> assertFailure (C8.unpack err)
             Right _  -> pure ()
 
+-- | A class C with instances for Int and List.
+classC :: ByteString
+classC = C8.unlines
+    [ "List a = Nil | Cons a (List a)"
+    , "class C a"
+    , "    c : a -> Int"
+    , "instance C Int"
+    , "    c n = n"
+    , "instance C a => C (List a)"
+    , "    c xs = case xs of"
+    , "        Nil -> 0"
+    , "        Cons y ys -> c y + c ys"
+    ]
+
+-- | An instance of C for Nested, with the given alternative, and a main.
+nested :: ByteString -> ByteString
+nested alt = C8.unlines
+    [ "Nested a = N a"
+    , "instance C a => C (Nested a)"
+    , "    c n = case n of"
+    , alt
+    , "main = 1"
+    ]
+
+contextIs :: ByteString -> ByteString -> [String] -> Assertion
+contextIs src name expected =
+    fmap (>>= inferProgram) (loadSource [] src) >>= \case
+        Left err -> assertFailure (C8.unpack err)
+        Right md -> map renderPred (M.findWithDefault [] name (getContexts md)) @?= expected
+
 rejectsWith :: ByteString -> String -> Assertion
 rejectsWith src msg =
     fmap (>>= compileProgram) (loadSource [] src) >>= \case
@@ -302,7 +400,7 @@ listDefn = DataDefn "List" ["a"]
     , DCon "Cons" [TyVar "a", TyApp (TyCon "List") (TyVar "a")] ]
 
 parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)
-parseModule defs = Module [] [] <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
+parseModule defs = (\fs -> mempty { getFunDefns = fs }) <$> traverse (\(n, src) -> Fun n <$> runUntypedExpr src) defs
 
 -- | Infers a module after merging Core into it.
 infer :: Module (Expr () ByteString) ByteString
@@ -321,7 +419,7 @@ typesTo defs expected =
 
 typesModuleTo :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> [(ByteString, String)] -> Assertion
 typesModuleTo dataDefns defs expected =
-    infer (Module dataDefns [] [ Fun n e | (n, e) <- defs ]) >>= \case
+    infer (mempty { getDataDefns = dataDefns, getFunDefns = [ Fun n e | (n, e) <- defs ] }) >>= \case
         Left err -> assertFailure $ "type error: " <> C8.unpack err
         Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
 
@@ -339,7 +437,7 @@ failsWith defs msg =
 
 failsModuleWith :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> String -> Assertion
 failsModuleWith dataDefns defs msg =
-    infer (Module dataDefns [] [ Fun n e | (n, e) <- defs ]) >>= \case
+    infer (mempty { getDataDefns = dataDefns, getFunDefns = [ Fun n e | (n, e) <- defs ] }) >>= \case
         Left err | msg `isInfixOf` C8.unpack err -> pure ()
                  | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
         Right md -> assertFailure $ "expected a type error, got: "
