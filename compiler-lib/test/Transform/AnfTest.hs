@@ -10,6 +10,7 @@ import Transform.Hoist
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Functor.Identity   (Identity (..))
+import           Data.List.NonEmpty      (NonEmpty (..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -140,12 +141,16 @@ tests = testGroup "Anf"
 
     , testCase "constructor fields are let-bound" $
         normsExprTo
-            (DataCon () "Cons" [App () (eVar "g") [eVar "x"], DataCon () "Nil" []])
+            (DataCon () "Cons" [App () (eVar "g") [eVar "x"], eVar "xs"])
             [ fun "main" [] []
                 (nlet "anf_0" (capp (var "g") [var "x"])
-                    (nlet "anf_1" (cdataCon "Nil" [])
-                        (cdataCon "Cons" [var "anf_0", var "anf_1"])))
+                    (cdataCon "Cons" (var "anf_0" :| [var "xs"])))
             ]
+
+    , testCase "nullary constructor is an atom" $
+        normsExprTo
+            (DataCon () "Cons" [Term (LitInt 1), DataCon () "Nil" []])
+            [ fun "main" [] [] (cdataCon "Cons" (int 1 :| [con "Nil"])) ]
 
     , testCase "complex scrutinee is let-bound" $
         normsExprTo
@@ -185,7 +190,7 @@ tests = testGroup "Anf"
             [ fun "main" [] []
                 (ccase (var "a")
                     [ (PDataCon "True"  [], atom (var "b"))
-                    , (PDataCon "False" [], cdataCon "False" []) ])
+                    , (PDataCon "False" [], atom (con "False")) ])
             ]
 
     , testCase "|| short-circuits into a case" $
@@ -193,7 +198,7 @@ tests = testGroup "Anf"
             (BinOp () Or (eVar "a") (eVar "b"))
             [ fun "main" [] []
                 (ccase (var "a")
-                    [ (PDataCon "True"  [], cdataCon "True" [])
+                    [ (PDataCon "True"  [], atom (con "True"))
                     , (PDataCon "False" [], atom (var "b")) ])
             ]
 
@@ -204,7 +209,7 @@ tests = testGroup "Anf"
                 (nlet "anf_0" (capp (var "f") [var "x"])
                     (ccase (var "anf_0")
                         [ (PDataCon "True"  [], capp (var "g") [var "y"])
-                        , (PDataCon "False" [], cdataCon "False" []) ]))
+                        , (PDataCon "False" [], atom (con "False")) ]))
             ]
 
     , testCase "binop operands are let-bound left to right" $
@@ -257,7 +262,7 @@ tests = testGroup "Anf"
         normsExprTo
             (Let [((), "xs", DataCon () "Cons" [Term (LitInt 1), eVar "xs"])] (eVar "xs"))
             [ fun "main" [] []
-                (nletRec [("xs", cdataCon "Cons" [int 1, var "xs"])] (atom (var "xs")))
+                (nletRec [("xs", cdataCon "Cons" (int 1 :| [var "xs"]))] (atom (var "xs")))
             ]
 
     , testCase "a pattern-bound name doesn't make a let recursive" $
@@ -300,16 +305,19 @@ eVar = Term . Var ()
 fun :: ByteString -> [ByteString] -> [ByteString] -> NExpr () ByteString -> NFun () ByteString
 fun name env = NFun name () (S.fromList env)
 
-var :: ByteString -> Term () ByteString
-var = Var ()
+var :: ByteString -> Atom () ByteString
+var = ATerm . Var ()
 
-int :: Int -> Term () ByteString
-int = LitInt
+int :: Int -> Atom () ByteString
+int = ATerm . LitInt
 
-atom :: Term () ByteString -> NExpr () ByteString
+con :: ByteString -> Atom () ByteString
+con = ACon ()
+
+atom :: Atom () ByteString -> NExpr () ByteString
 atom = AExpr
 
-capp :: Term () ByteString -> [Term () ByteString] -> NExpr () ByteString
+capp :: Atom () ByteString -> [Atom () ByteString] -> NExpr () ByteString
 capp f = CExpr . CApp () f
 
 cmkClo :: [ByteString] -> ByteString -> NExpr () ByteString
@@ -318,13 +326,13 @@ cmkClo env = cmkCloAs [(v, v) | v <- env]
 cmkCloAs :: [(ByteString, ByteString)] -> ByteString -> NExpr () ByteString
 cmkCloAs env = CExpr . CMkClo () (M.fromList env)
 
-cbinOp :: Op -> Term () ByteString -> Term () ByteString -> NExpr () ByteString
+cbinOp :: Op -> Atom () ByteString -> Atom () ByteString -> NExpr () ByteString
 cbinOp op a = CExpr . CBinOp () op a
 
-cdataCon :: ByteString -> [Term () ByteString] -> NExpr () ByteString
+cdataCon :: ByteString -> NonEmpty (Atom () ByteString) -> NExpr () ByteString
 cdataCon c = CExpr . CDataCon () c
 
-ccase :: Term () ByteString -> [(Pattern ByteString, NExpr () ByteString)] -> NExpr () ByteString
+ccase :: Atom () ByteString -> [(Pattern ByteString, NExpr () ByteString)] -> NExpr () ByteString
 ccase scrut = CExpr . CCase () scrut
 
 nlet :: ByteString -> NExpr () ByteString -> NExpr () ByteString -> NExpr () ByteString

@@ -6,12 +6,13 @@ module Pretty.Anf ( buildNModule
 
 import Core.Expression   (Term (..))
 import Pretty.Expression (buildOp, buildPattern, buildTerm)
-import Transform.Anf     (CExpr (..), NExpr (..), NFun (..), NModule (..))
+import Transform.Anf     (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types  (ArrowStyle (..), MType, layoutType)
 
 import           Data.ByteString         (ByteString)
 import           Data.ByteString.Builder (Builder)
 import qualified Data.ByteString.Builder as B
+import           Data.Foldable           (toList)
 import           Data.List               (intersperse)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -42,7 +43,7 @@ buildNExprAt i0 toBS ty = expr i0
     expr i = \case
 
         AExpr a ->
-            term a
+            atom a
 
         CExpr c ->
             cexpr i c
@@ -68,28 +69,30 @@ buildNExprAt i0 toBS ty = expr i0
 
     cexpr i = \case
 
-        CApp _ f []  -> term f <> " ()"
-        CApp _ f xs  -> unwordsB (map term (f : xs))
+        CApp _ f []  -> atom f <> " ()"
+        CApp _ f xs  -> unwordsB (map atom (f : xs))
 
         CMkClo _ env f ->
             unwordsB ["mkclo", name f, captures toBS env]
 
         CDataCon _ c xs ->
-            unwordsB (name c : map term xs)
+            unwordsB (name c : map atom (toList xs))
 
         CCase _ scrut alts ->
-            mconcat $ ["case ", term scrut, " of"]
+            mconcat $ ["case ", atom scrut, " of"]
                    <> map (alt (i + 2)) alts
 
         CBinOp _ op a b ->
-            unwordsB [term a, buildOp op, term b]
+            unwordsB [atom a, buildOp op, atom b]
 
     alt i (p, body) =
         mconcat [ nl i, buildPattern toBS p, " ->", hanging i body ]
 
     -- Atoms appear as arguments, so a negative literal is parenthesised.
-    term t@(LitInt n) | n < 0 = "(" <> buildTerm toBS t <> ")"
-    term t                    = buildTerm toBS t
+    atom = \case
+        ATerm t@(LitInt n) | n < 0 -> "(" <> buildTerm toBS t <> ")"
+        ATerm t                    -> buildTerm toBS t
+        ACon _ c                   -> name c
 
     name = B.byteString . toBS
 

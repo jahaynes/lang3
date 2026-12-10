@@ -2,7 +2,7 @@ module LinkTest ( tests ) where
 
 import Core.Expression (Pattern (..), Term (..))
 import Link            (link, references)
-import Transform.Anf   (CExpr (..), NExpr (..), NFun (..), NModule (..))
+import Transform.Anf   (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
@@ -40,10 +40,13 @@ tests = testGroup "Link"
         references (NFun "f" () (S.fromList ["c"]) ["p"]
             (NLet () "l" (var "p")
                 (NLetRec [((), "r", var "r")]
-                    (CExpr (CCase () (Var () "c")
-                        [ (PDataCon "Just" [PVar "v"], CExpr (CApp () (Var () "g") [Var () "v", Var () "l"]))
+                    (CExpr (CCase () (ATerm (Var () "c"))
+                        [ (PDataCon "Just" [PVar "v"], CExpr (CApp () (ATerm (Var () "g")) [ATerm (Var () "v"), ATerm (Var () "l")]))
                         , (PWild, CExpr (CMkClo () (M.fromList [("x", "r")]) "f$0")) ])))))
             @?= S.fromList ["g", "f$0"]
+
+    , testCase "a nullary constructor isn't a reference" $
+        references (main_ (AExpr (ACon () "Nil"))) @?= S.empty
     ]
 
 type F = NFun () ByteString
@@ -55,13 +58,13 @@ main_ :: NExpr () ByteString -> F
 main_ = fun "Main.main" []
 
 var :: ByteString -> NExpr () ByteString
-var = AExpr . Var ()
+var = AExpr . ATerm . Var ()
 
 int :: Integer -> NExpr () ByteString
-int = AExpr . LitInt . fromInteger
+int = AExpr . ATerm . LitInt . fromInteger
 
 call :: ByteString -> NExpr () ByteString
-call f = CExpr (CApp () (Var () f) [])
+call f = CExpr (CApp () (ATerm (Var () f)) [])
 
 linksTo :: [[F]] -> [ByteString] -> Assertion
 linksTo ms expected =

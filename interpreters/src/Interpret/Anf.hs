@@ -4,12 +4,13 @@ module Interpret.Anf ( runAnf
 import Core.Expression  (Term (..))
 import Core.Module      (entryPoint)
 import Interpret.Common
-import Transform.Anf    (CExpr (..), NExpr (..), NFun (..), NModule (..))
+import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (renderName)
 
 import           Data.Map.Lazy           (Map)
 import qualified Data.Map.Lazy as M
 import qualified Data.Set as S
+import           Data.Foldable           (toList)
 import           Data.List               (intercalate)
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
@@ -63,7 +64,7 @@ evalC :: (Ord s, IsString s, Show s)
       => Funs t s -> Env s -> CExpr t s -> Eval s (Value s)
 evalC funs env = \case
 
-    CApp _ (Var _ f) xs | Just fun <- global f -> do
+    CApp _ (ATerm (Var _ f)) xs | Just fun <- global f -> do
         xs' <- traverse (atom funs env) xs
         call funs fun M.empty xs'
 
@@ -80,7 +81,7 @@ evalC funs env = \case
                 pure (closure funs fun captured)
 
     CDataCon _ c xs ->
-        VData c <$> traverse (atom funs env) xs
+        VData c . toList <$> traverse (atom funs env) xs
 
     CCase _ scrut alts -> do
         v            <- atom funs env scrut
@@ -98,8 +99,16 @@ evalC funs env = \case
         | otherwise      = M.lookup f funs
 
 atom :: (Ord s, IsString s, Show s)
-     => Funs t s -> Env s -> Term t s -> Eval s (Value s)
+     => Funs t s -> Env s -> Atom t s -> Eval s (Value s)
 atom funs env = \case
+
+    ACon _ c -> pure (VData c [])
+
+    ATerm t -> term funs env t
+
+term :: (Ord s, IsString s, Show s)
+     => Funs t s -> Env s -> Term t s -> Eval s (Value s)
+term funs env = \case
 
     LitInt n    -> pure (VInt n)
     LitString s -> pure (VString s)

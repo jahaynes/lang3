@@ -7,6 +7,7 @@ import TypeSystem.Types (MType (..))
 
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.List.NonEmpty      (NonEmpty (..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 
@@ -25,8 +26,8 @@ tests = testGroup "Pretty.Anf"
 
     , testCase "lets are annotated and chained" $
         printsAs [ fun "main" int
-                       (NLet (arr [int] int) "add3" (CExpr (CApp (arr [int] int) (var "adder") [LitInt 3]))
-                           (NLet int "anf_0" (CExpr (CApp int (var "add3") [LitInt (-1)]))
+                       (NLet (arr [int] int) "add3" (CExpr (CApp (arr [int] int) (var "adder") [lit 3]))
+                           (NLet int "anf_0" (CExpr (CApp int (var "add3") [lit (-1)]))
                                (AExpr (var "anf_0")))) ]
             [ "main : Int"
             , "main ="
@@ -37,12 +38,12 @@ tests = testGroup "Pretty.Anf"
     , testCase "closures, constructors and nullary calls" $
         printsAs [ fun "main" int
                        (NLet (arr [int, int] int) "c" (CExpr (CMkClo int (M.fromList [("a", "a"), ("b", "anf_3")]) "ll_1"))
-                           (NLet list "xs" (CExpr (CDataCon list "Cons" [LitInt 1, var "nil"]))
+                           (NLet list "xs" (CExpr (CDataCon list "Cons" (lit 1 :| [ACon list "Nil"])))
                                (CExpr (CApp int (var "g") [])))) ]
             [ "main : Int"
             , "main ="
             , "  let c : (Int, Int) -> Int = mkclo ll_1 {a, b = anf_3} in"
-            , "  let xs : List Int = Cons 1 nil in"
+            , "  let xs : List Int = Cons 1 Nil in"
             , "  g ()" ]
 
     , testCase "multi-line let rhs and case alternatives hang" $
@@ -51,8 +52,8 @@ tests = testGroup "Pretty.Anf"
                            (CExpr (CCase int (var "x")
                                [ (PDataCon "Cons" [PVar "y", PWild], AExpr (var "y"))
                                , (PWild,
-                                     NLet int "z" (CExpr (CApp int (var "f") [LitInt 0]))
-                                         (CExpr (CBinOp int Times (var "z") (LitInt 2))))
+                                     NLet int "z" (CExpr (CApp int (var "f") [lit 0]))
+                                         (CExpr (CBinOp int Times (var "z") (lit 2))))
                                ]))
                            (AExpr (var "anf_0"))) ]
             [ "main : Int"
@@ -70,7 +71,7 @@ tests = testGroup "Pretty.Anf"
         printsAs [ fun "main" int
                        (NLetRec [ (arr [int] int, "ev", CExpr (CApp bool (var "od") [var "n"]))
                                 , (arr [int] int, "od", CExpr (CApp bool (var "ev") [var "n"])) ]
-                           (CExpr (CApp bool (var "ev") [LitInt 4]))) ]
+                           (CExpr (CApp bool (var "ev") [lit 4]))) ]
             [ "main : Int"
             , "main ="
             , "  letrec"
@@ -80,7 +81,7 @@ tests = testGroup "Pretty.Anf"
             , "  ev 4" ]
 
     , testCase "functions are separated by a blank line" $
-        printsAs [ fun "a" int (AExpr (LitInt 1)), fun "b" int (AExpr (LitInt 2)) ]
+        printsAs [ fun "a" int (AExpr (lit 1)), fun "b" int (AExpr (lit 2)) ]
             [ "a : Int", "a =", "  1", "", "b : Int", "b =", "  2" ]
     ]
 
@@ -91,8 +92,11 @@ printsAs fs expected =
 fun :: ByteString -> MType ByteString -> NExpr (MType ByteString) ByteString -> NFun (MType ByteString) ByteString
 fun n t = NFun n t S.empty []
 
-var :: ByteString -> Term (MType ByteString) ByteString
-var = Var int
+var :: ByteString -> Atom (MType ByteString) ByteString
+var = ATerm . Var int
+
+lit :: Int -> Atom (MType ByteString) ByteString
+lit = ATerm . LitInt
 
 int, bool, list :: MType ByteString
 int  = MTyCon "Int"

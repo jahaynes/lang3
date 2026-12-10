@@ -5,7 +5,7 @@ module Link ( link
 
 import Core.Expression  (Term (..), patternVars)
 import Core.Module      (entryPoint)
-import Transform.Anf    (CExpr (..), NExpr (..), NFun (..), NModule (..))
+import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (renderName)
 
 import           Control.Monad           (foldM)
@@ -43,7 +43,7 @@ references :: Ord s => NFun t s -> Set s
 references (NFun _ _ fvs ps body) = go (fvs <> S.fromList ps) body
     where
     go bound = \case
-        AExpr t         -> term bound t
+        AExpr a         -> atom bound a
         CExpr c         -> cexpr bound c
         NLet _ n rhs b  -> go bound rhs <> go (S.insert n bound) b
         NLetRec bs b    ->
@@ -51,14 +51,14 @@ references (NFun _ _ fvs ps body) = go (fvs <> S.fromList ps) body
             in foldMap (\(_, _, e) -> go bound' e) bs <> go bound' b
 
     cexpr bound = \case
-        CApp _ f xs     -> foldMap (term bound) (f : xs)
-        CMkClo _ env f  -> S.insert f (foldMap (\v -> term bound (Var () v)) (M.elems env))
-        CDataCon _ _ xs -> foldMap (term bound) xs
-        CCase _ s alts  -> term bound s
+        CApp _ f xs     -> foldMap (atom bound) (f : xs)
+        CMkClo _ env f  -> S.insert f (foldMap (\v -> atom bound (ATerm (Var () v))) (M.elems env))
+        CDataCon _ _ xs -> foldMap (atom bound) xs
+        CCase _ s alts  -> atom bound s
                         <> foldMap (\(p, e) -> go (bound <> S.fromList (patternVars p)) e) alts
-        CBinOp _ _ a b  -> term bound a <> term bound b
+        CBinOp _ _ a b  -> atom bound a <> atom bound b
 
-    term :: Ord s => Set s -> Term t s -> Set s
-    term bound = \case
-        Var _ v | v `S.notMember` bound -> S.singleton v
-        _                               -> mempty
+    atom :: Ord s => Set s -> Atom t s -> Set s
+    atom bound = \case
+        ATerm (Var _ v) | v `S.notMember` bound -> S.singleton v
+        _                                       -> mempty

@@ -1,4 +1,5 @@
-module Transform.Anf ( CExpr (..)
+module Transform.Anf ( Atom (..)
+                     , CExpr (..)
                      , NExpr (..)
                      , NFun (..)
                      , NModule (..)
@@ -10,6 +11,7 @@ import Transform.Hoist (HExpr (..), HFun (..), HModule (..))
 import Transform.Names (numbered, renamed, withRenames)
 
 import           Control.Monad.Trans.RWS.Strict (RWST, ask, evalRWST, get, gets, local, modify, put)
+import           Data.List.NonEmpty             (NonEmpty (..))
 import           Data.Map.Strict                (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                       (Set)
@@ -24,19 +26,24 @@ data NFun t s =
     NFun !s !t !(Set s) ![s] !(NExpr t s)
         deriving (Eq, Show)
 
+data Atom t s
+    = ATerm !(Term t s)
+    | ACon !t !s
+        deriving (Eq, Show)
+
 data NExpr t s
-    = AExpr !(Term t s)
+    = AExpr !(Atom t s)
     | CExpr !(CExpr t s)
     | NLet !t !s !(NExpr t s) !(NExpr t s)
     | NLetRec ![(t, s, NExpr t s)] !(NExpr t s)
         deriving (Eq, Show)
 
 data CExpr t s
-    = CApp !t !(Term t s) ![Term t s]
+    = CApp !t !(Atom t s) ![Atom t s]
     | CMkClo !t !(Map s s) !s
-    | CDataCon !t !s ![Term t s]
-    | CCase !t !(Term t s) ![(Pattern s, NExpr t s)]
-    | CBinOp !t !Op !(Term t s) !(Term t s)
+    | CDataCon !t !s !(NonEmpty (Atom t s))
+    | CCase !t !(Atom t s) ![(Pattern s, NExpr t s)]
+    | CBinOp !t !Op !(Atom t s) !(Atom t s)
         deriving (Eq, Show)
 
 data NState s =
@@ -72,10 +79,10 @@ asAnfExpr expr k =
 
         HTerm (Var ty v) -> do
             v' <- renamed v
-            k (Atomic $ Var ty v')
+            k (Atomic . ATerm $ Var ty v')
 
         HTerm t ->
-            k (Atomic t)
+            k (Atomic (ATerm t))
 
         HApp ty f xs ->
             asAtomicExpr f $ \f' ->
@@ -91,9 +98,13 @@ asAnfExpr expr k =
             let k' v = local (const outer) (k v)
             asLet bs body k'
 
-        HDataCon ty c xs ->
-            asAtomicExprs xs $ \xs' ->
-                k (Complex $ CDataCon ty c xs')
+        HDataCon ty c [] ->
+            k (Atomic (ACon ty c))
+
+        HDataCon ty c (x:xs) ->
+            asAtomicExpr x $ \x' ->
+                asAtomicExprs xs $ \xs' ->
+                    k (Complex $ CDataCon ty c (x' :| xs'))
 
         HCase ty scrut alts ->
             asAtomicExpr scrut $ \scrut' -> do
@@ -159,7 +170,7 @@ asLet bs body k
 
 asAtomicExpr :: (Monad m, Ord s, IsString s)
              => HExpr t s
-             -> (Term t s -> Anf s m (NExpr t s))
+             -> (Atom t s -> Anf s m (NExpr t s))
              -> Anf s m (NExpr t s)
 asAtomicExpr expr k =
     asAnfExpr expr $ \case
@@ -167,11 +178,11 @@ asAtomicExpr expr k =
         Complex c -> do
             s <- fresh
             let ty = cType c
-            NLet ty s (CExpr c) <$> k (Var ty s)
+            NLet ty s (CExpr c) <$> k (ATerm (Var ty s))
 
 asAtomicExprs :: (Monad m, Ord s, IsString s)
               => [HExpr t s]
-              -> ([Term t s] -> Anf s m (NExpr t s))
+              -> ([Atom t s] -> Anf s m (NExpr t s))
               -> Anf s m (NExpr t s)
 asAtomicExprs [] k = k []
 asAtomicExprs (e:es) k =
@@ -194,7 +205,7 @@ fresh = do
     pure s
 
 data Value t s
-    = Atomic  !(Term t s)
+    = Atomic  !(Atom t s)
     | Complex !(CExpr t s)
 
 valueExpr :: Value t s -> NExpr t s
