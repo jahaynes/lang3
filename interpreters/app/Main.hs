@@ -1,14 +1,14 @@
 module Main (main) where
 
 import Interpret.Both            (Both (..), runBoth)
-import Interpret.Common          (Value, renderValue)
+import Interpret.Common          (Value (..), renderValue)
 import Loader                    (loadFile)
 
 import           Control.Monad           (join)
 import           Data.ByteString         (ByteString)
 import           Data.String.Interpolate (i)
 import           System.Environment      (getArgs)
-import           System.Exit             (exitFailure)
+import           System.Exit             (ExitCode (..), exitFailure, exitWith)
 import           System.IO               (hPutStrLn, stderr)
 
 main :: IO ()
@@ -23,9 +23,10 @@ main = getArgs >>= parseArgs [] >>= \case
         putStrLn [i|core: #{showResult core}|]
         putStrLn [i|anf:  #{showResult anf}|]
 
-        if fmap renderValue core == fmap renderValue anf
-            then pure ()
-            else hPutStrLn stderr "interpreters disagree" >> exitFailure
+        case (core, anf) of
+            (Right (VInt code), Right (VInt code')) | code == code' -> exitWith (exitCode code)
+            _ | fmap renderValue core == fmap renderValue anf -> exitFailure
+              | otherwise -> hPutStrLn stderr "interpreters disagree" >> exitFailure
 
     Nothing -> hPutStrLn stderr "usage: interpret [-I DIR]... FILE" >> exitFailure
 
@@ -35,6 +36,9 @@ main = getArgs >>= parseArgs [] >>= \case
         "-I" : dir : rest -> parseArgs (roots <> [dir]) rest
         [path]            -> pure (Just (roots, path))
         _                 -> pure Nothing
+
+    exitCode 0 = ExitSuccess
+    exitCode n = ExitFailure n
 
     showResult :: Either ByteString (Value ByteString) -> String
     showResult = either (\e -> [i|error: #{e}|]) renderValue

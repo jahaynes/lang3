@@ -23,10 +23,10 @@ tests :: TestTree
 tests = testGroup "Infer"
 
     [ testCase "integer literal" $
-        typesTo [("main", "1")] [("main", "Int")]
+        typesTo [("it", "1")] [("it", "Int")]
 
     , testCase "string literal" $
-        typesTo [("main", "\"hi\"")] [("main", "String")]
+        typesTo [("it", "\"hi\"")] [("it", "String")]
 
     , testCase "identity is polymorphic" $
         typesTo [("id", "\\x. x")] [("id", "a0 -> a0")]
@@ -35,35 +35,35 @@ tests = testGroup "Infer"
         typesTo [("k", "\\x y. x")] [("k", "(a0, b0) -> a0")]
 
     , testCase "top-level functions are instantiated at each use" $
-        typesTo [ ("id", "\\x. x"), ("k", "\\x y. x"), ("main", "k (id 1) (id True)") ]
-                [ ("id", "a0 -> a0"), ("k", "(a0, b0) -> a0"), ("main", "Int") ]
+        typesTo [ ("id", "\\x. x"), ("k", "\\x y. x"), ("it", "k (id 1) (id True)") ]
+                [ ("id", "a0 -> a0"), ("k", "(a0, b0) -> a0"), ("it", "Int") ]
 
     , testCase "partial application gives an arrow over the rest" $
-        typesTo [ ("k", "\\x y. x"), ("main", "k 1") ]
-                [ ("k", "(a0, b0) -> a0"), ("main", "a0 -> Int") ]
+        typesTo [ ("k", "\\x y. x"), ("it", "k 1") ]
+                [ ("k", "(a0, b0) -> a0"), ("it", "a0 -> Int") ]
 
     , testCase "a function's arity is part of its type" $
-        typesTo [("main", "let apply = \\f. f 1 2 in apply (\\a b. a)")] [("main", "Int")]
+        typesTo [("it", "let apply = \\f. f 1 2 in apply (\\a b. a)")] [("it", "Int")]
 
     , testCase "let-bound recursive function" $
-        typesTo [("main", "let f x = f x in f 1")] [("main", "a0")]
+        typesTo [("it", "let f x = f x in f 1")] [("it", "a0")]
 
     , testCase "mutually recursive top-level functions" $
-        typesTo [ ("ping", "\\n. pong n"), ("pong", "\\n. ping n"), ("main", "ping 1") ]
-                [ ("ping", "a0 -> b0"), ("pong", "a0 -> b0"), ("main", "a0") ]
+        typesTo [ ("ping", "\\n. pong n"), ("pong", "\\n. ping n"), ("it", "ping 1") ]
+                [ ("ping", "a0 -> b0"), ("pong", "a0 -> b0"), ("it", "a0") ]
 
     , testCase "a function may refer to one defined after it" $
-        typesTo [ ("main", "id 1"), ("id", "\\x. x") ]
-                [ ("main", "Int"), ("id", "a0 -> a0") ]
+        typesTo [ ("it", "id 1"), ("id", "\\x. x") ]
+                [ ("it", "Int"), ("id", "a0 -> a0") ]
 
     , testCase "three-way mutual recursion, used from outside the cycle" $
-        typesTo [ ("main", "a 1")
+        typesTo [ ("it", "a 1")
                 , ("a", "\\n. b n")
                 , ("b", "\\n. c n")
                 , ("c", "\\n. a n")
                 , ("id", "\\x. x")
                 , ("d", "\\n. id (a n)") ]
-                [ ("main", "a0"), ("a", "a0 -> b0"), ("b", "a0 -> b0"), ("c", "a0 -> b0")
+                [ ("it", "a0"), ("a", "a0 -> b0"), ("b", "a0 -> b0"), ("c", "a0 -> b0")
                 , ("id", "a0 -> a0"), ("d", "a0 -> b0") ]
 
     , testCase "two cycles, one depending on the other" $
@@ -74,118 +74,118 @@ tests = testGroup "Infer"
 
     , testCase "data constructors and case" $
         typesModuleTo [listDefn]
-            [ ("main", eCase (DataCon () "Cons" [int 1, DataCon () "Nil" []])
+            [ ("it", eCase (DataCon () "Cons" [int 1, DataCon () "Nil" []])
                          [ (PDataCon "Cons" [PVar "x", PWild], eVar "x")
                          , (PDataCon "Nil" [], int 0) ]) ]
-            [ ("main", "Int") ]
+            [ ("it", "Int") ]
 
     , testCase "nullary constructor is polymorphic" $
-        typesModuleTo [listDefn] [("main", DataCon () "Nil" [])] [("main", "List a0")]
+        typesModuleTo [listDefn] [("it", DataCon () "Nil" [])] [("it", "List a0")]
 
     , testCase "every node is annotated" $
-        annotatesTo [("id", "\\x. x"), ("main", "id 1")] "main" $
+        annotatesTo [("id", "\\x. x"), ("it", "id 1")] "it" $
             App typeInt (Term (Var (TyArr [typeInt] typeInt) "id")) [Term (LitInt 1)]
 
     , testCase "over-application is rejected" $
-        failsWith [("k", "\\x y. x"), ("main", "k 1 2 3")] "over-application"
+        failsWith [("k", "\\x y. x"), ("it", "k 1 2 3")] "over-application"
 
     , testCase "applying a literal is rejected" $
-        failsWith [("main", "1 2")] "not a function"
+        failsWith [("it", "1 2")] "not a function"
 
     , testCase "unbound variable is rejected" $
-        failsWith [("main", "f 1")] "Not in scope: function f"
+        failsWith [("it", "f 1")] "Not in scope: function f"
 
     , testCase "unknown arity is rejected" $
-        failsWith [("main", "\\f. f 1")] "ambiguous arity"
+        failsWith [("it", "\\f. f 1")] "ambiguous arity"
 
     , testCase "passing a function of too few parameters is rejected" $
-        failsWith [("main", "let apply = \\f. f 1 2 in apply (\\x. x)")] "over-application"
+        failsWith [("it", "let apply = \\f. f 1 2 in apply (\\x. x)")] "over-application"
 
     , testCase "arity mismatch is rejected" $
         failsModuleWith [listDefn]
-            [ ("main", DataCon () "Cons" [ Lam () ["x"] (eVar "x")
+            [ ("it", DataCon () "Cons" [ Lam () ["x"] (eVar "x")
                                          , DataCon () "Cons" [ Lam () ["x", "y"] (eVar "x")
                                                              , DataCon () "Nil" [] ] ]) ]
             "arity mismatch"
 
     , testCase "too many constructor fields are rejected" $
         failsModuleWith [listDefn]
-            [("main", DataCon () "Cons" [int 1, DataCon () "Nil" [], DataCon () "Nil" []])]
+            [("it", DataCon () "Cons" [int 1, DataCon () "Nil" [], DataCon () "Nil" []])]
             "expects 2 field(s)"
 
     , testCase "a constructor given no fields is a function" $
-        typesModuleTo [listDefn] [("main", DataCon () "Cons" [])]
-            [("main", "(a0, List a0) -> List a0")]
+        typesModuleTo [listDefn] [("it", DataCon () "Cons" [])]
+            [("it", "(a0, List a0) -> List a0")]
 
     , testCase "a constructor given some fields is a function over the rest" $
-        typesModuleTo [listDefn] [("main", DataCon () "Cons" [int 1])]
-            [("main", "List Int -> List Int")]
+        typesModuleTo [listDefn] [("it", DataCon () "Cons" [int 1])]
+            [("it", "List Int -> List Int")]
 
     , testCase "constructor pattern field count is checked" $
         failsModuleWith [listDefn]
-            [("main", eCase (DataCon () "Nil" []) [(PDataCon "Cons" [PVar "x"], eVar "x")])]
+            [("it", eCase (DataCon () "Nil" []) [(PDataCon "Cons" [PVar "x"], eVar "x")])]
             "expects 2 field(s)"
 
     , testCase "arithmetic is on Ints" $
-        typesTo [("main", "\\x y. x + y * 2")] [("main", "(Int, Int) -> Int")]
+        typesTo [("it", "\\x y. x + y * 2")] [("it", "(Int, Int) -> Int")]
 
     , testCase "logic is on Bools" $
-        typesTo [("main", "\\x y. x && y || True")] [("main", "(Bool, Bool) -> Bool")]
+        typesTo [("it", "\\x y. x && y || True")] [("it", "(Bool, Bool) -> Bool")]
 
     , testCase "equality is Eq's, and gives a Bool" $
         typesTo [("eq", "\\x y. x == y")] [("eq", "(a0, a0) -> Bool")]
 
     , testCase "equality on functions is rejected" $
-        failsWith [("main", "(\\x. x) == (\\x. x)")] "no instance for Eq"
+        failsWith [("it", "(\\x. x) == (\\x. x)")] "no instance for Eq"
 
     , testCase "equality on a type without an Eq instance is rejected" $
         failsModuleWith [listDefn]
-            [("main", BinOp () Equals (DataCon () "Cons" [int 1, DataCon () "Nil" []]) (DataCon () "Nil" []))]
+            [("it", BinOp () Equals (DataCon () "Cons" [int 1, DataCon () "Nil" []]) (DataCon () "Nil" []))]
             "no instance for Eq"
 
     , testCase "equality's operands must have the same type" $
-        failsWith [("main", "1 == True")] "Unification fail"
+        failsWith [("it", "1 == True")] "Unification fail"
 
     , testCase "subtraction and division are on Ints" $
-        typesTo [("main", "\\x y. x - y / 2")] [("main", "(Int, Int) -> Int")]
+        typesTo [("it", "\\x y. x - y / 2")] [("it", "(Int, Int) -> Int")]
 
     , testCase "inequality is Eq's, and gives a Bool" $
         typesTo [("ne", "\\x y. x /= y")] [("ne", "(a0, a0) -> Bool")]
 
     , testCase "ordering comparisons are on Ints and give a Bool" $ do
-        typesTo [("main", "\\x y. x < y")]  [("main", "(Int, Int) -> Bool")]
-        typesTo [("main", "\\x y. x <= y")] [("main", "(Int, Int) -> Bool")]
-        typesTo [("main", "\\x y. x > y")]  [("main", "(Int, Int) -> Bool")]
-        typesTo [("main", "\\x y. x >= y")] [("main", "(Int, Int) -> Bool")]
+        typesTo [("it", "\\x y. x < y")]  [("it", "(Int, Int) -> Bool")]
+        typesTo [("it", "\\x y. x <= y")] [("it", "(Int, Int) -> Bool")]
+        typesTo [("it", "\\x y. x > y")]  [("it", "(Int, Int) -> Bool")]
+        typesTo [("it", "\\x y. x >= y")] [("it", "(Int, Int) -> Bool")]
 
     , testCase "comparisons combine with logic" $
-        typesTo [("main", "\\x. 0 <= x && x < 10 || x == 100")] [("main", "Int -> Bool")]
+        typesTo [("it", "\\x. 0 <= x && x < 10 || x == 100")] [("it", "Int -> Bool")]
 
     , testCase "ordering on a Bool is rejected" $
-        failsWith [("main", "True < False")] "Unification fail"
+        failsWith [("it", "True < False")] "Unification fail"
 
     , testCase "arithmetic on a Bool is rejected" $
-        failsWith [("main", "1 + True")] "Unification fail"
+        failsWith [("it", "1 + True")] "Unification fail"
 
     , testCase "logic on an Int is rejected" $
-        failsWith [("main", "True && 1")] "Unification fail"
+        failsWith [("it", "True && 1")] "Unification fail"
 
     , testCase "a binop is annotated with its result type" $
-        annotatesTo [("main", "1 < 2")] "main" $
+        annotatesTo [("it", "1 < 2")] "it" $
             BinOp typeBool Lt (Term (LitInt 1)) (Term (LitInt 2))
 
     , testCase "== is a use of Eq's method" $
-        annotatesTo [("main", "1 == 2")] "main" $
+        annotatesTo [("it", "1 == 2")] "it" $
             App typeBool (Term (Var (TyArr [typeInt, typeInt] typeBool) "Core.equals"))
                 [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "a function called in a binop is found in the call graph" $
-        typesTo [ ("main", "inc 1 + 1"), ("inc", "\\n. n + 1") ]
-                [ ("main", "Int"), ("inc", "Int -> Int") ]
+        typesTo [ ("it", "inc 1 + 1"), ("inc", "\\n. n + 1") ]
+                [ ("it", "Int"), ("inc", "Int -> Int") ]
 
     , testCase "a signature fixes a polymorphic definition's type" $
-        typesSignedTo [("id", "Int -> Int")] [("id", "\\x. x"), ("main", "id 1")]
-                      [("id", "Int -> Int"), ("main", "Int")]
+        typesSignedTo [("id", "Int -> Int")] [("id", "\\x. x"), ("it", "id 1")]
+                      [("id", "Int -> Int"), ("it", "Int")]
 
     , testCase "a signature's annotations reach every node" $
         annotatesSignedTo [("id", "Int -> Int")] [("id", "\\x. x")] "id" $
@@ -209,25 +209,25 @@ tests = testGroup "Infer"
                       [("f", "a0 -> Int")]
 
     , testCase "a signed function is used at its declared type" $
-        failsSignedWith [("f", "Int -> Int")] [("f", "\\x. x"), ("main", "f True")] "Unification fail"
+        failsSignedWith [("f", "Int -> Int")] [("f", "\\x. x"), ("it", "f True")] "Unification fail"
 
     , testCase "a signature for an undefined function is rejected" $
-        failsSignedWith [("g", "Int")] [("main", "1")] "not defined"
+        failsSignedWith [("g", "Int")] [("it", "1")] "not defined"
 
     , testCase "duplicate signatures are rejected" $
-        failsSignedWith [("main", "Int"), ("main", "Int")] [("main", "1")] "duplicate type signature"
+        failsSignedWith [("it", "Int"), ("it", "Int")] [("it", "1")] "duplicate type signature"
 
     , testCase "a signature's type constructors must exist" $
-        failsSignedWith [("main", "Foo")] [("main", "1")] "Not in scope: type Foo"
+        failsSignedWith [("it", "Foo")] [("it", "1")] "Not in scope: type Foo"
 
     , testCase "if-then-else gives its branches' type" $
         typesTo [("f", "\\x. if x == 0 then x else x + 1")] [("f", "Int -> Int")]
 
     , testCase "if-then-else's condition must be a Bool" $
-        failsWith [("main", "if 1 then 2 else 3")] "Unification fail"
+        failsWith [("it", "if 1 then 2 else 3")] "Unification fail"
 
     , testCase "if-then-else's branches must have the same type" $
-        failsWith [("main", "if True then 1 else False")] "Unification fail"
+        failsWith [("it", "if True then 1 else False")] "Unification fail"
 
     , testCase "pipeline runs if-then-else" $
         compiles "abs n = if n == 0 then 0 else n * 2\nmain = abs 3"
@@ -358,7 +358,8 @@ tests = testGroup "Infer"
                 , "  Nil -> Nil"
                 , "  Cons Nothing ys -> catMaybes ys"
                 , "  Cons (Just y) ys -> Cons y (catMaybes ys)"
-                , "main = catMaybes (map Just (Cons 1 Nil))"
+                , "xs = catMaybes (map Just (Cons 1 Nil))"
+                , "main = 0"
                 ])
         ]
     ]

@@ -45,6 +45,9 @@ tests = testGroup "Link"
                         , (PWild, CExpr (CMkClo () (M.fromList [("x", "r")]) "f$0")) ])))))
             @?= S.fromList ["g", "f$0"]
 
+    , testCase "terminate's operand is a reference" $
+        references (fun "$start" [] (NTerminate (ATerm (Var () "Main.main")))) @?= S.singleton "Main.main"
+
     , testCase "a nullary constructor isn't a reference" $
         references (main_ (AExpr (ACon () "Nil"))) @?= S.empty
     ]

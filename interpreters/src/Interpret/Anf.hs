@@ -2,7 +2,7 @@ module Interpret.Anf ( runAnf
                      ) where
 
 import Core.Expression  (Term (..))
-import Core.Module      (entryPoint)
+import Core.Module      (startPoint)
 import Interpret.Common
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (renderName)
@@ -17,8 +17,8 @@ import           Data.String.Interpolate (i)
 
 runAnf :: (Ord s, IsString s, Show s) => NModule t s -> Eval s (Value s)
 runAnf (NModule fs) =
-    case M.lookup entryPoint funs of
-        Nothing -> failWith "no main"
+    case M.lookup startPoint funs of
+        Nothing -> failWith "no start"
         Just f  -> call funs f M.empty []
     where
     funs = M.fromList [ (n, f) | f@(NFun n _ _ _ _) <- fs ]
@@ -59,6 +59,8 @@ evalN funs = go
         NLetRec bs body -> do
             env' <- bindRec env [ (n, \e -> go e x) | (_, n, x) <- bs ]
             go env' body
+
+        NTerminate a -> atom funs env a
 
 evalC :: (Ord s, IsString s, Show s)
       => Funs t s -> Env s -> CExpr t s -> Eval s (Value s)

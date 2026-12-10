@@ -36,6 +36,7 @@ data NExpr t s
     | CExpr !(CExpr t s)
     | NLet !t !s !(NExpr t s) !(NExpr t s)
     | NLetRec ![(t, s, NExpr t s)] !(NExpr t s)
+    | NTerminate !(Atom t s)
         deriving (Eq, Show)
 
 data CExpr t s

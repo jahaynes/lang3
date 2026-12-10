@@ -7,6 +7,7 @@ module Core.Module ( ClassDefn (..)
                    , ModuleName (..)
                    , TypeSig (..)
                    , entryPoint
+                   , startPoint
                    , inImportOrder
                    , inModule
                    , instanceFunName
@@ -104,6 +105,11 @@ instanceFunName cls tycon method = cls <> "$" <> tycon <> "$" <> method
 
 entryPoint :: IsString s => s
 entryPoint = "Main.main"
+
+-- | Where a compiled program starts: it calls the entry point and
+-- terminates with its result. No source name can start with "$".
+startPoint :: IsString s => s
+startPoint = "$start"
 
 moduleLabel :: ModuleName -> ByteString
 moduleLabel name

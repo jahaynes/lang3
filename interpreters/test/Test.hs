@@ -41,8 +41,8 @@ main = defaultMain $ testGroup "interpreters"
         runsTo (C8.unlines
             [ "even n = if n == 0 then True else odd (n - 1)"
             , "odd n = if n == 0 then False else even (n - 1)"
-            , "main = even 10"
-            ]) "True"
+            , "main = if even 10 then 1 else 0"
+            ]) "1"
 
     , testCase "closure captures" $
         runsTo "main = let a = 10 in let f x = x + a in f 5" "15"
@@ -81,8 +81,12 @@ main = defaultMain $ testGroup "interpreters"
             , "map f xs = case xs of"
             , "  Nil -> Nil"
             , "  Cons y ys -> Cons (f y) (map f ys)"
-            , "main = map Just (Cons 1 (Cons 2 Nil))"
-            ]) "Main.Cons (Main.Just 1) (Main.Cons (Main.Just 2) Main.Nil)"
+            , "digits xs = case xs of"
+            , "  Nil -> 0"
+            , "  Cons Nothing ys -> 10 * digits ys"
+            , "  Cons (Just n) ys -> n + 10 * digits ys"
+            , "main = digits (map Just (Cons 1 (Cons 2 Nil)))"
+            ]) "21"
 
     , testCase "map with a partially applied constructor" $
         runsTo (C8.unlines
@@ -92,14 +96,17 @@ main = defaultMain $ testGroup "interpreters"
             , "map f xs = case xs of"
             , "  Nil -> Nil"
             , "  Cons y ys -> Cons (f y) (map f ys)"
-            , "main = map (Pair 0) (Cons 1 (Cons 2 Nil))"
-            ]) "Main.Cons (Main.Pair 0 1) (Main.Cons (Main.Pair 0 2) Main.Nil)"
+            , "digits xs = case xs of"
+            , "  Nil -> 0"
+            , "  Cons (Pair a b) ys -> 100 * a + b + 1000 * digits ys"
+            , "main = digits (map (Pair 3) (Cons 1 (Cons 2 Nil)))"
+            ]) "302301"
 
     , testCase "a constructor bound to a name, then called" $
-        runsTo "Pair a b = Pair a b\nmain = let p = Pair 1 in p 2" "Main.Pair 1 2"
+        runsTo "Pair a b = Pair a b\nmain = case (let p = Pair 1 in p 2) of\n  Pair a b -> 10 * a + b" "12"
 
     , testCase "a partially applied constructor, called" $
-        runsTo "Pair a b = Pair a b\nmain = (Pair 1) 2" "Main.Pair 1 2"
+        runsTo "Pair a b = Pair a b\nmain = case (Pair 1) 2 of\n  Pair a b -> 10 * a + b" "12"
 
     , testCase "nested patterns and literals" $
         runsTo (C8.unlines

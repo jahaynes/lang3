@@ -80,6 +80,10 @@ tests = testGroup "Pretty.Anf"
             , "  in"
             , "  ev 4" ]
 
+    , testCase "terminate" $
+        printsAs [ fun "$start" int (NTerminate (var "code")) ]
+            [ "$start : Int", "$start =", "  terminate code" ]
+
     , testCase "functions are separated by a blank line" $
         printsAs [ fun "a" int (AExpr (lit 1)), fun "b" int (AExpr (lit 2)) ]
             [ "a : Int", "a =", "  1", "", "b : Int", "b =", "  2" ]

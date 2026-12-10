@@ -58,6 +58,9 @@ buildNExprAt i0 toBS ty = expr i0
                    <> map (\(t, s, rhs) -> nl (i + 2) <> binding (i + 2) t s rhs) bs
                    <> [nl i, "in", nl i, expr i body]
 
+        NTerminate a ->
+            "terminate " <> atom a
+
     -- `s : T = rhs`, with a multi-line rhs on the following lines.
     binding i t s rhs =
         mconcat [ name s, " : ", ty t, " =", hanging i rhs ]
@@ -104,6 +107,7 @@ multiline = \case
     CExpr _          -> False
     NLet {}          -> True
     NLetRec {}       -> True
+    NTerminate _     -> False
 
 buildMType :: (s -> ByteString) -> MType s -> Builder
 buildMType toBS = layoutType Tupled (B.byteString . toBS)

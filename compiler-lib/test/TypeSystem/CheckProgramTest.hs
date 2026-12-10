@@ -32,7 +32,7 @@ tests = testGroup "CheckProgram"
         , testCase "signed functions, data types and a chain of imports" $
             agrees [ ("Data.List", "List a = Nil | Cons a (List a)\nmap : (a -> b) -> List a -> List b\nmap f xs = case xs of\n  Nil -> Nil\n  Cons y ys -> Cons (f y) (map f ys)")
                    , ("Data.Maybe", "import Data.List\nMaybe a = Nothing | Just a\ncatMaybes : List (Maybe a) -> List a\ncatMaybes xs = case xs of\n  Nil -> Nil\n  Cons m ms -> case m of\n    Nothing -> catMaybes ms\n    Just x -> Cons x (catMaybes ms)") ]
-                   "import Data.List\nimport Data.Maybe\nmain = catMaybes (map Just (Cons 1 Nil))"
+                   "import Data.List\nimport Data.Maybe\nxs = catMaybes (map Just (Cons 1 Nil))"
         ]
 
     , testGroup "interfaces"

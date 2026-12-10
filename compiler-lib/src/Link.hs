@@ -49,6 +49,7 @@ references (NFun _ _ fvs ps body) = go (fvs <> S.fromList ps) body
         NLetRec bs b    ->
             let bound' = bound <> S.fromList [ n | (_, n, _) <- bs ]
             in foldMap (\(_, _, e) -> go bound' e) bs <> go bound' b
+        NTerminate a    -> atom bound a
 
     cexpr bound = \case
         CApp _ f xs     -> foldMap (atom bound) (f : xs)

@@ -38,11 +38,8 @@ tests = testGroup "Monomorphise, a module at a time"
               ["A.helper$Int", "A.wrap$Int", "B.inner$Int", "Main.main"]
 
     , testCase "a private monomorphic function a generic uses is emitted at home" $
-        emits [("A", "export wrap\nwrap x = case two of\n  n -> x\ntwo = 2")] "import A\nmain = wrap True"
-            ["A.two", "A.wrap$Bool", "Main.main"]
-
-    , testCase "the entry point is emitted even if its type is generic" $
-        emits [] "main = \\x. x" ["Main.main"]
+        emits [("A", "export wrap\nwrap x = case two of\n  n -> x\ntwo = 2")] "import A\nb = wrap True"
+            ["A.two", "A.wrap$Bool", "Main.b"]
 
     , testCase "a monomorphic type with type variables left in its body is emitted at home" $
         emits [("A", "f = let g = \\x. x in 1")] "import A\nmain = f"

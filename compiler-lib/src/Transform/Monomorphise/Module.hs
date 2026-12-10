@@ -3,7 +3,7 @@ module Transform.Monomorphise.Module ( monomorphise
                                      ) where
 
 import Core.Expression                   (Expr)
-import Core.Module                       (Fun (..), Module (..), entryPoint)
+import Core.Module                       (Fun (..), Module (..))
 import Transform.Monomorphise.Specialise (specialiseFrom)
 import TypeSystem.CallGraph              (CallGraph (..))
 import TypeSystem.Classes                (ClassEnv, classEnvOf)
@@ -36,7 +36,4 @@ monomorphiseModule :: (IsString s, Ord s, Show s)
                    -> Module (Expr (Type s) s) s
                    -> Either s (Module (Expr (MType s) s) s)
 monomorphiseModule ce importedGenerics =
-    specialiseFrom ce importedGenerics isRoot
-
-    where
-    isRoot (Fun n e) = not (isGeneric e) || n == entryPoint
+    specialiseFrom ce importedGenerics (\(Fun _ e) -> not (isGeneric e))

@@ -75,6 +75,7 @@ test-suite compiler-lib-test
     main-is:          Test.hs
     other-modules:    LinkTest
                       LoaderTest
+                      PipelineTest
                       Support
                       Parse.ExpressionTest
                       Parse.ModuleTest

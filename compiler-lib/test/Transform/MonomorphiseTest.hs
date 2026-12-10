@@ -20,60 +20,60 @@ tests :: TestTree
 tests = testGroup "Monomorphise"
 
     [ testCase "monomorphic module is kept as is" $
-        monosTo [("main", "1")] [("main", "Int")]
+        monosTo [("it", "1")] [("it", "Int")]
 
     , testCase "uncalled generic is kept under its own name, defaulted" $
         monosTo [("id", "\\x. x")] [("id", "Int -> Int")]
 
     , testCase "generic is specialised once per instantiation" $
-        monosTo [ ("id", "\\x. x"), ("k", "\\x y. x"), ("main", "k (id 1) (id True)") ]
-                [ ("main", "Int")
+        monosTo [ ("id", "\\x. x"), ("k", "\\x y. x"), ("it", "k (id 1) (id True)") ]
+                [ ("it", "Int")
                 , ("k$Int_Bool", "(Int, Bool) -> Int")
                 , ("id$Int", "Int -> Int")
                 , ("id$Bool", "Bool -> Bool") ]
 
     , testCase "arrow type argument is bracketed into the name" $
-        monosTo [ ("id", "\\x. x"), ("main", "(id (\\y. y)) 1") ]
-                [ ("main", "Int"), ("id$(Int->Int)", "(Int -> Int) -> Int -> Int") ]
+        monosTo [ ("id", "\\x. x"), ("it", "(id (\\y. y)) 1") ]
+                [ ("it", "Int"), ("id$(Int->Int)", "(Int -> Int) -> Int -> Int") ]
 
     , testCase "applied type argument is bracketed into the name" $
-        monosTo [ ("id", "\\x. x"), ("main", "case id (Pair 1 True) of\n  Pair a b -> a") ]
-                [ ("main", "Int"), ("id$Pair(Int_Bool)", "Pair Int Bool -> Pair Int Bool") ]
+        monosTo [ ("id", "\\x. x"), ("it", "case id (Pair 1 True) of\n  Pair a b -> a") ]
+                [ ("it", "Int"), ("id$Pair(Int_Bool)", "Pair Int Bool -> Pair Int Bool") ]
 
     , testCase "differently nested arrows get different names" $
         monosTo [ ("id", "\\x. x")
-                , ("main", "let p = id (\\a f. f a) in let q = id (\\a. \\b c. a + b + c) in p 1 (\\x. x) + (q 1) 2 3") ]
-                [ ("main", "Int")
+                , ("it", "let p = id (\\a f. f a) in let q = id (\\a. \\b c. a + b + c) in p 1 (\\x. x) + (q 1) 2 3") ]
+                [ ("it", "Int")
                 , ("id$(Int_(Int->Int)->Int)", "((Int, Int -> Int) -> Int) -> (Int, Int -> Int) -> Int")
                 , ("id$(Int->(Int_Int->Int))", "(Int -> (Int, Int) -> Int) -> Int -> (Int, Int) -> Int") ]
 
     , testCase "repeated use at one instantiation shares a copy" $
-        monosTo [ ("id", "\\x. x"), ("main", "id (id 1)") ]
-                [ ("main", "Int"), ("id$Int", "Int -> Int") ]
+        monosTo [ ("id", "\\x. x"), ("it", "id (id 1)") ]
+                [ ("it", "Int"), ("id$Int", "Int -> Int") ]
 
     , testCase "generic root's own uses follow its defaulting" $
-        monosTo [ ("k", "\\x y. x"), ("main", "k 1") ]
-                [ ("main", "Int -> Int"), ("k$Int_Int", "(Int, Int) -> Int") ]
+        monosTo [ ("k", "\\x y. x"), ("it", "k 1") ]
+                [ ("it", "Int -> Int"), ("k$Int_Int", "(Int, Int) -> Int") ]
 
     , testCase "self-recursive generic refers to its own specialisation" $ do
-        monosTo [ ("loop", "\\x. loop x"), ("main", "loop 1") ]
-                [ ("main", "Int"), ("loop$Int_Int", "Int -> Int") ]
-        refersTo [ ("loop", "\\x. loop x"), ("main", "loop 1") ]
+        monosTo [ ("loop", "\\x. loop x"), ("it", "loop 1") ]
+                [ ("it", "Int"), ("loop$Int_Int", "Int -> Int") ]
+        refersTo [ ("loop", "\\x. loop x"), ("it", "loop 1") ]
                  "loop$Int_Int" ["loop$Int_Int"]
 
     , testCase "mutually recursive generics specialise together" $
-        monosTo [ ("ping", "\\n. pong n"), ("pong", "\\n. ping n"), ("main", "ping 1") ]
-                [ ("main", "Int")
+        monosTo [ ("ping", "\\n. pong n"), ("pong", "\\n. ping n"), ("it", "ping 1") ]
+                [ ("it", "Int")
                 , ("pong$Int_Int", "Int -> Int")
                 , ("ping$Int_Int", "Int -> Int") ]
 
     , testCase "lambda-bound name hides a generic top level" $
-        monosTo [ ("id", "\\x. x"), ("main", "(\\id. id 1) (\\y. y)") ]
-                [ ("id", "Int -> Int"), ("main", "Int") ]
+        monosTo [ ("id", "\\x. x"), ("it", "(\\id. id 1) (\\y. y)") ]
+                [ ("id", "Int -> Int"), ("it", "Int") ]
 
     , testCase "let-bound name hides a generic top level" $
-        monosTo [ ("id", "\\x. x"), ("main", "let id = \\y. y in id 1") ]
-                [ ("id", "Int -> Int"), ("main", "Int") ]
+        monosTo [ ("id", "\\x. x"), ("it", "let id = \\y. y in id 1") ]
+                [ ("id", "Int -> Int"), ("it", "Int") ]
     ]
 
 parseModule :: [(ByteString, ByteString)] -> Either ByteString (Module (Expr () ByteString) ByteString)

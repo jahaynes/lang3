@@ -5,7 +5,7 @@ module TypeSystem.InferModule ( Imported (..)
                               ) where
 
 import Core.Expression             (Expr)
-import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..))
+import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), entryPoint)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes
@@ -115,7 +115,19 @@ inferModuleWith imported md = do
     let typedMd = md { getFunDefns = [ Fun n (fst (typed M.! n)) | Fun n _ <- funDefns ]
                      , getContexts = M.filter (not . null) (M.map snd typed) }
 
+    checkEntryPoint typed
+
     typedMd <$ checkRecursion ce env typedMd
+
+-- | The entry point's value is the program's exit code.
+checkEntryPoint :: (IsString s, Ord s, Show s) => Map s (Expr (Type s) s, [Pred s]) -> Either s ()
+checkEntryPoint typed =
+    case M.lookup entryPoint typed of
+        Just (e, ctx) | ctx /= [] || typeOf e /= typeInt -> failS [iii|
+            #{renderName (entryPoint :: String)} must have type Int, but has type
+            #{renderQualType ctx (typeOf e)}
+        |]
+        _ -> pure ()
 
 -- | A class's methods' types must each mention its type variable: a use of
 -- a method then says which instance it needs.
