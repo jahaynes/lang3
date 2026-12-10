@@ -10,9 +10,10 @@ instance Eq String
     equals x y = x == y
 
 instance Eq Bool
-    equals x y = case x of
-        True -> y
-        False -> if y then False else True
+    equals x y = x == y
 
 notEquals : Eq a => a -> a -> Bool
-notEquals x y = if equals x y then False else True
+notEquals x y = equals x y == False
+
+not : Bool -> Bool
+not b = b == False
