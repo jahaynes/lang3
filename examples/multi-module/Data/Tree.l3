@@ -1,5 +1,4 @@
 import Data.List
-import Data.Ord
 
 export Tree(..) insert fromList toList size depth
 

@@ -1,5 +1,4 @@
 import Data.List
-import Data.Ord
 
 export Color(..) RedBlackTree(..) insert member fromList toList size depth
 
