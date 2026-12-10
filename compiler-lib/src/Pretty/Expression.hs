@@ -3,6 +3,7 @@ module Pretty.Expression ( buildExpr
                          , buildOp
                          , buildPattern
                          , buildTerm
+                         , opBS
                          ) where
 
 import Core.Expression (Expr (..), Op (..), Pattern (..), Term (..))

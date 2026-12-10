@@ -3,6 +3,7 @@ module Core.Expression ( Expr (..)
                        , Pattern (..)
                        , Term (..)
                        , lambdaParams
+                       , operatorFunction
                        , patternVars
                        , shortCircuitsOn
                        , takesArguments
@@ -12,8 +13,9 @@ module Core.Expression ( Expr (..)
 
 import TypeSystem.Class (LitTypes (..), TypeOf (..))
 
-import           Data.Set (Set)
+import           Data.Set    (Set)
 import qualified Data.Set as S
+import           Data.String (IsString)
 
 data Expr t s
     = Term !(Term t s)
@@ -44,7 +46,19 @@ instance TypeOf Term where
 data Op = Plus | Minus | Times | Div
         | Equals | NotEquals | Lt | LtEq | Gt | GtEq
         | And | Or
-    deriving (Eq, Ord, Show)
+    deriving (Bounded, Enum, Eq, Ord, Show)
+
+-- | Outside the prelude, these operators are uses of the prelude's
+-- functions. The prelude's own are the primitives they're built from.
+operatorFunction :: IsString s => Op -> Maybe s
+operatorFunction = \case
+    Equals    -> Just "Core.equals"
+    NotEquals -> Just "Core.notEquals"
+    Lt        -> Just "Core.lessThan"
+    LtEq      -> Just "Core.lessEquals"
+    Gt        -> Just "Core.greaterThan"
+    GtEq      -> Just "Core.greaterEquals"
+    _         -> Nothing
 
 data Term t s
     = Var !t !s

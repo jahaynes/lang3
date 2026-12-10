@@ -136,12 +136,13 @@ tests = testGroup "Infer"
         typesTo [("eq", "\\x y. x == y")] [("eq", "(a0, a0) -> Bool")]
 
     , testCase "equality on functions is rejected" $
-        failsWith [("it", "(\\x. x) == (\\x. x)")] "no instance for Eq"
+        failsWith [("it", "(\\x. x) == (\\x. x)")]
+            "it needs Eq (a0 -> a0) for its use of ==, but there is no such instance"
 
     , testCase "equality on a type without an Eq instance is rejected" $
         failsModuleWith [listDefn]
             [("it", BinOp () Equals (DataCon () "Cons" [int 1, DataCon () "Nil" []]) (DataCon () "Nil" []))]
-            "no instance for Eq"
+            "it needs Eq (List Int) for its use of ==, but there is no such instance"
 
     , testCase "equality's operands must have the same type" $
         failsWith [("it", "1 == True")] "Unification fail"
@@ -152,17 +153,17 @@ tests = testGroup "Infer"
     , testCase "inequality is Eq's, and gives a Bool" $
         typesTo [("ne", "\\x y. x /= y")] [("ne", "(a0, a0) -> Bool")]
 
-    , testCase "ordering comparisons are on Ints and give a Bool" $ do
-        typesTo [("it", "\\x y. x < y")]  [("it", "(Int, Int) -> Bool")]
-        typesTo [("it", "\\x y. x <= y")] [("it", "(Int, Int) -> Bool")]
-        typesTo [("it", "\\x y. x > y")]  [("it", "(Int, Int) -> Bool")]
-        typesTo [("it", "\\x y. x >= y")] [("it", "(Int, Int) -> Bool")]
+    , testCase "ordering comparisons are Ord's, and give a Bool" $ do
+        typesTo [("it", "\\x y. x < y")]  [("it", "(a0, a0) -> Bool")]
+        typesTo [("it", "\\x y. x <= y")] [("it", "(a0, a0) -> Bool")]
+        typesTo [("it", "\\x y. x > y")]  [("it", "(a0, a0) -> Bool")]
+        typesTo [("it", "\\x y. x >= y")] [("it", "(a0, a0) -> Bool")]
 
     , testCase "comparisons combine with logic" $
         typesTo [("it", "\\x. 0 <= x && x < 10 || x == 100")] [("it", "Int -> Bool")]
 
     , testCase "ordering on a Bool is rejected" $
-        failsWith [("it", "True < False")] "Unification fail"
+        failsWith [("it", "True < False")] "it needs Ord Bool for its use of <, but there is no such instance"
 
     , testCase "arithmetic on a Bool is rejected" $
         failsWith [("it", "1 + True")] "Unification fail"
@@ -171,8 +172,13 @@ tests = testGroup "Infer"
         failsWith [("it", "True && 1")] "Unification fail"
 
     , testCase "a binop is annotated with its result type" $
+        annotatesTo [("it", "1 + 2")] "it" $
+            BinOp typeInt Plus (Term (LitInt 1)) (Term (LitInt 2))
+
+    , testCase "< is a use of Ord's" $
         annotatesTo [("it", "1 < 2")] "it" $
-            BinOp typeBool Lt (Term (LitInt 1)) (Term (LitInt 2))
+            App typeBool (Term (Var (TyArr [typeInt, typeInt] typeBool) "Core.lessThan"))
+                [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "== is a use of Eq's method" $
         annotatesTo [("it", "1 == 2")] "it" $
@@ -247,14 +253,14 @@ tests = testGroup "Infer"
             contextIs (classC <> "f x = c 1 + x\nmain = 1") "Main.f" []
 
         , testCase "a constraint at a type with no instance is rejected" $
-            rejectsWith (classC <> "main = c \"s\"") "no instance for Main.C String"
+            rejectsWith (classC <> "main = c \"s\"") "main needs C String for its use of c, but there is no such instance"
 
         , testCase "a constraint on a type variable the type doesn't mention is ambiguous" $
-            rejectsWith (classC <> "main = c Nil") "ambiguous constraint Main.C a0 in Main.main"
+            rejectsWith (classC <> "main = c Nil") "ambiguous constraint C a0 in main"
 
         , testCase "a signature must provide the constraints its definition needs" $
             rejectsWith (classC <> "f : a -> Int\nf x = c x\nmain = 1")
-                "Main.f needs Main.C a, which its type signature a -> Int doesn't provide"
+                "f needs C a, which its type signature a -> Int doesn't provide"
 
         , testCase "a signature's context provides them" $
             compiles (classC <> "f : C a => a -> Int\nf x = c (Cons x Nil)\nmain = f 2")
@@ -263,7 +269,7 @@ tests = testGroup "Infer"
             rejectsWith (classC <> "f : C Int => Int\nf = 1\nmain = 1") "can only constrain type variables"
 
         , testCase "a method's type must mention its class's variable" $
-            rejectsWith "class D a\n    d : Int\nmain = 1" "doesn't mention class Main.D's type variable a"
+            rejectsWith "class D a\n    d : Int\nmain = 1" "doesn't mention class D's type variable a"
 
         , testCase "an instance's head is a constructor applied to distinct variables" $
             rejectsWith (classC <> "Pair a b = Pair a b\ninstance C (Pair a a)\n    c p = 1\nmain = 1")
@@ -275,22 +281,22 @@ tests = testGroup "Infer"
 
         , testCase "an instance must define each method" $
             rejectsWith "class D a\n    d : a -> Int\n    e : a -> Int\ninstance D Int\n    d n = n\nmain = 1"
-                "instance Main.D Int doesn't define method Main.e"
+                "instance D Int doesn't define method e"
 
         , testCase "an instance can only define its class's methods" $
             rejectsWith (classC <> "Box a = Box a\ninstance C (Box a)\n    c b = 1\n    other b = 2\nmain = 1")
-                "Main.other is not a method of class Main.C"
+                "other is not a method of class C"
 
         , testCase "an instance is unique" $
             rejectsWith (classC <> "instance C String\n    c s = 1\ninstance C String\n    c s = 2\nmain = 1")
-                "duplicate instance Main.C String"
+                "duplicate instance C String"
 
         , testCase "an instance method takes no more parameters than its type" $
             rejectsWith (classC <> "instance C String\n    c s t = 1\nmain = 1") "arity mismatch"
 
         , testCase "polymorphic recursion through instances is rejected" $
             rejectsWith (classC <> nested "        N x -> c (Cons (N (Cons x Nil)) Nil)")
-                "instance Main.C (Main.Nested a) needs Main.C (Main.Nested (Main.List a0))"
+                "instance C (Nested a) needs C (Nested (List a0))"
 
         , testCase "polymorphic recursion through a constrained function and instances is rejected" $
             rejectsWith (classC <> nested "        N x -> g x" <> "g : C a => a -> Int\ng x = c (Cons (N (Cons x Nil)) Nil)\n")
@@ -298,6 +304,65 @@ tests = testGroup "Infer"
 
         , testCase "an instance that only recurses at its own type is accepted" $
             compiles (classC <> nested "        N x -> c x")
+        ]
+
+    , testGroup "superclasses"
+
+        [ testCase "a superclass's method can be used with only the subclass's constraint" $
+            compiles (classLe <> "f : Le a => a -> a -> Int\nf x y = if x == y then 1 else if le x y then 2 else 3\nmain = f 1 2")
+
+        , testCase "a superclass doesn't give its subclasses' methods" $
+            rejectsWith (classLe <> "f : Eq a => a -> a -> Bool\nf x y = le x y\nmain = 1")
+                "f needs Le a, which its type signature Eq a => (a, a) -> Bool doesn't provide"
+
+        , testCase "an inferred context leaves out what a superclass implies" $
+            contextIs (classLe <> "g x y = x == y && le x y\nmain = 1") "Main.g" ["Main.Le a0"]
+
+        , testCase "an instance needs its superclass's instance" $
+            rejectsWith "class Le a\n    le : a -> a -> Bool\nclass Le a => Lt a\n    lt : a -> a -> Bool\ninstance Lt Int\n    lt x y = x < y\nmain = 1"
+                "instance Lt Int needs an instance Le Int, for its superclass Le"
+
+        , testCase "the superclass's instance may come later in the module" $
+            compiles "class Le a\n    le : a -> a -> Bool\nclass Le a => Lt a\n    lt : a -> a -> Bool\ninstance Lt Int\n    lt x y = x < y\ninstance Le Int\n    le x y = x < y || x == y\nmain = 1"
+
+        , testCase "a parametric instance's context must give its superclass instance's" $
+            rejectsWith (classLe <> "Box a = Box a\nclass Show a\n    show : a -> Int\ninstance Show a => Eq (Box a)\n    equals x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
+                "instance Le (Box a) needs Show a for its superclass instance Eq (Box a)"
+
+        , testCase "a parametric instance's context can give its superclass instance's through a superclass" $
+            compiles (classLe <> "Box a = Box a\ninstance Eq a => Eq (Box a)\n    equals x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
+
+        , testCase "a superclass must constrain the class's own variable" $
+            rejectsWith "class Eq b => A a\n    a : a -> Int\nmain = 1"
+                "the superclasses of class A can only constrain its type variable a, not Eq b"
+
+        , testCase "superclasses can't form a cycle" $ do
+            rejectsWith "class B a => A a\n    a : a -> Int\nclass A a => B a\n    b : a -> Int\nmain = 1"
+                "the superclasses of A, B form a cycle"
+            rejectsWith "class A a => A a\n    a : a -> Int\nmain = 1"
+                "the superclasses of A form a cycle"
+
+        , testCase "polymorphic recursion through a superclass's instance is rejected" $
+            rejectsWith (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "class C a"
+                , "    c : a -> Int"
+                , "instance C a => C (List a)"
+                , "    c xs = 0"
+                , "class C a => D a"
+                , "    d : a -> Int"
+                , "instance D a => D (List a)"
+                , "    d xs = 0"
+                , "Nested a = N a"
+                , "instance D a => D (Nested a)"
+                , "    d n = 0"
+                , "g : D b => b -> Int"
+                , "g y = c y"
+                , "instance D a => C (Nested a)"
+                , "    c n = case n of"
+                , "        N x -> g (N (Cons x Nil))"
+                , "main = 1"
+                ]) "polymorphic recursion is not supported"
         ]
 
     , testGroup "polymorphic recursion"
@@ -310,7 +375,7 @@ tests = testGroup "Infer"
                 , "  0 -> 0"
                 , "  _ -> f (Cons x Nil) (n - 1)"
                 , "main = 7"
-                ]) "Main.f calls itself at type (Main.List a0, Int) -> Int"
+                ]) "f calls itself at type (List a0, Int) -> Int"
 
         , testCase "a cycle through a signed function is rejected" $
             rejectsWith (C8.unlines
@@ -319,7 +384,7 @@ tests = testGroup "Infer"
                 , "g x = h x"
                 , "h x = g (Cons x Nil)"
                 , "main = 7"
-                ]) "Main.h calls Main.g at type Main.List a0 -> Int"
+                ]) "h calls g at type List a0 -> Int"
 
         , testCase "recursion over a nested data type is rejected" $
             rejectsWith (C8.unlines
@@ -369,6 +434,15 @@ compiles src =
     fmap (>>= compileProgram) (loadSource [] src) >>= \case
             Left err -> assertFailure (C8.unpack err)
             Right _  -> pure ()
+
+-- | A class Le with superclass Eq, and an instance for Int.
+classLe :: ByteString
+classLe = C8.unlines
+    [ "class Eq a => Le a"
+    , "    le : a -> a -> Bool"
+    , "instance Le Int"
+    , "    le x y = x < y || x == y"
+    ]
 
 -- | A class C with instances for Int and List.
 classC :: ByteString

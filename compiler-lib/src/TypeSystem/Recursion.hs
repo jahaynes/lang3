@@ -5,7 +5,7 @@ import Core.Module                 (Fun (..), InstanceDefn (..), Module (..))
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), findMethod,
-                                    reduceTracing, renderPred, substitutePred)
+                                    reduceTracing, renderPred, substitutePred, withSupers)
 import TypeSystem.Common           (Subst (..), matchInstantiation)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.InferExpression  (Env)
@@ -75,7 +75,7 @@ checkRecursion ce env md = do
             _ -> pure []
 
     viaInstances ps = do
-        traces <- traverse (fmap snd . reduceTracing ce) ps
+        traces <- traverse (fmap snd . reduceTracing ce) (withSupers ce ps)
         pure [ Call f args $ \caller -> [iii|
                    #{describeFun caller} needs #{renderPred (Pred c (applied k args))}, so
                    instance #{renderPred (Pred c (applied k (map TyVar (iiVars ii))))} is used

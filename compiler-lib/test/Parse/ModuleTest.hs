@@ -101,9 +101,21 @@ tests = testGroup "Parse.Module"
     , testCase "a class, its methods' types ending at the next method" $
         parsed "class Show a\n    show : a -> String\n    showList : List a -> String\nmain = 1" $ \pm -> do
             getClasses pm @?=
-                [ClassDefn "Show" "a" [ ("show", TyArr [TyVar "a"] (TyCon "String"))
+                [ClassDefn [] "Show" "a" [ ("show", TyArr [TyVar "a"] (TyCon "String"))
                                       , ("showList", TyArr [TyApp (TyCon "List") (TyVar "a")] (TyCon "String")) ]]
             getFunDefns pm @?= [Fun "main" (int 1)]
+
+    , testCase "a class's superclass" $
+        parsed "class Eq a => Ord a\n    lessEquals : a -> a -> Bool\nmain = 1" $ \pm ->
+            getClasses pm @?=
+                [ClassDefn [Pred "Eq" (TyVar "a")] "Ord" "a"
+                    [("lessEquals", TyArr [TyVar "a", TyVar "a"] (TyCon "Bool"))]]
+
+    , testCase "a class's superclasses" $
+        parsed "class (Eq a, Show a) => Key a\n    key : a -> Int\nmain = 1" $ \pm ->
+            getClasses pm @?=
+                [ClassDefn [Pred "Eq" (TyVar "a"), Pred "Show" (TyVar "a")] "Key" "a"
+                    [("key", TyArr [TyVar "a"] (TyCon "Int"))]]
 
     , testCase "an instance's methods are functions named for it" $
         parsed "instance Show a => Show (List a)\n    show xs = 1\n    other = 2\nmain = 1" $ \pm -> do

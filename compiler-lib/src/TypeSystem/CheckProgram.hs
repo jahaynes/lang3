@@ -4,7 +4,7 @@ module TypeSystem.CheckProgram ( CheckedModule (..)
                                ) where
 
 import Core.Expression        (Expr)
-import Core.Module            (Module, ModuleName, inImportOrder)
+import Core.Module            (Module, ModuleName, inImportOrder, unqualifyOwn)
 import Loader                 (LoadedModule (..))
 import TypeSystem.InferModule (inferModuleWith)
 import TypeSystem.Interface   (Interface, imported, interfaceOf)
@@ -24,7 +24,7 @@ checkProgram :: [LoadedModule] -> Either ByteString [CheckedModule]
 checkProgram = inImportOrder "checked" (\m -> (lmName m, lmImports m)) $
     \(LoadedModule name imports exports md) named -> do
         let deps = map snd named
-        typed <- inferModuleWith (imported deps) md
+        typed <- either (Left . unqualifyOwn name) Right (inferModuleWith (imported deps) md)
         iface <- interfaceOf name exports deps typed
         pure (iface, CheckedModule name imports deps iface typed)
 

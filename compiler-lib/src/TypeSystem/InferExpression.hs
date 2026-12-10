@@ -106,22 +106,23 @@ binOpConstraints op ta tb =
         Div    -> both typeInt
         And    -> both typeBool
         Or     -> both typeBool
-        Equals    -> ([Equal ta tb], typeBool)
-        NotEquals -> ([Equal ta tb], typeBool)
-        Lt        -> compareInts
-        LtEq      -> compareInts
-        Gt        -> compareInts
-        GtEq      -> compareInts
+        Equals    -> compares
+        NotEquals -> compares
+        Lt        -> compares
+        LtEq      -> compares
+        Gt        -> compares
+        GtEq      -> compares
     where
     both ty = ([Equal ty ta, Equal ty tb], ty)
-    compareInts = ([Equal typeInt ta, Equal typeInt tb], typeBool)
+    -- Only the prelude uses comparisons as primitives, on types they work on.
+    compares = ([Equal ta tb], typeBool)
 
 -- | A variable's use needs its type scheme's context, at the type it's used at.
 inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term () s -> Infer s ([Constraint s], Term (Type s) s)
 inferTerm env = \case
     Var () x    -> do
         (ps, t) <- instantiateQual =<< lookupVar env x
-        pure (map Has ps, Var t x)
+        pure (map (Has x) ps, Var t x)
     LitInt n    -> pure ([], LitInt n)
     LitString s -> pure ([], LitString s)
 

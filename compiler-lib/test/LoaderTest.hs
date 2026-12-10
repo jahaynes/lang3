@@ -51,7 +51,7 @@ tests = testGroup "Loader"
     , testCase "data definitions are merged" $
         load [("M", "Maybe a = Nothing | Just a")] "import M\nmain = Just 1" >>= \case
             Left err -> assertFailure (C8.unpack err)
-            Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool", "M.Maybe"]
+            Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= coreTypes <> ["M.Maybe"]
 
     , testCase "missing module" $
         failsWith [] "import Nope\nmain = 1" "Nope"
@@ -251,12 +251,12 @@ tests = testGroup "Loader"
         [ testCase "is imported implicitly, from the library directory" $
             loadSource [] "main = True" >>= \case
                 Left err   -> assertFailure (C8.unpack err)
-                Right mods -> [ n | DataDefn n _ _ <- foldMap (getDataDefns . lmModule) mods ] @?= ["Bool"]
+                Right mods -> [ n | DataDefn n _ _ <- foldMap (getDataDefns . lmModule) mods ] @?= coreTypes
 
         , testCase "is loaded once, however many modules use it" $
             load [("A", "a = True"), ("B", "import A\nb = a")] "import B\nmain = b" >>= \case
                 Left err -> assertFailure (C8.unpack err)
-                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool"]
+                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= coreTypes
 
         , testCase "can also be imported explicitly" $
             loadsFuns [] "import Core\nmain = False" ["Main.main"]
@@ -264,7 +264,7 @@ tests = testGroup "Loader"
         , testCase "its names can be redefined, and the module's own win" $
             load [] "Bool = No | Yes\nmain = Yes" >>= \case
                 Left err -> assertFailure (C8.unpack err)
-                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= ["Bool", "Main.Bool"]
+                Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= coreTypes <> ["Main.Bool"]
 
         , testCase "its functions are qualified, though its types and constructors aren't" $ do
             load [("Core", coreWithId)] "main = id True" >>= \case
@@ -284,7 +284,7 @@ tests = testGroup "Loader"
                 Left err -> assertFailure (C8.unpack err)
                 Right m  -> do
                     lmName m @?= preludeName
-                    [ n | DataDefn n _ _ <- getDataDefns (lmModule m) ] @?= ["Bool"]
+                    [ n | DataDefn n _ _ <- getDataDefns (lmModule m) ] @?= coreTypes
         ]
     ]
 
@@ -341,3 +341,7 @@ var = Term . Var ()
 
 int :: Int -> Expr () ByteString
 int = Term . LitInt
+
+-- | The types the prelude defines.
+coreTypes :: [ByteString]
+coreTypes = ["Bool", "Ordering"]

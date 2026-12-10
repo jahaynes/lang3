@@ -74,9 +74,10 @@ parseDefn = atLineStart $ (ModuleClass    <$> parseClassDefn)
 
 parseClassDefn :: Parser ParseState (ClassDefn ByteString)
 parseClassDefn = do
-    name <- token TClass *> notAtLineStart parseUpperStart
+    ctx  <- token TClass *> (parseContext <|> pure [])
+    name <- notAtLineStart parseUpperStart
     var  <- notAtLineStart parseLowerStart
-    ClassDefn name var <$> indented (notAtLineStart parseMethodSig)
+    ClassDefn ctx name var <$> indented (notAtLineStart parseMethodSig)
 
     where
     parseMethodSig = (,) <$> parseLowerStart <* token TColon <*> parseType

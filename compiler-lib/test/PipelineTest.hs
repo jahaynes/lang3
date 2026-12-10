@@ -1,15 +1,15 @@
 module PipelineTest ( tests ) where
 
-import Core.Expression  (Term (..))
-import Core.Module      (startPoint)
-import Loader           (loadSource)
+import Core.Expression  (Op (..), Term (..))
+import Core.Module      (ModuleName (..), startPoint)
+import Loader           (fromDisk, libraryDir, loadWith)
 import Pipeline         (compileProgram)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (MType (..))
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8
-import           Data.List             (isInfixOf)
+import           Data.List             (isPrefixOf)
 import qualified Data.Set as S
 
 import Test.Tasty       (TestTree, testGroup)
@@ -24,42 +24,87 @@ tests = testGroup "Pipeline"
                 (NLet int "code" (CExpr (CApp int (ATerm (Var int "Main.main")) []))
                     (NTerminate (ATerm (Var int "code")))))
 
+    , testCase "< at Int is one call and one primitive" $
+        compiledFun "main = if 1 < 2 then 1 else 0" "Core.lessThan$Int" >>= (@?=
+            NFun "Core.lessThan$Int" (MTyArr [int, int] bool) S.empty ["x", "y"]
+                (NLet bool "anf_0" (CExpr (CApp bool (ATerm (Var (MTyArr [int, int] bool) "Ord$Int$Core.lessEquals"))
+                                               [ATerm (Var int "y"), ATerm (Var int "x")]))
+                    (CExpr (CBinOp bool Equals (ATerm (Var bool "anf_0")) (ACon bool "False")))))
+
     , testGroup "main must be an Int"
 
         [ testCase "a Bool" $
-            rejectsWith "main = True" "Main.main must have type Int, but has type Bool"
+            rejectsWith "main = True" "In <main>: main must have type Int, but has type Bool"
 
         , testCase "a signed Bool" $
-            rejectsWith "main : Bool\nmain = True" "Main.main must have type Int, but has type Bool"
+            rejectsWith "main : Bool\nmain = True" "In <main>: main must have type Int, but has type Bool"
 
         , testCase "a function" $
-            rejectsWith "main = \\x. x" "Main.main must have type Int, but has type a0 -> a0"
+            rejectsWith "main = \\x. x" "In <main>: main must have type Int, but has type a0 -> a0"
 
         , testCase "a type variable" $
-            rejectsWith "f x = f x\nmain = f 1" "Main.main must have type Int, but has type a0"
+            rejectsWith "f x = f x\nmain = f 1" "In <main>: main must have type Int, but has type a0"
 
         , testCase "a class method" $
             rejectsWith "main = equals"
-                "Main.main must have type Int, but has type Eq a0 => (a0, a0) -> Bool"
+                "In <main>: main must have type Int, but has type Eq a0 => (a0, a0) -> Bool"
+        ]
+
+    , testGroup "a missing instance"
+
+        [ testCase "names the definition and the operator" $
+            rejectsWith "List a = Nil | Cons a (List a)\nf : List Int -> Bool\nf xs = xs == xs\nmain = 1"
+                "In <main>: f needs Eq (List Int) for its use of ==, but there is no such instance"
+
+        , testCase "names a function's use" $
+            rejectsWith "List a = Nil | Cons a (List a)\nhas x xs = case xs of\n  Nil -> False\n  Cons y ys -> x == y\nf = has (\\z. z) Nil\nmain = 1"
+                "In <main>: f needs Eq (a0 -> a0) for its use of has, but there is no such instance"
+
+        , testCase "names the instance it got stuck at" $
+            rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq a => Eq (List a)\n    equals xs ys = True\nf = Cons (\\z. z + 1) Nil == Nil\nmain = 1"
+                "In <main>: f needs Eq (List (Int -> Int)) for its use of ==, which needs Eq (Int -> Int), but there is no such instance"
+
+        , testCase "in an instance's method, names the instance" $
+            rejectsWith "Pair a b = Pair a b\ninstance Eq (Pair a b)\n    equals p q = case p of\n        Pair x y -> case q of\n            Pair u v -> x == u\nmain = 1"
+                "In <main>: instance Eq (Pair a b) needs Eq a, which its context doesn't provide"
+
+        , testCase "qualifies other modules' names" $
+            rejectsWithModules [("A", "export T(..)\nT = T")] "import A\nf = T == T\nmain = 1"
+                "In <main>: f needs Eq A.T for its use of ==, but there is no such instance"
         ]
     ]
 
-int :: MType ByteString
-int = MTyCon "Int"
+int, bool :: MType ByteString
+int  = MTyCon "Int"
+bool = MTyCon "Bool"
 
 compiled :: ByteString -> IO (Either ByteString (NModule (MType ByteString) ByteString))
-compiled src = fmap (>>= compileProgram) (loadSource [] src)
+compiled = compiledWith []
+
+compiledWith :: [(ByteString, ByteString)] -> ByteString -> IO (Either ByteString (NModule (MType ByteString) ByteString))
+compiledWith mods src = fmap (>>= compileProgram) (loadWith fetch src)
+    where
+    fetch (ModuleName parts) = case lookup (C8.intercalate "." parts) mods of
+        Just m  -> pure (Right m)
+        Nothing -> libraryDir >>= \lib -> fromDisk [lib] (ModuleName parts)
 
 startOf :: ByteString -> IO (NFun (MType ByteString) ByteString)
-startOf src = compiled src >>= \case
+startOf src = compiledFun src startPoint
+
+compiledFun :: ByteString -> ByteString -> IO (NFun (MType ByteString) ByteString)
+compiledFun src name = compiled src >>= \case
     Left err -> assertFailure (C8.unpack err)
     Right (NModule fs) ->
-        case [ f | f@(NFun n _ _ _ _) <- fs, n == startPoint ] of
+        case [ f | f@(NFun n _ _ _ _) <- fs, n == name ] of
             [f] -> pure f
-            fs' -> assertFailure ("expected one start function, got " <> show (length fs'))
+            fs' -> assertFailure ("expected one " <> C8.unpack name <> ", got " <> show (length fs'))
 
 rejectsWith :: ByteString -> String -> Assertion
-rejectsWith src msg = compiled src >>= \case
-    Left err | msg `isInfixOf` C8.unpack err -> pure ()
+rejectsWith = rejectsWithModules []
+
+-- | The program is rejected, with an error that starts with this message.
+rejectsWithModules :: [(ByteString, ByteString)] -> ByteString -> String -> Assertion
+rejectsWithModules mods src msg = compiledWith mods src >>= \case
+    Left err | msg `isPrefixOf` C8.unpack err -> pure ()
              | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
     Right _  -> assertFailure "expected an error"

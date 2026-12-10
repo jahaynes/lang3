@@ -17,6 +17,7 @@ module Core.Module ( ClassDefn (..)
                    , qualify
                    , qualifyFunction
                    , renderModuleName
+                   , unqualifyOwn
                    ) where
 
 import TypeSystem.Types (DataDefn, Pred, Type)
@@ -24,6 +25,8 @@ import TypeSystem.Types (DataDefn, Pred, Type)
 import           Control.Monad   (foldM)
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as C8
+import           Data.Char       (isAlphaNum)
 import           Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import           Data.String     (IsString)
@@ -45,9 +48,10 @@ instance Ord s => Semigroup (Module a s) where
 instance Ord s => Monoid (Module a s) where
     mempty = Module [] [] [] [] [] mempty
 
--- | A class: its name, its type variable, and its methods' types.
+-- | A class: its superclasses, its name, its type variable, and its
+-- methods' types.
 data ClassDefn s =
-    ClassDefn !s !s ![(s, Type s)]
+    ClassDefn ![Pred s] !s !s ![(s, Type s)]
         deriving (Eq, Show)
 
 -- | An instance: its context, class and head. Its methods are top-level
@@ -118,6 +122,22 @@ moduleLabel name
 
 inModule :: ModuleName -> Either ByteString a -> Either ByteString a
 inModule name = either (\e -> Left ("In " <> moduleLabel name <> ": " <> e)) Right
+
+-- | In a message about a module, which already names it, write the
+-- module's own names unqualified: Main.List as List. Other modules' names,
+-- and names nested further, like Main.Sub.x, are left as they are.
+unqualifyOwn :: ModuleName -> ByteString -> ByteString
+unqualifyOwn name = C8.concat . map unqualify . C8.groupBy (\a b -> isNameChar a == isNameChar b)
+    where
+    prefix = renderModuleName name <> "."
+
+    unqualify word =
+        let (core, dots) = C8.spanEnd (== '.') word
+        in case BS.stripPrefix prefix core of
+               Just rest | not (BS.null rest), C8.all (\c -> c /= '.' && c /= '$') rest -> rest <> dots
+               _ -> word
+
+    isNameChar c = isAlphaNum c || c `elem` ("_'.$" :: String)
 
 inImportOrder :: ByteString
               -> (a -> (ModuleName, [ModuleName]))

@@ -205,6 +205,61 @@ main = defaultMain $ testGroup "interpreters"
                 , "main = sizeAll (Cons (Pair 1 (Cons 2 Nil)) Nil) + size (Box 0) + tag 3 4 + size 5"
                 ]) "1012"
 
+        , testCase "comparisons on Ints and Strings" $
+            runsTo "main = if \"a\" < \"b\" && \"b\" >= \"b\" && 2 > 1 && 1 <= 1 && (1 >= 2) == False then 1 else 0" "1"
+
+        , testCase "compare, min and max" $
+            runsTo (C8.unlines
+                [ "code o = case o of"
+                , "    LT -> 1"
+                , "    EQ -> 2"
+                , "    GT -> 3"
+                , "main = code (compare 1 2) + 10 * code (compare 2 2) + 100 * code (compare \"b\" \"a\") + 1000 * max 3 7 + 10000 * min 3 7"
+                ]) "37321"
+
+        , testCase "a user's Ord instance" $
+            runsTo (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "instance Eq a => Eq (List a)"
+                , "    equals xs ys = case xs of"
+                , "        Nil -> case ys of"
+                , "            Nil -> True"
+                , "            Cons _ _ -> False"
+                , "        Cons x xt -> case ys of"
+                , "            Nil -> False"
+                , "            Cons y yt -> x == y && xt == yt"
+                , "instance Ord a => Ord (List a)"
+                , "    lessEquals xs ys = case xs of"
+                , "        Nil -> True"
+                , "        Cons x xt -> case ys of"
+                , "            Nil -> False"
+                , "            Cons y yt -> x < y || x == y && xt <= yt"
+                , "one = Cons 1 Nil"
+                , "two = Cons 1 (Cons 2 Nil)"
+                , "main = if one < two && two > one && one <= one && compare two one == GT then 1 else 0"
+                ]) "1"
+
+        , testCase "a superclass across modules" $
+            runsWith (C8.unlines
+                [ "import Data.Sz"
+                , "import Data.Measure"
+                , "both : Measure a => a -> Int"
+                , "both x = size x + weight x"
+                , "main = both (Cons 3 (Cons 4 Nil))"
+                ]) "21"
+
+        , testCase "polymorphic recursion through an imported superclass's instance is rejected" $
+            rejectedWith (C8.unlines
+                [ "import Data.CD"
+                , "Nested a = N a"
+                , "instance D a => D (Nested a)"
+                , "    d n = 0"
+                , "instance D a => C (Nested a)"
+                , "    c n = case n of"
+                , "        N x -> g (N (Cons x Nil))"
+                , "main = 1"
+                ])
+
         , testCase "a generic function is specialised at an instance its user doesn't import" $
             runsWith "import Mid\nmain = sizeOne 41" "41"
 
@@ -340,6 +395,32 @@ fetch = \case
         , "    size p = case p of"
         , "        Pair x y -> size x + size y"
         , "    tag x y = y"
+        ]
+    ModuleName ["Data", "Measure"] -> pure . Right $ C8.unlines
+        [ "import Data.Sz"
+        , "export Measure(..)"
+        , "class Size a => Measure a"
+        , "    weight : a -> Int"
+        , "instance Measure Int"
+        , "    weight n = 2 * n"
+        , "instance Measure a => Measure (List a)"
+        , "    weight xs = case xs of"
+        , "        Nil -> 0"
+        , "        Cons y ys -> weight y + weight ys"
+        ]
+    ModuleName ["Data", "CD"] -> pure . Right $ C8.unlines
+        [ "export List(..) C(..) D(..) g"
+        , "List a = Nil | Cons a (List a)"
+        , "class C a"
+        , "    c : a -> Int"
+        , "instance C a => C (List a)"
+        , "    c xs = 0"
+        , "class C a => D a"
+        , "    d : a -> Int"
+        , "instance D a => D (List a)"
+        , "    d xs = 0"
+        , "g : D b => b -> Int"
+        , "g y = c y"
         ]
     ModuleName ["Mid"] -> pure . Right $ C8.unlines
         [ "import Data.Sz"

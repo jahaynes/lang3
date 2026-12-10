@@ -20,9 +20,9 @@ data Constraint s
       -- the head (for errors), the head's type, the arguments' types, and
       -- the call's own type. See 'solveGroup'.
     | AppC String (Type s) [Type s] (Type s)
-      -- | A class constraint, solved after the group's types are: see
-      -- 'TypeSystem.InferModule'.
-    | Has (Pred s)
+      -- | A class constraint, and the variable whose use needs it, solved
+      -- after the group's types are: see 'TypeSystem.InferModule'.
+    | Has s (Pred s)
         deriving (Eq, Show)
 
 -- | Solve a binding group's constraints.

@@ -5,7 +5,7 @@ module Rename ( Exports (..)
               , renameModule
               ) where
 
-import Core.Expression  (Expr (..), Op (..), Term (..), traverseScoped)
+import Core.Expression  (Expr (..), Term (..), operatorFunction, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), InstanceDefn (..), Module (..), ModuleName (..),
                          TypeSig (..), instanceFunName, preludeName, qualify, qualifyFunction, renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
@@ -40,10 +40,10 @@ primitiveTypes = ["Int", "String"]
 exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =
     Exports { exFunctions    = S.fromList ([ f | Fun f _ <- getFunDefns md, f `S.notMember` instanceFuns ]
-                                           <> [ m | ClassDefn _ _ ms <- getClasses md, (m, _) <- ms ])
+                                           <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ])
             , exConstructors = S.fromList [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
             , exTypes        = S.fromList ([ t | DataDefn t _ _ <- getDataDefns md ]
-                                           <> [ c | ClassDefn c _ _ <- getClasses md ] <> prims)
+                                           <> [ c | ClassDefn _ c _ _ <- getClasses md ] <> prims)
             }
     where
     instanceFuns = S.fromList [ f | InstanceDefn _ _ _ ms <- getInstances md, (_, f) <- ms ]
@@ -111,8 +111,11 @@ renameModule self imports exportList md = do
 
     typeSig (TypeSig f ctx t) = TypeSig (qf f) <$> traverse (renamePred env) ctx <*> renameType env t
 
-    classDefn (ClassDefn c v ms) =
-        ClassDefn (q c) v <$> traverse (\(m, t) -> (,) (qf m) <$> renameType env t) ms
+    classDefn (ClassDefn ctx c v ms) =
+        ClassDefn <$> traverse (renamePred env) ctx
+                  <*> pure (q c)
+                  <*> pure v
+                  <*> traverse (\(m, t) -> (,) (qf m) <$> renameType env t) ms
 
     -- An instance's methods are its class's, so they're named in the
     -- class's module.
@@ -144,7 +147,7 @@ restrictExports md own = fmap mconcat . traverse one
             | otherwise -> Left $ "Exported type " <> t <> " is not defined"
         ExportTypeAll t ->
             case ( [ dcs | DataDefn t' _ dcs <- getDataDefns md, t' == t ]
-                 , [ ms | ClassDefn c _ ms <- getClasses md, c == t ] ) of
+                 , [ ms | ClassDefn _ c _ ms <- getClasses md, c == t ] ) of
                 (dcs : _, _) -> Right mempty { exTypes        = S.singleton t
                                              , exConstructors = S.fromList [ c | DCon c _ <- dcs ] }
                 (_, ms : _)  -> Right mempty { exTypes     = S.singleton t
@@ -204,8 +207,8 @@ renameType env = go
 renamePred :: Env -> Pred ByteString -> Either ByteString (Pred ByteString)
 renamePred env (Pred c t) = Pred <$> resolve env Types c <*> renameType env t
 
--- | Outside the prelude, == and /= are Eq's. The prelude's own are the
--- primitives its instances are built from.
+-- | Outside the prelude, comparisons are uses of the prelude's functions:
+-- see 'operatorFunction'.
 operatorMethods :: Expr () ByteString -> Expr () ByteString
 operatorMethods = go
     where
@@ -217,12 +220,9 @@ operatorMethods = go
         DataCon t c xs -> DataCon t c (map go xs)
         Case t s alts  -> Case t (go s) [ (p, go e) | (p, e) <- alts ]
         BinOp t op a b ->
-            case op of
-                Equals    -> call "Core.equals"
-                NotEquals -> call "Core.notEquals"
-                _         -> BinOp t op (go a) (go b)
-            where
-            call f = App t (Term (Var () f)) [go a, go b]
+            case operatorFunction op of
+                Just f  -> App t (Term (Var () f)) [go a, go b]
+                Nothing -> BinOp t op (go a) (go b)
 
 renameExpr :: Env -> Set ByteString -> Expr t ByteString -> Either ByteString (Expr t ByteString)
 renameExpr env = traverseScoped var (resolve env Constructors)

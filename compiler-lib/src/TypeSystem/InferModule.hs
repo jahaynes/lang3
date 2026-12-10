@@ -4,10 +4,11 @@ module TypeSystem.InferModule ( Imported (..)
                               , inferModuleWith
                               ) where
 
-import Core.Expression             (Expr)
+import Core.Expression             (Expr, operatorFunction)
 import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), entryPoint)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
+import Pretty.Expression           (opBS)
 import TypeSystem.Classes
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver
@@ -19,6 +20,7 @@ import TypeSystem.TypesCallGraph   (buildModuleGraph)
 import           Control.Monad                    (foldM, forM_, mapAndUnzipM, unless, when)
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (evalStateT)
+import qualified Data.ByteString.Char8 as C8
 import           Data.Containers.ListUtils        (nubOrd)
 import           Data.List                        (group, intercalate, sort)
 import           Data.Map.Strict                  (Map)
@@ -69,7 +71,7 @@ inferModuleWith imported md = do
         funDefns  = getFunDefns md
         untyped  = M.fromList [ (n, e) | Fun n e <- funDefns ]
 
-    checkDuplicates $ [ t | DataDefn t _ _ <- dataDefns ] <> [ c | ClassDefn c _ _ <- getClasses md ]
+    checkDuplicates $ [ t | DataDefn t _ _ <- dataDefns ] <> [ c | ClassDefn _ c _ _ <- getClasses md ]
 
     let tyArities = typeArities (importedTypeArities imported) dataDefns
 
@@ -77,16 +79,23 @@ inferModuleWith imported md = do
 
     ctorEnv <- foldM dataDefnToType (importedEnv imported) dataDefns
 
-    classes <- M.fromList <$> traverse (checkClass tyArities) (getClasses md)
+    let knownClasses = S.fromList [ c | ClassDefn _ c _ _ <- getClasses md ]
+                       <> M.keysSet (ceClasses (importedClasses imported))
+
+    classes <- M.fromList <$> traverse (checkClass tyArities knownClasses) (getClasses md)
+
+    checkSuperclassCycles classes
 
     let ownTypes = S.fromList [ t | DataDefn t _ _ <- dataDefns ]
         classesOnly = ClassEnv classes mempty <> importedClasses imported
 
     ce <- foldM (checkInstance tyArities (M.keysSet classes) ownTypes) classesOnly (getInstances md)
 
+    mapM_ (checkSuperInstances ce) (getInstances md)
+
     checkDuplicates $ [ n | Fun n _ <- funDefns ]
                    <> [ c | DataDefn _ _ cs <- dataDefns, DCon c _ <- cs ]
-                   <> [ m | ClassDefn _ _ ms <- getClasses md, (m, _) <- ms ]
+                   <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
 
     sigs <- checkTypeSigs tyArities ce (M.keysSet untyped) (getTypeSigs md)
 
@@ -104,11 +113,15 @@ inferModuleWith imported md = do
         step (env, done) grp =
             case [ (n, untyped M.! n) | n <- S.toList grp ] of
                 [(n, e)] | Just sig <- M.lookup n sigEnv -> do
-                    typed <- checkSigned ce env n sig e
+                    typed <- checkSigned ce (M.lookup n instanceOf) env n sig e
                     pure (env, M.insert n typed done)
                 defs -> do
-                    (envDelta, typed) <- inferGroup ce env defs
+                    (envDelta, typed) <- inferGroup ce describeDefn env defs
                     pure (envDelta `M.union` env, M.fromList typed `M.union` done)
+
+        instanceOf = M.fromList [ (f, Pred c t) | InstanceDefn _ c t ms <- getInstances md, (_, f) <- ms ]
+
+        describeDefn n = maybe (renderName n) (\p -> "instance " ++ renderPred p) (M.lookup n instanceOf)
 
     (env, typed) <- evalStateT (foldM step (M.unions [sigEnv, methodEnv, ctorEnv], mempty) plan) (GroupState 0)
 
@@ -130,16 +143,54 @@ checkEntryPoint typed =
         _ -> pure ()
 
 -- | A class's methods' types must each mention its type variable: a use of
--- a method then says which instance it needs.
-checkClass :: (IsString s, Ord s, Show s) => Map s Int -> ClassDefn s -> Either s (s, ClassInfo s)
-checkClass tyArities (ClassDefn c v ms) = do
+-- a method then says which instance it needs. Its superclasses are known
+-- classes, of its own type variable.
+checkClass :: (IsString s, Ord s, Show s) => Map s Int -> Set s -> ClassDefn s -> Either s (s, ClassInfo s)
+checkClass tyArities known (ClassDefn ctx c v ms) = do
+    forM_ ctx $ \p@(Pred s t) -> do
+        unless (s `S.member` known) $
+            failS [iii|unknown superclass #{renderName s} of class #{renderName c}|]
+        unless (t == TyVar v) $ failS [iii|
+            the superclasses of class #{renderName c} can only constrain its type
+            variable #{renderName v}, not #{renderPred p}
+        |]
     forM_ ms $ \(m, t) -> do
         checkKinds tyArities [iii|the type of method #{renderName m}|] t
         unless (v `S.member` freeInType t) $ failS [iii|
             the type of method #{renderName m}, #{renderType t}, doesn't mention
             class #{renderName c}'s type variable #{renderName v}
         |]
-    pure (c, ClassInfo v (M.fromList ms))
+    pure (c, ClassInfo [ s | Pred s _ <- ctx ] v (M.fromList ms))
+
+-- | Imports are acyclic, so a cycle of superclasses can only be among a
+-- module's own classes.
+checkSuperclassCycles :: (IsString s, Ord s, Show s) => Map s (ClassInfo s) -> Either s ()
+checkSuperclassCycles classes =
+    case [ grp | grp <- createPlan (CallGraph (M.map (S.fromList . ciSupers) classes))
+               , S.size grp > 1 || any (\c -> c `elem` ciSupers (classes M.! c)) grp ] of
+        []      -> pure ()
+        grp : _ -> failS [iii|
+            the superclasses of #{intercalate ", " (map renderName (S.toList grp))} form a cycle
+        |]
+
+-- | An instance needs an instance of each of its class's superclasses at
+-- its head, whose context follows from its own.
+checkSuperInstances :: (IsString s, Ord s, Show s) => ClassEnv s -> InstanceDefn s -> Either s ()
+checkSuperInstances ce (InstanceDefn ctx c t _) =
+    forM_ (ciSupers (ceClasses ce M.! c)) $ \s -> do
+        let super = Pred s t
+        needed <- either (const (failS [iii|
+                      instance #{described} needs an instance #{renderPred super}, for its
+                      superclass #{renderName s}
+                  |])) pure (reduce ce super)
+        case filter (`notElem` withSupers ce ctx) needed of
+            [] -> pure ()
+            p : _ -> failS [iii|
+                instance #{described} needs #{renderPred p} for its superclass
+                instance #{renderPred super}, which its context doesn't provide
+            |]
+    where
+    described = renderPred (Pred c t)
 
 -- | Check an instance and add it to the instances. Its head is a type
 -- constructor applied to distinct type variables, its context only
@@ -318,14 +369,17 @@ checkKinds tyArities context = go []
 -- type's variables are rigid: the definition has to work for every type
 -- they could stand for, so solving mustn't fix any of them to a particular
 -- type, or two of them to each other. The class constraints it needs must
--- be in its declared context. Returns it typed, and its context.
+-- be in its declared context. Returns it typed, and its context. An
+-- instance's method is checked this way too, and its errors name the
+-- instance.
 checkSigned :: (IsString s, Ord s, Show s) => ClassEnv s
+                                           -> Maybe (Pred s)
                                            -> Env s
                                            -> s
                                            -> Polytype s
                                            -> Expr () s
                                            -> Infer s (Expr (Type s) s, [Pred s])
-checkSigned ce env n (Forall vs given declared) e = do
+checkSigned ce inst env n (Forall vs given declared) e = do
 
     rigid <- traverse (const freshTVar) vs
     let declared' = substituteType (Subst (M.fromList (zip vs rigid))) declared
@@ -342,23 +396,22 @@ checkSigned ce env n (Forall vs given declared) e = do
     case clash of
         [] -> pure ()
         (v, t) : _ -> lift . Left $ fromString [iii|
-            #{renderName n} is less polymorphic than its type signature
-            #{renderType declared}: type variable #{renderName v} would have to be
+            #{who} is less polymorphic than #{signature}: type variable
+            #{renderName v} would have to be
             #{describe t}
         |]
 
-    wanted <- lift (reduceAll ce [ substitutePred solved p | Has p <- cs ])
+    wanted <- lift (reduceUses ce who [ (x, substitutePred solved p) | Has x p <- cs ])
 
     let fromRigid = Subst (M.fromList [ (u, TyVar v) | (v, TyVar u) <- zip vs images ])
 
-    case filter (`notElem` given) (map (substitutePred fromRigid) wanted) of
+    case filter (`notElem` withSupers ce given) (map (substitutePred fromRigid) wanted) of
         [] -> pure ()
         p@(Pred _ (TyVar v)) : _ | v `elem` vs -> lift . Left $ fromString [iii|
-            #{renderName n} needs #{renderPred p}, which its type signature
-            #{renderQualType given declared} doesn't provide
+            #{who} needs #{renderPred p}, which #{context} doesn't provide
         |]
         p : _ -> lift . Left $ fromString [iii|
-            #{renderName n} needs #{renderPred p}, which is ambiguous: no type
+            #{who} needs #{renderPred p}, which is ambiguous: no type
             variable of its type says which instance to use
         |]
 
@@ -368,6 +421,12 @@ checkSigned ce env n (Forall vs given declared) e = do
     pure (e'', [ Pred c (rename (toSolved t)) | Pred c t <- given ])
 
     where
+    who = maybe (renderName n) (\p -> "instance " ++ renderPred p) inst
+
+    signature = maybe "its type signature " (const "its type ") inst ++ renderType declared
+
+    context = maybe ("its type signature " ++ renderQualType given declared) (const "its context") inst
+
     describe (TyVar _) = "the same type as another of its type variables"
     describe t         = renderType t
 
@@ -378,10 +437,11 @@ failS = Left . fromString
 -- since each uses the others, so each member's type must mention every
 -- type variable the context constrains.
 inferGroup :: (IsString s, Ord s, Show s) => ClassEnv s
+                                          -> (s -> String)
                                           -> Env s
                                           -> [(s, Expr () s)]
                                           -> Infer s (Env s, [(s, (Expr (Type s) s, [Pred s]))])
-inferGroup ce prevEnv grp = do
+inferGroup ce describeDefn prevEnv grp = do
 
     -- Assign fresh metavariables to all function names in this group (an
     -- arrow of them, for a lambda: see 'seedType')
@@ -398,12 +458,14 @@ inferGroup ce prevEnv grp = do
 
     solved <- lift (solveGroup (concat css))
 
-    wanted <- lift (reduceAll ce [ substitutePred solved p | cs <- css, Has p <- cs ])
+    wanted <- lift $ nubOrd . concat <$> sequence
+                  [ reduceUses ce (describeDefn n) [ (x, substitutePred solved p) | Has x p <- cs ]
+                  | ((n, _), cs) <- zip grp css ]
 
     -- Apply the mapping of metavariables to monotypes, and generalise
     generalised <- lift $ traverse (\(n, e') -> do
         let (rename, e'') = generaliseWith solved e'
-            ctx           = map (renamePred rename) wanted
+            ctx           = map (renamePred rename) (dropImplied ce wanted)
         case [ p | p@(Pred _ (TyVar v)) <- ctx, v `S.notMember` freeInType (typeOf e'') ] of
             [] -> pure (n, (e'', ctx))
             p : _ -> Left $ fromString [iii|
@@ -418,6 +480,35 @@ inferGroup ce prevEnv grp = do
 
     where
     renamePred rename (Pred c t) = Pred c (rename t)
+
+-- | Reduce the class constraints a definition's uses need. With no
+-- instance, say which definition and which use needed it.
+reduceUses :: (IsString s, Ord s, Show s) => ClassEnv s -> String -> [(s, Pred s)] -> Either s [Pred s]
+reduceUses ce who = fmap (nubOrd . concat) . traverse one
+    where
+    one (x, p) = either (Left . noInstance x p) Right (reduceOrMissing ce p)
+
+    noInstance x p missing =
+        let names = canonicalNames (nubOrd (concatMap predVars [p, missing]))
+            tidy (Pred c t) = renderPred (Pred c (renameTypeVars names t))
+            via | missing == p = ""
+                | otherwise    = ", which needs " ++ tidy missing
+        in fromString [iii|
+               #{who} needs #{tidy p} for its use of #{describeUse x}#{via}, but there
+               is no such instance
+           |]
+
+    predVars (Pred _ t) = typeVarsInOrder t
+
+    describeUse x =
+        case [ op | op <- [minBound .. maxBound], operatorFunction op == Just x ] of
+            op : _ -> C8.unpack (opBS op)
+            []     -> renderName x
+
+-- | Drop each predicate another's superclasses imply: Ord a, not
+-- (Eq a, Ord a).
+dropImplied :: Ord s => ClassEnv s -> [Pred s] -> [Pred s]
+dropImplied ce ps = [ p | p <- ps, p `notElem` withSupers ce (filter (/= p) ps) ]
 
 -- | Substitute the solution into an expression's annotations, then rename
 -- the type variables left over to a0, b0, ... in order of first appearance,

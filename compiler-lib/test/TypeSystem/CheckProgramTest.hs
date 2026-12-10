@@ -157,11 +157,11 @@ tests = testGroup "CheckProgram"
 
         , testCase "a constructor field missing its type's arguments" $
             failsWith [] "Maybe a = Nothing | Just a\nW = W Maybe\nmain = 1"
-                "type Main.Maybe takes 1 argument(s), but is given 0 in constructor Main.W of data type Main.W"
+                "type Maybe takes 1 argument(s), but is given 0 in constructor W of data type W"
 
         , testCase "a constructor field given too many type arguments" $
             failsWith [] "Maybe a = Nothing | Just a\nW = W (Maybe Int Int)\nmain = 1"
-                "type Main.Maybe takes 1 argument(s), but is given 2"
+                "type Maybe takes 1 argument(s), but is given 2"
 
         , testCase "a constructor field misusing an imported type, in the importing module" $
             failsWith [("A", "T a = C a")] "import A\nW = W T\nmain = 1"
@@ -169,7 +169,7 @@ tests = testGroup "CheckProgram"
 
         , testCase "a function type applied to arguments in a constructor field" $
             failsWith [] "W = W ((Int -> Int) Int)\nmain = 1"
-                "a function type is applied to arguments in constructor Main.W"
+                "a function type is applied to arguments in constructor W"
 
         , testCase "well-kinded constructor fields are accepted" $
             agrees [("A", "T a = C a")]
@@ -216,10 +216,15 @@ ifaceOf mods name = do
 
 -- | Every module sees the prelude's instances.
 coreInstances :: [(ByteString, ByteString)]
-coreInstances = [("Eq", "Bool"), ("Eq", "Int"), ("Eq", "String")]
+coreInstances = [ ("Eq", "Bool"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "String")
+                , ("Ord", "Int"), ("Ord", "String") ]
 
 coreArities :: [(ByteString, Int)]
-coreArities = [ ("Eq$" <> t <> "$Core.equals", 2) | (_, t) <- coreInstances ]
+coreArities = [ (c <> "$" <> t <> "$Core." <> method c, 2) | (c, t) <- coreInstances ]
+    where
+    method = \case
+        "Eq" -> "equals"
+        _    -> "lessEquals"
 
 hashOf :: ByteString -> IO String
 hashOf a = show . ifaceHash <$> ifaceOf [("A", a)] "A"
