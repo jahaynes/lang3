@@ -1,0 +1,569 @@
+module CodeGen.Compile ( compileModule
+                       ) where
+
+import CodeGen.InstructionSet (Block (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
+import Core.Expression        (Op (Equals), Pattern (..), Term (..))
+import Core.Module            (startPoint)
+import Transform.Anf          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
+import TypeSystem.Types       (DCon (..), DataDefn (..), MType (..), renderName)
+
+import           Control.Monad              (foldM, forM_, unless, when)
+import           Control.Monad.Trans.Class  (lift)
+import           Control.Monad.Trans.Reader (ReaderT, asks, runReaderT)
+import           Control.Monad.Trans.State  (StateT, execStateT, get, gets, modify', put)
+import           Data.ByteString            (ByteString)
+import qualified Data.ByteString.Char8 as C8
+import           Data.Foldable              (toList)
+import           Data.List                  (partition, sortOn)
+import           Data.Map.Strict            (Map)
+import qualified Data.Map.Strict as M
+import           Data.Set                   (Set)
+import qualified Data.Set as S
+import           Data.String.Interpolate    (i)
+
+type Name = ByteString
+
+type Ty = MType Name
+
+data Global =
+    Global !(Set Name) !Int
+
+data Rep
+    = Immediate
+    | Boxed
+    | Shared !Int
+
+data Con =
+    Con { conTag   :: !Int
+        , conArity :: !Int
+        , conRep   :: !Rep
+        }
+
+data Env =
+    Env { envCons    :: !(Map Name Con)
+        , envGlobals :: !(Map Name Global)
+        , envStatics :: !(Map Name Int)
+        }
+
+data CState =
+    CState { nextReg   :: !Int
+           , bindings  :: !(Map Name R)
+           , instrs    :: ![Instr Label]
+           , current   :: !Label
+           , owner     :: !Name
+           , nextLabel :: !Int
+           , blocks    :: !(Map Label (Block Label))
+           , strings   :: !(Map ByteString Int)
+           }
+
+type Compile a =
+    ReaderT Env (StateT CState (Either ByteString)) a
+
+data Shell
+    = ClosureShell !R ![(Name, NExpr Ty Name)] !(Map Name Name) !Name
+    | DataShell !R ![(Name, NExpr Ty Name)] ![Atom Ty Name]
+    | CopyShell !R !(NExpr Ty Name)
+
+compileModule :: [DataDefn Name] -> NModule Ty Name -> Either ByteString (Program Label)
+compileModule dds (NModule fs) = do
+    unless (M.member startPoint globals) $
+        Left [i|#{renderName (startPoint :: Name)} is not defined|]
+    (cons, sharedTags) <- constructors (length closureNames) dds
+    let env = Env cons globals (M.fromList (zip closureNames [0 ..]))
+    st <- execStateT (runReaderT (compileEntry >> mapM_ compileFun fs) env) initial
+    pure Program { programBlocks  = blocks st
+                 , programEntry   = Entry
+                 , programStatics = map (StaticClosure . Fun) closureNames <> map StaticData sharedTags
+                 , programStrings = map fst (sortOn snd (M.toList (strings st)))
+                 }
+    where
+    globals      = M.fromList [ (n, Global fvs (length ps)) | NFun n _ fvs ps _ <- fs ]
+    closureNames = [ n | (n, Global fvs arity) <- M.toList globals, S.null fvs, arity > 0 ]
+    initial      = CState 0 M.empty [] Entry startPoint 0 M.empty M.empty
+
+constructors :: Int -> [DataDefn Name] -> Either ByteString (Map Name Con, [Int])
+constructors firstShared dds = do
+    (cons, shared) <- foldM add (M.empty, []) [ (c, con) | DataDefn _ _ dcs <- dds, (c, con) <- defn dcs ]
+    pure (cons, reverse shared)
+    where
+    defn dcs
+        | all (\(DCon _ fs) -> null fs) dcs = [ (c, Con tag 0 Immediate) | (DCon c _, tag) <- zip dcs [0 ..] ]
+        | otherwise                         = [ (c, Con tag (length fs) Boxed) | (DCon c fs, tag) <- zip dcs [0 ..] ]
+
+    add :: (Map Name Con, [Int]) -> (Name, Con) -> Either ByteString (Map Name Con, [Int])
+    add (cons, shared) (c, con)
+        | M.member c cons = Left [i|constructor #{renderName c} is declared more than once|]
+        | Con tag 0 Boxed <- con =
+            let con' = con { conRep = Shared (firstShared + length shared) }
+            in Right (M.insert c con' cons, tag : shared)
+        | otherwise = Right (M.insert c con cons, shared)
+
+compileEntry :: Compile ()
+compileEntry = do
+    startAt Entry startPoint
+    env <- freshReg
+    emit (Mov env 0)
+    emit (Push env)
+    finish (Jump (Fun startPoint))
+    startAt LetRecTrap startPoint
+    finish (Trap "a recursive binding was used before it was defined")
+
+compileFun :: NFun Ty Name -> Compile ()
+compileFun (NFun n _ fvs ps body) = do
+    startAt (Fun n) n
+    er <- freshReg
+    emit (Pop er)
+    forM_ (zip [0 ..] (S.toList fvs)) $ \(ix, v) -> do
+        r <- bindFresh v
+        emit (ReadHeap r er ix)
+    rs <- traverse bindFresh ps
+    mapM_ (emit . Pop) rs
+    tailN body
+
+tailN :: NExpr Ty Name -> Compile ()
+tailN = \case
+    AExpr a      -> atom a >>= finish . Return
+    CExpr c      -> tailC c
+    NLet _ n e b -> bindLet n e >> tailN b
+    NLetRec bs b -> bindLetRec bs >> tailN b
+    NTerminate a -> atom a >>= finish . Halt
+
+valueN :: NExpr Ty Name -> Compile R
+valueN = \case
+    AExpr a      -> atom a
+    CExpr c      -> valueC c
+    NLet _ n e b -> bindLet n e >> valueN b
+    NLetRec bs b -> bindLetRec bs >> valueN b
+    NTerminate _ -> failWith "terminate outside tail position"
+
+tailC :: CExpr Ty Name -> Compile ()
+tailC = \case
+    CApp _ f xs -> do
+        (fp, env, xs') <- callee f xs
+        pushArgs env xs'
+        finish (TailCall fp)
+    CCase _ s alts -> do
+        r <- atom s
+        alternatives r alts tailN
+    c -> valueC c >>= finish . Return
+
+valueC :: CExpr Ty Name -> Compile R
+valueC = \case
+
+    CApp _ f xs -> do
+        (fp, env, xs') <- callee f xs
+        call fp env xs'
+
+    CMkClo _ captured f -> do
+        checkCaptures captured f
+        if M.null captured
+            then staticClosure f
+            else do
+                er <- buildEnv captured
+                cr <- freshReg
+                emit (Alloc cr 2)
+                fillClosure cr f er
+                pure cr
+
+    CDataCon _ c xs -> do
+        xs' <- traverse atom (toList xs)
+        con <- constructor c (length xs')
+        r   <- freshReg
+        emit (Alloc r (1 + length xs'))
+        writeTag r con
+        writeFields r xs'
+        pure r
+
+    CCase _ s alts -> do
+        sr    <- atom s
+        dst   <- freshReg
+        join  <- freshLabel
+        saved <- getsS bindings
+        alternatives sr alts $ \body -> do
+            v <- valueN body
+            emit (MovR dst v)
+            finish (Jump join)
+        enter join
+        restore saved
+        pure dst
+
+    CBinOp _ op a b -> do
+        ra  <- atom a
+        rb  <- atom b
+        dst <- freshReg
+        let instr = if isString a || isString b then StrBin else Bin
+        emit (instr dst op ra rb)
+        pure dst
+
+callee :: Atom Ty Name -> [Atom Ty Name] -> Compile (R, R, [R])
+callee f xs =
+    globalHead f >>= \case
+
+        Just (g, Global fvs arity) -> do
+            unless (S.null fvs) $
+                failWith [i|closure code #{renderName g} called without mkclo|]
+            unless (arity == length xs) $
+                failWith [i|#{renderName g} takes #{arity} arguments, given #{length xs}|]
+            xs' <- traverse atom xs
+            fp  <- freshReg
+            emit (LoadFunAddr fp (Fun g))
+            env <- freshReg
+            emit (Mov env 0)
+            pure (fp, env, xs')
+
+        Nothing -> do
+            fr  <- atom f
+            xs' <- traverse atom xs
+            fp  <- freshReg
+            env <- freshReg
+            emit (ReadHeap fp fr 0)
+            emit (ReadHeap env fr 1)
+            pure (fp, env, xs')
+
+globalHead :: Atom Ty Name -> Compile (Maybe (Name, Global))
+globalHead = \case
+    ATerm (Var _ g) -> do
+        isLocal <- getsS (M.member g . bindings)
+        if isLocal
+            then pure Nothing
+            else fmap ((,) g) <$> asks (M.lookup g . envGlobals)
+    _ -> pure Nothing
+
+call :: R -> R -> [R] -> Compile R
+call fp env xs = do
+    pushArgs env xs
+    emit (CallIndirect fp)
+    r <- freshReg
+    emit (Pop r)
+    pure r
+
+pushArgs :: R -> [R] -> Compile ()
+pushArgs env xs = do
+    mapM_ (emit . Push) (reverse xs)
+    emit (Push env)
+
+atom :: Atom Ty Name -> Compile R
+atom = \case
+
+    ATerm (LitInt n) -> do
+        r <- freshReg
+        emit (Mov r n)
+        pure r
+
+    ATerm (LitString s) -> do
+        ix <- intern s
+        r  <- freshReg
+        emit (LoadStr r ix)
+        pure r
+
+    ACon _ c -> constructor c 0 >>= nullary
+
+    ATerm (Var _ v) ->
+        getsS (M.lookup v . bindings) >>= \case
+            Just r  -> pure r
+            Nothing -> globalValue v
+
+    where
+    nullary con =
+        case conRep con of
+            Shared ix -> loadStatic ix
+            _ -> do
+                r <- freshReg
+                emit (Mov r (conTag con))
+                pure r
+
+globalValue :: Name -> Compile R
+globalValue v =
+    asks (M.lookup v . envGlobals) >>= \case
+        Nothing -> failWith [i|unbound variable #{renderName v}|]
+        Just (Global fvs arity)
+            | not (S.null fvs) -> failWith [i|closure code #{renderName v} referenced without mkclo|]
+            | arity == 0 -> do
+                fp  <- freshReg
+                emit (LoadFunAddr fp (Fun v))
+                env <- freshReg
+                emit (Mov env 0)
+                call fp env []
+            | otherwise -> staticClosure v
+
+staticClosure :: Name -> Compile R
+staticClosure f =
+    asks (M.lookup f . envStatics) >>= \case
+        Nothing -> failWith [i|#{renderName f} has no static closure|]
+        Just ix -> loadStatic ix
+
+loadStatic :: Int -> Compile R
+loadStatic ix = do
+    r <- freshReg
+    emit (LoadStatic r ix)
+    pure r
+
+checkCaptures :: Map Name Name -> Name -> Compile ()
+checkCaptures captured f =
+    asks (M.lookup f . envGlobals) >>= \case
+        Nothing -> failWith [i|mkclo of unknown function #{renderName f}|]
+        Just (Global fvs _) ->
+            unless (fvs == M.keysSet captured) $
+                failWith [i|mkclo of #{renderName f} captures the wrong variables|]
+
+buildEnv :: Map Name Name -> Compile R
+buildEnv captured = do
+    er <- freshReg
+    emit (Alloc er (M.size captured))
+    forM_ (zip [0 ..] (M.elems captured)) $ \(ix, v) -> do
+        rv <- localVar v
+        emit (WriteHeap er ix rv)
+    pure er
+
+fillClosure :: R -> Name -> R -> Compile ()
+fillClosure cr f er = do
+    fp <- freshReg
+    emit (LoadFunAddr fp (Fun f))
+    emit (WriteHeap cr 0 fp)
+    emit (WriteHeap cr 1 er)
+
+writeTag :: R -> Con -> Compile ()
+writeTag r con = do
+    t <- freshReg
+    emit (Mov t (conTag con))
+    emit (WriteHeap r 0 t)
+
+writeFields :: R -> [R] -> Compile ()
+writeFields r xs = forM_ (zip [1 ..] xs) $ \(off, x) -> emit (WriteHeap r off x)
+
+bindLet :: Name -> NExpr Ty Name -> Compile ()
+bindLet n e = valueN e >>= bind n
+
+bindLetRec :: [(Ty, Name, NExpr Ty Name)] -> Compile ()
+bindLetRec bs = do
+    mapM_ (\(_, n, e) -> bindLet n e) plain
+    shells <- traverse shell recursive
+    let (copies, direct) = partition isCopy shells
+    mapM_ fill (direct <> copies)
+    where
+    names = S.fromList [ n | (_, n, _) <- bs ]
+
+    (plain, recursive) = partition (\(_, _, e) -> not (mentions names e)) bs
+
+    isCopy = \case
+        CopyShell{} -> True
+        _           -> False
+
+shell :: (Ty, Name, NExpr Ty Name) -> Compile Shell
+shell (t, n, e) = do
+    r <- bindFresh n
+    case lets e of
+        (prefix, CExpr (CMkClo _ captured f)) -> do
+            closureShell r
+            pure (ClosureShell r prefix captured f)
+        (prefix, CExpr (CDataCon _ c xs)) -> do
+            con <- constructor c (length xs)
+            emit (Alloc r (1 + length xs))
+            writeTag r con
+            pure (DataShell r prefix (toList xs))
+        _ | MTyArr{} <- t -> do
+              closureShell r
+              pure (CopyShell r e)
+          | otherwise ->
+              failWith [i|#{renderName n} is defined in terms of itself, but is neither a function nor a constructor|]
+    where
+    closureShell r = do
+        emit (Alloc r 2)
+        fp <- freshReg
+        emit (LoadFunAddr fp LetRecTrap)
+        emit (WriteHeap r 0 fp)
+        z <- freshReg
+        emit (Mov z 0)
+        emit (WriteHeap r 1 z)
+
+fill :: Shell -> Compile ()
+fill = \case
+    ClosureShell r prefix captured f -> do
+        mapM_ (uncurry bindLet) prefix
+        checkCaptures captured f
+        er <- buildEnv captured
+        fillClosure r f er
+    DataShell r prefix xs -> do
+        mapM_ (uncurry bindLet) prefix
+        traverse atom xs >>= writeFields r
+    CopyShell r e -> do
+        v <- valueN e
+        forM_ [0, 1] $ \off -> do
+            x <- freshReg
+            emit (ReadHeap x v off)
+            emit (WriteHeap r off x)
+
+lets :: NExpr Ty Name -> ([(Name, NExpr Ty Name)], NExpr Ty Name)
+lets = \case
+    NLet _ n e b -> let (prefix, final) = lets b in ((n, e) : prefix, final)
+    e            -> ([], e)
+
+mentions :: Set Name -> NExpr Ty Name -> Bool
+mentions ns = goN
+    where
+    goN = \case
+        AExpr a      -> goA a
+        CExpr c      -> goC c
+        NLet _ _ e b -> goN e || goN b
+        NLetRec bs b -> any (\(_, _, e) -> goN e) bs || goN b
+        NTerminate a -> goA a
+
+    goC = \case
+        CApp _ f xs     -> any goA (f : xs)
+        CMkClo _ env _  -> any (`S.member` ns) (M.elems env)
+        CDataCon _ _ xs -> any goA xs
+        CCase _ s alts  -> goA s || any (goN . snd) alts
+        CBinOp _ _ a b  -> goA a || goA b
+
+    goA = \case
+        ATerm (Var _ v) -> S.member v ns
+        _               -> False
+
+-- TODO alternatives are tested one at a time; compile to a decision tree with a Switch (jump table) on tags
+alternatives :: R -> [(Pattern Name, NExpr Ty Name)] -> (NExpr Ty Name -> Compile ()) -> Compile ()
+alternatives _ [] _ =
+    finish (Trap "no case alternative matches")
+alternatives r ((p, body) : rest) arm = do
+    saved   <- getsS bindings
+    failLbl <- freshLabel
+    match r p failLbl (arm body)
+    unless (irrefutable p) $ do
+        enter failLbl
+        restore saved
+        alternatives r rest arm
+
+irrefutable :: Pattern s -> Bool
+irrefutable = \case
+    PWild  -> True
+    PVar{} -> True
+    _      -> False
+
+match :: R -> Pattern Name -> Label -> Compile () -> Compile ()
+match r pat failLbl andThen =
+    case pat of
+
+        PWild -> andThen
+
+        PVar v -> bind v r >> andThen
+
+        PLitInt n -> do
+            l <- freshReg
+            emit (Mov l n)
+            testEq r l andThen
+
+        PDataCon c ps -> do
+            con <- constructor c (length ps)
+            l   <- freshReg
+            emit (Mov l (conTag con))
+            case conRep con of
+                Immediate -> testEq r l andThen
+                _ -> do
+                    t <- freshReg
+                    emit (ReadHeap t r 0)
+                    testEq t l (fields ps 1)
+
+    where
+    testEq a b k = do
+        c  <- freshReg
+        emit (Bin c Equals a b)
+        ok <- freshLabel
+        finish (Branch c ok failLbl)
+        enter ok
+        k
+
+    fields [] _ = andThen
+    fields (PWild : ps) off = fields ps (off + 1)
+    fields (p : ps) off = do
+        f <- freshReg
+        emit (ReadHeap f r off)
+        match f p failLbl (fields ps (off + 1))
+
+constructor :: Name -> Int -> Compile Con
+constructor c arity =
+    asks (M.lookup c . envCons) >>= \case
+        Nothing -> failWith [i|unknown constructor #{renderName c}|]
+        Just con
+            | conArity con /= arity ->
+                failWith [i|constructor #{renderName c} has #{conArity con} fields, given #{arity}|]
+            | otherwise -> pure con
+
+isString :: Atom Ty Name -> Bool
+isString = \case
+    ATerm (LitString _) -> True
+    ATerm (Var t _)     -> t == MTyCon "String"
+    _                   -> False
+
+intern :: ByteString -> Compile Int
+intern s = do
+    table <- getsS strings
+    case M.lookup s table of
+        Just ix -> pure ix
+        Nothing -> do
+            let ix = M.size table
+            modifyS (\st -> st { strings = M.insert s ix table })
+            pure ix
+
+localVar :: Name -> Compile R
+localVar v =
+    getsS (M.lookup v . bindings) >>= \case
+        Just r  -> pure r
+        Nothing -> failWith [i|captured variable #{renderName v} is not in scope|]
+
+startAt :: Label -> Name -> Compile ()
+startAt lbl n =
+    modifyS $ \st -> st { nextReg   = 0
+                        , bindings  = M.empty
+                        , instrs    = []
+                        , current   = lbl
+                        , owner     = n
+                        , nextLabel = 0
+                        }
+
+enter :: Label -> Compile ()
+enter lbl = modifyS (\st -> st { current = lbl })
+
+finish :: Terminator Label -> Compile ()
+finish term = do
+    st <- lift get
+    let lbl = current st
+    when (M.member lbl (blocks st)) $
+        failWith [i|block #{show lbl} was emitted twice|]
+    lift $ put st { instrs = []
+                  , blocks = M.insert lbl (Block lbl (reverse (instrs st)) term) (blocks st)
+                  }
+
+freshLabel :: Compile Label
+freshLabel = do
+    st <- lift get
+    lift $ put st { nextLabel = nextLabel st + 1 }
+    pure (Local (owner st) (nextLabel st))
+
+freshReg :: Compile R
+freshReg = do
+    st <- lift get
+    lift $ put st { nextReg = nextReg st + 1 }
+    pure (R (nextReg st))
+
+emit :: Instr Label -> Compile ()
+emit x = modifyS (\st -> st { instrs = x : instrs st })
+
+bind :: Name -> R -> Compile ()
+bind v r = modifyS (\st -> st { bindings = M.insert v r (bindings st) })
+
+bindFresh :: Name -> Compile R
+bindFresh v = do
+    r <- freshReg
+    bind v r
+    pure r
+
+restore :: Map Name R -> Compile ()
+restore saved = modifyS (\st -> st { bindings = saved })
+
+getsS :: (CState -> a) -> Compile a
+getsS = lift . gets
+
+modifyS :: (CState -> CState) -> Compile ()
+modifyS = lift . modify'
+
+failWith :: String -> Compile a
+failWith = lift . lift . Left . C8.pack

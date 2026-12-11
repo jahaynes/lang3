@@ -19,9 +19,11 @@ main = getArgs >>= parseArgs [] >>= \case
         let both = runBoth mods
         core <- orDie "type" (bothCore both)
         let anf = join (bothAnf both)
+            machine = join (bothMachine both)
 
-        putStrLn [i|core: #{showResult core}|]
-        putStrLn [i|anf:  #{showResult anf}|]
+        putStrLn [i|core:    #{showResult core}|]
+        putStrLn [i|anf:     #{showResult anf}|]
+        putStrLn [i|machine: #{either (\e -> "error: " <> show e) show machine}|]
 
         case (core, anf) of
             (Right (VInt code), Right (VInt code')) | code == code' -> exitWith (exitCode code)

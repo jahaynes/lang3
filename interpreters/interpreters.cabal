@@ -12,9 +12,11 @@ common common
     build-depends:
         base,
         bytestring,
+        codegen,
         compiler-lib,
         containers,
-        string-interpolate
+        string-interpolate,
+        vector
 
 library
     import:           common
@@ -22,6 +24,7 @@ library
                       Interpret.Both
                       Interpret.Common
                       Interpret.Core
+                      Interpret.Machine
     hs-source-dirs:   src
 
 executable interpret

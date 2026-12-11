@@ -118,6 +118,30 @@ main = defaultMain $ testGroup "interpreters"
             , "main = f (Just 0) + f (Just 5) + f Nothing"
             ]) "105"
 
+    , testCase "a pattern with fields tried against a nullary constructor" $
+        runsTo (C8.unlines
+            [ "List a = Nil | Cons a (List a)"
+            , "len xs = case xs of"
+            , "  Cons _ ys -> 1 + len ys"
+            , "  Nil -> 0"
+            , "main = len (Cons 1 (Cons 2 Nil))"
+            ]) "2"
+
+    , testCase "a cyclic list from a recursive let" $
+        runsTo (C8.unlines
+            [ "List a = Nil | Cons a (List a)"
+            , "take n xs = if n == 0 then 0 else case xs of"
+            , "  Nil -> 0"
+            , "  Cons y ys -> y + take (n - 1) ys"
+            , "main = let xs = Cons 2 (Cons 3 xs) in take 5 xs"
+            ]) "12"
+
+    , testCase "a local recursive closure that captures" $
+        runsTo "f k = let go n = if n == 0 then k else go (n - 1) in go 3\nmain = f 7" "7"
+
+    , testCase "a deep tail-recursive loop" $
+        runsTo "loop n acc = if n == 0 then acc else loop (n - 1) (acc + 1)\nmain = loop 100000 0" "100000"
+
     , testCase "short circuit" $
         runsTo "main = if False && 1 / 0 == 1 then 1 else 2" "2"
 
@@ -446,6 +470,9 @@ runsModuleTo :: [LoadedModule] -> String -> Assertion
 runsModuleTo mods expected = do
     check "core"               (join (bothCore both))
     check "anf"                (join (bothAnf both))
+    case join (bothMachine both) of
+        Left err -> assertFailure [i|machine: #{err}|]
+        Right n  -> ("machine" :: String, show n) @?= ("machine", expected)
     check "core, whole program" (inferModule md >>= monomorphise >>= runCore)
     check "anf, whole program"  (compile md >>= runAnf)
     where
