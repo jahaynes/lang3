@@ -13,6 +13,7 @@ executable compiler-server
     main-is:            Main.hs
     build-depends:
         base,
+        codegen,
         compiler-lib,
         directory,
         bytestring,

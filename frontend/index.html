@@ -9,10 +9,10 @@
 </head>
 <body>
   <!-- Compile POSTs `source` to /compile; the HTML response replaces #output (parsed,
-       pretty-printed) and, out of band, #compiled (result of the full compile pipeline),
-       and resets #core and #anf.
-       Run POSTs to /run, which does the same and also fills #core (core interpreter)
-       and #anf (ANF interpreter).
+       pretty-printed) and, out of band, #compiled (ANF) and #codegen (generated
+       instructions), and resets #core, #anf and #machine.
+       Run POSTs to /run, which does the same and also fills #core (core interpreter),
+       #anf (ANF interpreter) and #machine (abstract machine running the generated code).
        The X-Compile-Status (ok|error) and X-Run-Status (ok|disagree|error) response
        headers drive the status bar. -->
   <form hx-target="#output" hx-swap="outerHTML" hx-indicator="main" onsubmit="return false">
@@ -51,11 +51,13 @@ main =
 </textarea>
       <div class="column">
         <section><h2>parsed</h2><pre id="output"></pre></section>
-        <section><h2>compiled (anf)</h2><pre id="compiled"></pre></section>
+        <section><h2>anf</h2><pre id="compiled"></pre></section>
+        <section><h2>compiled</h2><pre id="codegen"></pre></section>
       </div>
       <div class="column">
-        <section><h2>core interpreter</h2><pre id="core"></pre></section>
-        <section><h2>anf interpreter</h2><pre id="anf"></pre></section>
+        <section><h2>interpreted</h2><pre id="core"></pre></section>
+        <section><h2>anf-interpreted</h2><pre id="anf"></pre></section>
+        <section><h2>abstract-machine</h2><pre id="machine"></pre></section>
       </div>
     </main>
   </form>

@@ -9,7 +9,6 @@ import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.IntMap.Strict      (IntMap)
 import qualified Data.IntMap.Strict as IM
-import           Data.List               (foldl')
 import           Data.String.Interpolate (i)
 import qualified Data.Vector as V
 

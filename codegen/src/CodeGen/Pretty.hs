@@ -5,6 +5,7 @@ module CodeGen.Pretty ( renderLabel
 import CodeGen.InstructionSet (Block (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
 
 import qualified Data.ByteString.Char8 as C8
+import           Data.List             (sortOn)
 import qualified Data.Map.Strict as M
 
 renderProgram :: Program Label -> String
@@ -13,8 +14,14 @@ renderProgram prog = unlines $
     <> zipWith (\ix s -> "  " <> show (ix :: Int) <> ": " <> static s) [0 ..] (programStatics prog)
     <> [ "strings:" ]
     <> zipWith (\ix s -> "  " <> show (ix :: Int) <> ": " <> show s) [0 ..] (programStrings prog)
-    <> concatMap block (M.elems (programBlocks prog))
+    <> concatMap block (sortOn (order . blockLabel) (M.elems (programBlocks prog)))
     where
+    order = \case
+        Entry      -> (0 :: Int, "", -1)
+        LetRecTrap -> (1, "", -1)
+        Fun n      -> (2, n, -1)
+        Local n ix -> (2, n, ix)
+
     static = \case
         StaticClosure l -> "closure " <> renderLabel l
         StaticData tag  -> "data " <> show tag

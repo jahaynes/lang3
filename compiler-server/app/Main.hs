@@ -2,8 +2,9 @@
 
 module Main ( main ) where
 
+import CodeGen.Pretty          (renderProgram)
 import Interpret.Both          (Both (..), runBoth)
-import Interpret.Common        (Value, renderValue)
+import Interpret.Common        (renderValue)
 import Core.Module             (renderModuleName)
 import Loader                  (LoadedModule (..), loadSource)
 import Pretty.Class            (prettyAnf, prettyModule)
@@ -48,8 +49,8 @@ instance MimeRender HTML Text where
 -- X-Compile-Status is "ok" or "error"; the page uses it to colour the status bar.
 type CompileResult = Headers '[Header "X-Compile-Status" Text] Text
 
--- X-Run-Status is "ok" (both interpreters succeeded and agree), "disagree",
--- or "error" (either one failed, or wasn't run).
+-- X-Run-Status is "ok" (every interpreter succeeded and they agree), "disagree",
+-- or "error" (any one failed, or wasn't run).
 type RunResult = Headers '[Header "X-Compile-Status" Text, Header "X-Run-Status" Text] Text
 
 type Api = "compile" :> ReqBody '[FormUrlEncoded] CompileReq :> Post '[HTML] CompileResult
@@ -66,8 +67,9 @@ server staticDir libDir = compileH libDir
 
 -- Errors are returned as 200 so htmx swaps them into the output panes.
 -- The response replaces #output (the pretty-printed parse) and, out of band,
--- #compiled (the result of the full Pipeline.compile). The interpreter panes
--- are reset, since their results no longer match the source.
+-- #compiled (the ANF from Pipeline.compile) and #codegen (the generated
+-- instructions). The interpreter panes are reset, since their results no
+-- longer match the source.
 -- Imports in the source are resolved against libDir.
 compileH :: FilePath -> CompileReq -> Handler CompileResult
 compileH libDir (CompileReq src) = do
@@ -75,19 +77,26 @@ compileH libDir (CompileReq src) = do
     let (status, panes) = compilePanes (withBoth loaded)
     pure . addHeader status $ panes <> notRun
   where
-    notRun = pane "core" Skipped "not run: press Run" <> pane "anf" Skipped "not run: press Run"
+    notRun = foldMap (\p -> pane p Skipped "not run: press Run") ["core", "anf", "machine"]
 
 withBoth :: Either ByteString [LoadedModule] -> Either ByteString ([LoadedModule], Both)
 withBoth = fmap (\mods -> (mods, runBoth mods))
 
 compilePanes :: Either ByteString ([LoadedModule], Both) -> (Text, Text)
 compilePanes = \case
-    Left err -> ("error", pane "output" Failed (decode err) <> pane "compiled" Skipped "not run: parse failed")
+    Left err -> ( "error"
+                , pane "output" Failed (decode err)
+               <> pane "compiled" Skipped "not run: parse failed"
+               <> pane "codegen" Skipped "not run: parse failed" )
     Right (mods, both) ->
         let parsed = pane "output" Succeeded (decode (prettyModules mods))
-        in case bothCompiled both of
-            Left err -> ("error", parsed <> pane "compiled" Failed (decode err))
-            Right nm -> ("ok",    parsed <> pane "compiled" Succeeded (decode (prettyAnf nm)))
+        in case (bothCompiled both, bothCodegen both) of
+            (Left err, _) -> ("error", parsed <> pane "compiled" Failed (decode err)
+                                              <> pane "codegen" Skipped "not run: compile failed")
+            (Right nm, Left err) -> ("error", parsed <> pane "compiled" Succeeded (decode (prettyAnf nm))
+                                                     <> pane "codegen" Failed (decode err))
+            (Right nm, Right prog) -> ("ok", parsed <> pane "compiled" Succeeded (decode (prettyAnf nm))
+                                                    <> pane "codegen" Succeeded (T.pack (renderProgram prog)))
 
 prettyModules :: [LoadedModule] -> ByteString
 prettyModules mods = C8.intercalate "\n" [ "-- " <> renderModuleName (lmName m) <> "\n" <> prettyModule (lmModule m) | m <- mods ]
@@ -97,18 +106,19 @@ runH libDir (CompileReq src) = do
     loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
     let results         = withBoth loaded
         (status, panes) = compilePanes results
-    (core, anf) <- liftIO $ case results of
-        Left _   -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed")
+    (core, anf, machine) <- liftIO $ case results of
+        Left _   -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed", NotRun "not run: parse failed")
         Right (_, both) -> do
-            core <- either (pure . NotRun . ("not run: " <>) . decode) interpret (bothCore both)
-            anf  <- either (const (pure (NotRun "not run: compile failed"))) interpret (bothAnf both)
-            pure (core, anf)
-    let runStatus = case (core, anf) of
-            (Ran a, Ran b) | a == b    -> "ok"
-                           | otherwise -> "disagree"
-            _                          -> "error"
+            core    <- either (pure . NotRun . ("not run: " <>) . decode) (interpret renderValue) (bothCore both)
+            anf     <- either (const (pure (NotRun "not run: compile failed"))) (interpret renderValue) (bothAnf both)
+            machine <- either (const (pure (NotRun "not run: codegen failed"))) (interpret show) (bothMachine both)
+            pure (core, anf, machine)
+    let runStatus = case (core, anf, machine) of
+            (Ran a, Ran b, Ran c) | a == b && b == c -> "ok"
+                                  | otherwise        -> "disagree"
+            _                                        -> "error"
     pure . addHeader status . addHeader runStatus $
-        panes <> runPane "core" core <> runPane "anf" anf
+        panes <> runPane "core" core <> runPane "anf" anf <> runPane "machine" machine
 
 data Run = Ran Text | Crashed Text | NotRun Text
 
@@ -118,10 +128,10 @@ runPane ident = \case
     Crashed e -> pane ident Failed e
     NotRun r  -> pane ident Skipped r
 
-interpret :: Either ByteString (Value ByteString) -> IO Run
-interpret result = do
+interpret :: (a -> String) -> Either ByteString a -> IO Run
+interpret render result = do
     out <- try . timeout runLimitMicros . evaluate . forced $
-               either (Left . decode) (Right . T.pack . renderValue) result
+               either (Left . decode) (Right . T.pack . render) result
     pure $ case out of
         Left e                -> Crashed ("exception: " <> T.pack (show (e :: SomeException)))
         Right Nothing         -> Crashed "timed out after 5s"

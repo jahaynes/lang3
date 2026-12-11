@@ -27,7 +27,7 @@ main {
 }
 .column {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: repeat(3, minmax(0, 1fr));
   min-height: 0; min-width: 0;
   border-left: 1px solid #333;
 }
