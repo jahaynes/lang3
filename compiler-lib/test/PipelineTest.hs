@@ -1,7 +1,7 @@
 module PipelineTest ( tests ) where
 
 import Core.Expression  (Op (..), Term (..))
-import Core.Module      (ModuleName (..), startPoint)
+import Core.Module      (ModuleName (..), fromPrelude, startPoint)
 import Loader           (fromDisk, libraryDir, loadWith)
 import Pipeline         (compileProgram)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
@@ -30,6 +30,24 @@ tests = testGroup "Pipeline"
                 (NLet bool "anf_0" (CExpr (CApp bool (ATerm (Var (MTyArr [int, int] bool) "Ord$Int$Core.lessEquals"))
                                                [ATerm (Var int "y"), ATerm (Var int "x")]))
                     (CExpr (CBinOp bool Equals (ATerm (Var bool "anf_0")) (ACon bool "False")))))
+
+    , testCase "only the prelude's functions are from the prelude" $
+        compiled (C8.unlines
+            [ "Box = Box Int"
+            , "instance Eq Box"
+            , "    equals a b = True"
+            , "class Size a"
+            , "    size : a -> Int"
+            , "instance Size Int"
+            , "    size n = n"
+            , "f x = \\y. x + y"
+            , "main = if Box 1 /= Box 2 && 1 < 2 then size ((f 1) 2) else 0"
+            ]) >>= \case
+            Left err -> assertFailure (C8.unpack err)
+            Right (NModule fs) ->
+                S.fromList [ n | NFun n _ _ _ _ <- fs, not (fromPrelude n) ] @?=
+                    S.fromList [ "Eq$Main.Box$Core.equals", "Main.Size$Int$Main.size"
+                               , "Main.f", "Main.f$0", "Main.main", startPoint ]
 
     , testGroup "main must be an Int"
 

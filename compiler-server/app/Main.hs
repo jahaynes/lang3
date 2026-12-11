@@ -2,12 +2,14 @@
 
 module Main ( main ) where
 
-import CodeGen.Pretty          (renderProgram)
+import CodeGen.InstructionSet  (Label (..))
+import CodeGen.Pretty          (renderProgramWhere)
 import Interpret.Both          (Both (..), runBoth)
 import Interpret.Common        (renderValue)
-import Core.Module             (renderModuleName)
+import Core.Module             (fromPrelude, preludeName, renderModuleName)
 import Loader                  (LoadedModule (..), loadSource)
 import Pretty.Class            (prettyAnf, prettyModule)
+import Transform.Anf           (NFun (..), NModule (..))
 
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
@@ -68,8 +70,8 @@ server staticDir libDir = compileH libDir
 -- Errors are returned as 200 so htmx swaps them into the output panes.
 -- The response replaces #output (the pretty-printed parse) and, out of band,
 -- #compiled (the ANF from Pipeline.compile) and #codegen (the generated
--- instructions). The interpreter panes are reset, since their results no
--- longer match the source.
+-- instructions), leaving out what comes from the prelude. The interpreter
+-- panes are reset, since their results no longer match the source.
 -- Imports in the source are resolved against libDir.
 compileH :: FilePath -> CompileReq -> Handler CompileResult
 compileH libDir (CompileReq src) = do
@@ -93,13 +95,23 @@ compilePanes = \case
         in case (bothCompiled both, bothCodegen both) of
             (Left err, _) -> ("error", parsed <> pane "compiled" Failed (decode err)
                                               <> pane "codegen" Skipped "not run: compile failed")
-            (Right nm, Left err) -> ("error", parsed <> pane "compiled" Succeeded (decode (prettyAnf nm))
+            (Right nm, Left err) -> ("error", parsed <> pane "compiled" Succeeded (decode (prettyAnf (ownAnf nm)))
                                                      <> pane "codegen" Failed (decode err))
-            (Right nm, Right prog) -> ("ok", parsed <> pane "compiled" Succeeded (decode (prettyAnf nm))
-                                                    <> pane "codegen" Succeeded (T.pack (renderProgram prog)))
+            (Right nm, Right prog) -> ("ok", parsed <> pane "compiled" Succeeded (decode (prettyAnf (ownAnf nm)))
+                                                    <> pane "codegen" Succeeded (T.pack (renderProgramWhere ownLabel prog)))
 
 prettyModules :: [LoadedModule] -> ByteString
-prettyModules mods = C8.intercalate "\n" [ "-- " <> renderModuleName (lmName m) <> "\n" <> prettyModule (lmModule m) | m <- mods ]
+prettyModules mods = C8.intercalate "\n" [ "-- " <> renderModuleName (lmName m) <> "\n" <> prettyModule (lmModule m)
+                                         | m <- mods, lmName m /= preludeName ]
+
+ownAnf :: NModule t ByteString -> NModule t ByteString
+ownAnf (NModule fs) = NModule [ f | f@(NFun n _ _ _ _) <- fs, not (fromPrelude n) ]
+
+ownLabel :: Label -> Bool
+ownLabel = \case
+    Fun n     -> not (fromPrelude n)
+    Local n _ -> not (fromPrelude n)
+    _         -> True
 
 runH :: FilePath -> CompileReq -> Handler RunResult
 runH libDir (CompileReq src) = do

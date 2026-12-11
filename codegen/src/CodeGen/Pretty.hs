@@ -1,5 +1,6 @@
 module CodeGen.Pretty ( renderLabel
                       , renderProgram
+                      , renderProgramWhere
                       ) where
 
 import CodeGen.InstructionSet (Block (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
@@ -9,13 +10,20 @@ import           Data.List             (sortOn)
 import qualified Data.Map.Strict as M
 
 renderProgram :: Program Label -> String
-renderProgram prog = unlines $
+renderProgram = renderProgramWhere (const True)
+
+renderProgramWhere :: (Label -> Bool) -> Program Label -> String
+renderProgramWhere keep prog = unlines $
        [ "statics:" ]
-    <> zipWith (\ix s -> "  " <> show (ix :: Int) <> ": " <> static s) [0 ..] (programStatics prog)
+    <> [ "  " <> show (ix :: Int) <> ": " <> static s | (ix, s) <- zip [0 ..] (programStatics prog), keepStatic s ]
     <> [ "strings:" ]
     <> zipWith (\ix s -> "  " <> show (ix :: Int) <> ": " <> show s) [0 ..] (programStrings prog)
-    <> concatMap block (sortOn (order . blockLabel) (M.elems (programBlocks prog)))
+    <> concatMap block (sortOn (order . blockLabel) (filter (keep . blockLabel) (M.elems (programBlocks prog))))
     where
+    keepStatic = \case
+        StaticClosure l -> keep l
+        StaticData _    -> True
+
     order = \case
         Entry      -> (0 :: Int, "", -1)
         LetRecTrap -> (1, "", -1)

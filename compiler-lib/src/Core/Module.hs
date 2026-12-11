@@ -7,6 +7,7 @@ module Core.Module ( ClassDefn (..)
                    , ModuleName (..)
                    , TypeSig (..)
                    , entryPoint
+                   , fromPrelude
                    , startPoint
                    , inImportOrder
                    , inModule
@@ -114,6 +115,14 @@ entryPoint = "Main.main"
 -- terminates with its result. No source name can start with "$".
 startPoint :: IsString s => s
 startPoint = "$start"
+
+fromPrelude :: ByteString -> Bool
+fromPrelude name =
+    case C8.split '$' name of
+        first : rest
+            | (renderModuleName preludeName <> ".") `BS.isPrefixOf` first -> True
+            | not (BS.null first), C8.notElem '.' first, tycon : _ : _ <- rest -> C8.notElem '.' tycon
+        _ -> False
 
 moduleLabel :: ModuleName -> ByteString
 moduleLabel name
