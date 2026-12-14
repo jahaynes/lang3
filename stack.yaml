@@ -1,4 +1,4 @@
 snapshot:
-  url: https://raw.githubusercontent.com/commercialhaskell/stackage-snapshots/master/lts/24/69.yaml
+  url: https://raw.githubusercontent.com/commercialhaskell/stackage-snapshots/master/lts/24/72.yaml
 
 packages: [codegen, compiler-lib, compiler-server, interpreters]
