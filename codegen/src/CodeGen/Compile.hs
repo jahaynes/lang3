@@ -1,7 +1,7 @@
 module CodeGen.Compile ( compileModule
                        ) where
 
-import CodeGen.InstructionSet (Block (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
+import CodeGen.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
 import Core.Expression        (Op (Equals), Pattern (..), Term (..))
 import Core.Module            (startPoint)
 import Transform.Anf          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
@@ -52,7 +52,8 @@ data CState =
            , current   :: !Label
            , owner     :: !Name
            , nextLabel :: !Int
-           , blocks    :: !(Map Label (Block Label))
+           , blocks    :: ![Block Label]
+           , functions :: !(Map Label (Function Label))
            , strings   :: !(Map ByteString Int)
            }
 
@@ -71,15 +72,15 @@ compileModule dds (NModule fs) = do
     (cons, sharedTags) <- constructors (length closureNames) dds
     let env = Env cons globals (M.fromList (zip closureNames [0 ..]))
     st <- execStateT (runReaderT (compileEntry >> mapM_ compileFun fs) env) initial
-    pure Program { programBlocks  = blocks st
-                 , programEntry   = Entry
-                 , programStatics = map (StaticClosure . Fun) closureNames <> map StaticData sharedTags
-                 , programStrings = map fst (sortOn snd (M.toList (strings st)))
+    pure Program { programFunctions = functions st
+                 , programEntry     = Entry
+                 , programStatics   = map (StaticClosure . Fun) closureNames <> map StaticData sharedTags
+                 , programStrings   = map fst (sortOn snd (M.toList (strings st)))
                  }
     where
     globals      = M.fromList [ (n, Global fvs (length ps)) | NFun n _ fvs ps _ <- fs ]
     closureNames = [ n | (n, Global fvs arity) <- M.toList globals, S.null fvs, arity > 0 ]
-    initial      = CState 0 M.empty [] Entry startPoint 0 M.empty M.empty
+    initial      = CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty
 
 constructors :: Int -> [DataDefn Name] -> Either ByteString (Map Name Con, [Int])
 constructors firstShared dds = do
@@ -100,25 +101,25 @@ constructors firstShared dds = do
 
 compileEntry :: Compile ()
 compileEntry = do
-    startAt Entry startPoint
-    env <- freshReg
-    emit (Mov env 0)
-    emit (Push env)
-    finish (Jump (Fun startPoint))
-    startAt LetRecTrap startPoint
-    finish (Trap "a recursive binding was used before it was defined")
+    function Entry startPoint $ do
+        env <- freshReg
+        emit (Mov env 0)
+        finish (TailCall (Direct (Fun startPoint)) [env])
+        pure []
+    function LetRecTrap startPoint $ do
+        finish (Trap "a recursive binding was used before it was defined")
+        pure []
 
 compileFun :: NFun Ty Name -> Compile ()
-compileFun (NFun n _ fvs ps body) = do
-    startAt (Fun n) n
-    er <- freshReg
-    emit (Pop er)
-    forM_ (zip [0 ..] (S.toList fvs)) $ \(ix, v) -> do
-        r <- bindFresh v
-        emit (ReadHeap r er ix)
-    rs <- traverse bindFresh ps
-    mapM_ (emit . Pop) rs
-    tailN body
+compileFun (NFun n _ fvs ps body) =
+    function (Fun n) n $ do
+        er <- freshReg
+        rs <- traverse bindFresh ps
+        forM_ (zip [0 ..] (S.toList fvs)) $ \(ix, v) -> do
+            r <- bindFresh v
+            emit (ReadHeap r er ix)
+        tailN body
+        pure (er : rs)
 
 tailN :: NExpr Ty Name -> Compile ()
 tailN = \case
@@ -139,9 +140,8 @@ valueN = \case
 tailC :: CExpr Ty Name -> Compile ()
 tailC = \case
     CApp _ f xs -> do
-        (fp, env, xs') <- callee f xs
-        pushArgs env xs'
-        finish (TailCall fp)
+        (fn, args) <- callee f xs
+        finish (TailCall fn args)
     CCase _ s alts -> do
         r <- atom s
         alternatives r alts tailN
@@ -150,9 +150,7 @@ tailC = \case
 valueC :: CExpr Ty Name -> Compile R
 valueC = \case
 
-    CApp _ f xs -> do
-        (fp, env, xs') <- callee f xs
-        call fp env xs'
+    CApp _ f xs -> callee f xs >>= uncurry call
 
     CMkClo _ captured f -> do
         checkCaptures captured f
@@ -195,7 +193,7 @@ valueC = \case
         emit (instr dst op ra rb)
         pure dst
 
-callee :: Atom Ty Name -> [Atom Ty Name] -> Compile (R, R, [R])
+callee :: Atom Ty Name -> [Atom Ty Name] -> Compile (Callee Label, [R])
 callee f xs =
     globalHead f >>= \case
 
@@ -205,11 +203,9 @@ callee f xs =
             unless (arity == length xs) $
                 failWith [i|#{renderName g} takes #{arity} arguments, given #{length xs}|]
             xs' <- traverse atom xs
-            fp  <- freshReg
-            emit (LoadFunAddr fp (Fun g))
             env <- freshReg
             emit (Mov env 0)
-            pure (fp, env, xs')
+            pure (Direct (Fun g), env : xs')
 
         Nothing -> do
             fr  <- atom f
@@ -218,7 +214,7 @@ callee f xs =
             env <- freshReg
             emit (ReadHeap fp fr 0)
             emit (ReadHeap env fr 1)
-            pure (fp, env, xs')
+            pure (Indirect fp, env : xs')
 
 globalHead :: Atom Ty Name -> Compile (Maybe (Name, Global))
 globalHead = \case
@@ -229,18 +225,11 @@ globalHead = \case
             else fmap ((,) g) <$> asks (M.lookup g . envGlobals)
     _ -> pure Nothing
 
-call :: R -> R -> [R] -> Compile R
-call fp env xs = do
-    pushArgs env xs
-    emit (CallIndirect fp)
+call :: Callee Label -> [R] -> Compile R
+call fn args = do
     r <- freshReg
-    emit (Pop r)
+    emit (Call r fn args)
     pure r
-
-pushArgs :: R -> [R] -> Compile ()
-pushArgs env xs = do
-    mapM_ (emit . Push) (reverse xs)
-    emit (Push env)
 
 atom :: Atom Ty Name -> Compile R
 atom = \case
@@ -279,11 +268,9 @@ globalValue v =
         Just (Global fvs arity)
             | not (S.null fvs) -> failWith [i|closure code #{renderName v} referenced without mkclo|]
             | arity == 0 -> do
-                fp  <- freshReg
-                emit (LoadFunAddr fp (Fun v))
                 env <- freshReg
                 emit (Mov env 0)
-                call fp env []
+                call (Direct (Fun v)) [env]
             | otherwise -> staticClosure v
 
 staticClosure :: Name -> Compile R
@@ -509,15 +496,21 @@ localVar v =
         Just r  -> pure r
         Nothing -> failWith [i|captured variable #{renderName v} is not in scope|]
 
-startAt :: Label -> Name -> Compile ()
-startAt lbl n =
+function :: Label -> Name -> Compile [R] -> Compile ()
+function lbl n body = do
     modifyS $ \st -> st { nextReg   = 0
                         , bindings  = M.empty
                         , instrs    = []
                         , current   = lbl
                         , owner     = n
                         , nextLabel = 0
+                        , blocks    = []
                         }
+    params <- body
+    st <- lift get
+    when (M.member lbl (functions st)) $
+        failWith [i|function #{show lbl} was emitted twice|]
+    lift $ put st { functions = M.insert lbl (Function lbl params (reverse (blocks st))) (functions st) }
 
 enter :: Label -> Compile ()
 enter lbl = modifyS (\st -> st { current = lbl })
@@ -526,10 +519,10 @@ finish :: Terminator Label -> Compile ()
 finish term = do
     st <- lift get
     let lbl = current st
-    when (M.member lbl (blocks st)) $
+    when (any ((== lbl) . blockLabel) (blocks st)) $
         failWith [i|block #{show lbl} was emitted twice|]
     lift $ put st { instrs = []
-                  , blocks = M.insert lbl (Block lbl (reverse (instrs st)) term) (blocks st)
+                  , blocks = Block lbl (reverse (instrs st)) term : blocks st
                   }
 
 freshLabel :: Compile Label

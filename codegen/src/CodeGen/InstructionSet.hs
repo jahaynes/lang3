@@ -1,4 +1,6 @@
 module CodeGen.InstructionSet ( Block (..)
+                              , Callee (..)
+                              , Function (..)
                               , Instr (..)
                               , Label (..)
                               , Program (..)
@@ -30,19 +32,22 @@ data Instr l
     | LoadStr !R !Int
     | LoadStatic !R !Int
     | LoadFunAddr !R !l
-    | Push !R
-    | Pop !R
-    | CallIndirect !R
+    | Call !R !(Callee l) ![R]
     | Alloc !R !Int
     | WriteHeap !R !Int !R
     | ReadHeap !R !R !Int
+        deriving (Eq, Show, Functor, Foldable, Traversable)
+
+data Callee l
+    = Direct !l
+    | Indirect !R
         deriving (Eq, Show, Functor, Foldable, Traversable)
 
 data Terminator l
     = Return !R
     | Jump !l
     | Branch !R !l !l
-    | TailCall !R
+    | TailCall !(Callee l) ![R]
     | Halt !R
     | Trap !ByteString
         deriving (Eq, Show, Functor, Foldable, Traversable)
@@ -53,14 +58,20 @@ data Block l =
           , blockExit  :: !(Terminator l)
           } deriving (Eq, Show, Functor, Foldable, Traversable)
 
+data Function l =
+    Function { funLabel  :: !l
+             , funParams :: ![R]
+             , funBlocks :: ![Block l]
+             } deriving (Eq, Show, Functor, Foldable, Traversable)
+
 data Static l
     = StaticClosure !l
     | StaticData !Int
         deriving (Eq, Show, Functor, Foldable, Traversable)
 
 data Program l =
-    Program { programBlocks  :: !(Map l (Block l))
-            , programEntry   :: !l
-            , programStatics :: ![Static l]
-            , programStrings :: ![ByteString]
+    Program { programFunctions :: !(Map l (Function l))
+            , programEntry     :: !l
+            , programStatics   :: ![Static l]
+            , programStrings   :: ![ByteString]
             } deriving Show

@@ -1,7 +1,7 @@
 module Interpret.Machine ( runMachine
                          ) where
 
-import CodeGen.InstructionSet (Block (..), Instr (..), R (..), Static (..), Terminator (..))
+import CodeGen.InstructionSet (Block (..), Callee (..), Instr (..), R (..), Static (..), Terminator (..))
 import CodeGen.Link           (LinkedProgram (..))
 import Core.Expression        (Op (..))
 
@@ -13,11 +13,10 @@ import           Data.String.Interpolate (i)
 import qualified Data.Vector as V
 
 data Frame =
-    Frame !(IntMap Int) ![Instr Int] !(Terminator Int)
+    Frame !(IntMap Int) !R ![Instr Int] !(Terminator Int)
 
 data Machine =
     Machine { regs    :: !(IntMap Int)
-            , stack   :: ![Int]
             , calls   :: ![Frame]
             , heap    :: !(IntMap Int)
             , heapTop :: !Int
@@ -28,7 +27,7 @@ type Run a = Either ByteString a
 runMachine :: LinkedProgram -> Run Int
 runMachine prog = enter start (entryAddr prog)
     where
-    (start, staticAddrs) = foldl' allocStatic (Machine IM.empty [] [] IM.empty 1, []) (V.toList (statics prog))
+    (start, staticAddrs) = foldl' allocStatic (Machine IM.empty [] IM.empty 1, []) (V.toList (statics prog))
     staticTable = V.fromList (reverse staticAddrs)
 
     allocStatic (m, addrs) s =
@@ -46,9 +45,9 @@ runMachine prog = enter start (entryAddr prog)
     go m [] term = terminate m term
     go m (x : xs) term =
         case x of
-            CallIndirect r -> do
-                addr <- reg m r
-                enter m { regs = IM.empty, calls = Frame (regs m) xs term : calls m } addr
+            Call d f args -> do
+                (addr, regs') <- invoke m f args
+                enter m { regs = regs', calls = Frame (regs m) d xs term : calls m } addr
             _ -> step m x >>= \m' -> go m' xs term
 
     terminate m = \case
@@ -56,12 +55,14 @@ runMachine prog = enter start (entryAddr prog)
             v <- reg m r
             case calls m of
                 []                         -> failWith "return with no caller"
-                Frame rs body exit : rest -> go m { regs = rs, calls = rest, stack = v : stack m } body exit
+                Frame rs d body exit : rest -> go (set m { regs = rs, calls = rest } d v) body exit
         Jump addr -> enter m addr
         Branch r t f -> do
             v <- reg m r
             enter m (if v /= 0 then t else f)
-        TailCall r -> reg m r >>= enter m { regs = IM.empty }
+        TailCall f args -> do
+            (addr, regs') <- invoke m f args
+            enter m { regs = regs' } addr
         Halt r -> reg m r
         Trap msg -> Left msg
 
@@ -82,12 +83,7 @@ runMachine prog = enter start (entryAddr prog)
                 Nothing   -> failWith [i|no static #{ix}|]
                 Just addr -> pure (set m d addr)
         LoadFunAddr d a  -> pure (set m d a)
-        Push r           -> (\v -> m { stack = v : stack m }) <$> reg m r
-        Pop d            ->
-            case stack m of
-                []       -> failWith "pop from an empty stack"
-                v : rest -> pure (set m { stack = rest } d v)
-        CallIndirect _   -> failWith "call handled by go"
+        Call{}           -> failWith "call handled by go"
         Alloc d n        ->
             let (m', addr) = alloc m n
             in pure (set m' d addr)
@@ -102,6 +98,17 @@ runMachine prog = enter start (entryAddr prog)
             case IM.lookup addr (heap m) of
                 Nothing -> failWith [i|read from unallocated address #{addr}|]
                 Just v  -> pure (set m d v)
+
+    invoke m f args = do
+        addr <- case f of
+                    Direct a   -> pure a
+                    Indirect r -> reg m r
+        vs <- traverse (reg m) args
+        case IM.lookup addr (params prog) of
+            Nothing -> failWith [i|call to #{addr}, which is not a function|]
+            Just ps
+                | length vs < length ps -> failWith [i|call to #{addr} with #{length vs} arguments, expected #{length ps}|]
+                | otherwise -> pure (addr, IM.fromList (zip [ r | R r <- ps ] vs))
 
     str ix = maybe (failWith [i|no string #{ix}|]) pure (strTable prog V.!? ix)
 
