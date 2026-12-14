@@ -31,8 +31,8 @@ emitAssembly prog = do
         , runtime (sym (programEntry prog))
         , mconcat funs
         , ".section .rodata\n"
-        , mconcat (zipWith (\ix -> stringData ("l3_str_" <> intDec ix)) [0 ..] (programStrings prog))
-        , mconcat (zipWith (\ix -> stringData ("l3_msg_" <> intDec ix)) [0 ..] traps)
+        , mconcat (zipWith (\ix -> stringData [i|l3_str_#{ix :: Int}|]) [0 ..] (programStrings prog))
+        , mconcat (zipWith (\ix -> stringData [i|l3_msg_#{ix :: Int}|]) [0 ..] traps)
         , mconcat (map (uncurry stringData) runtimeMessages)
         , ".data\n"
         , mconcat (zipWith static [0 ..] (programStatics prog))
@@ -52,7 +52,7 @@ function ctx (Function lbl bs slots) = do
         [ "\n", sym lbl, ":\n"
         , ins "push rbp"
         , ins "mov rbp, rsp"
-        , if slots > 0 then ins ("sub rsp, " <> intDec (16 * ((8 * slots + 15) `div` 16))) else mempty
+        , if slots > 0 then ins [i|sub rsp, #{16 * ((8 * slots + 15) `div` 16)}|] else mempty
         , mconcat first
         , mconcat body
         ]
@@ -77,13 +77,13 @@ instr = \case
     StrBin d op a b _
         | (d, a, b) /= (rax, rdi, rsi) -> failWith "strbin operands are not in rax, rdi, rsi"
         | otherwise      -> (\cc -> ins "call l3_strcmp" <> ins "cmp rax, 0" <> setcc cc rax) <$> condition op
-    LoadStr d ix         -> pure (lea d ("l3_str_" <> intDec ix))
-    LoadStatic d ix      -> pure (lea d ("l3_static_" <> intDec ix))
+    LoadStr d ix         -> pure (lea d [i|l3_str_#{ix}|])
+    LoadStatic d ix      -> pure (lea d [i|l3_static_#{ix}|])
     LoadFunAddr d l      -> pure (lea d (sym l))
-    Call f _ _           -> pure (ins ("call " <> target f))
+    Call f _ _           -> pure (ins [i|call #{target f}|])
     Alloc d n            -> pure $ mconcat
         [ op2 "mov" (reg d) "qword ptr [rip + l3_hp]"
-        , op2 "lea" (reg scratch) ("[" <> reg d <> " + " <> intDec (8 * max 1 n) <> "]")
+        , op2 "lea" (reg scratch) [i|[#{reg d} + #{8 * max 1 n}]|]
         , op2 "cmp" (reg scratch) "qword ptr [rip + l3_heap_end]"
         , ins "ja l3_out_of_memory"
         , op2 "mov" "qword ptr [rip + l3_hp]" (reg scratch)
@@ -98,11 +98,11 @@ instr = \case
 terminator :: Ctx -> Terminator Reg Label -> Builder
 terminator ctx = \case
     Return _       -> ins "leave" <> ins "ret"
-    Jump l         -> ins ("jmp " <> sym l)
-    Branch r t f   -> op2 "test" (reg r) (reg r) <> ins ("jne " <> sym t) <> ins ("jmp " <> sym f)
-    TailCall f _   -> ins "leave" <> ins ("jmp " <> target f)
+    Jump l         -> ins [i|jmp #{sym l}|]
+    Branch r t f   -> op2 "test" (reg r) (reg r) <> ins [i|jne #{sym t}|] <> ins [i|jmp #{sym f}|]
+    TailCall f _   -> ins "leave" <> ins [i|jmp #{target f}|]
     Halt r         -> op2 "mov" "rdi" (reg r) <> ins "jmp l3_halt"
-    Trap msg       -> op2 "lea" "rsi" ("[rip + l3_msg_" <> intDec (fromMaybe 0 (M.lookup msg (trapIndex ctx))) <> "]") <> ins "jmp l3_trap"
+    Trap msg       -> op2 "lea" "rsi" [i|[rip + l3_msg_#{fromMaybe 0 (M.lookup msg (trapIndex ctx))}]|] <> ins "jmp l3_trap"
 
 binOp :: Op -> Reg -> Reg -> Reg -> Either ByteString Builder
 binOp op d a b =
@@ -118,7 +118,7 @@ binOp op d a b =
                 [ op2 "test" (reg b) (reg b)
                 , ins "jz l3_division_by_zero"
                 , ins "cqo"
-                , ins ("idiv " <> reg b)
+                , ins [i|idiv #{reg b}|]
                 , ins "test rdx, rdx"
                 , ins "jz 1f"
                 , op2 "xor" "rdx" (reg b)
@@ -137,8 +137,8 @@ binOp op d a b =
     into x = if d == x then mempty else op2 "mov" (reg d) (reg x)
 
     boolean o = mconcat
-        [ op2 "test" (reg a) (reg a), ins ("setne " <> byteReg scratch)
-        , op2 "test" (reg b) (reg b), ins ("setne " <> byteReg d)
+        [ op2 "test" (reg a) (reg a), ins [i|setne #{byteReg scratch}|]
+        , op2 "test" (reg b) (reg b), ins [i|setne #{byteReg d}|]
         , op2 o (byteReg d) (byteReg scratch), op2 "movzx" (reg d) (byteReg d)
         ]
 
@@ -153,7 +153,7 @@ condition = \case
     op        -> Left [i|#{show op} has no comparison condition|]
 
 setcc :: Builder -> Reg -> Builder
-setcc cc d = ins ("set" <> cc <> " " <> byteReg d) <> op2 "movzx" (reg d) (byteReg d)
+setcc cc d = ins [i|set#{cc} #{byteReg d}|] <> op2 "movzx" (reg d) (byteReg d)
 
 target :: Callee Reg Label -> Builder
 target = \case
@@ -161,16 +161,16 @@ target = \case
     Indirect r -> reg r
 
 lea :: Reg -> Builder -> Builder
-lea d s = op2 "lea" (reg d) ("[rip + " <> s <> "]")
+lea d s = op2 "lea" (reg d) [i|[rip + #{s}]|]
 
 field :: Reg -> Int -> Builder
-field r o = "qword ptr [" <> reg r <> " + " <> intDec (8 * o) <> "]"
+field r o = [i|qword ptr [#{reg r} + #{8 * o}]|]
 
 slot :: Int -> Builder
-slot k = "qword ptr [rbp - " <> intDec (8 * (k + 1)) <> "]"
+slot k = [i|qword ptr [rbp - #{8 * (k + 1)}]|]
 
 arg :: Int -> Builder
-arg k = "qword ptr [rip + l3_args + " <> intDec (8 * k) <> "]"
+arg k = [i|qword ptr [rip + l3_args + #{8 * k}]|]
 
 reg :: Reg -> Builder
 reg = string7 . regName
@@ -184,7 +184,7 @@ byteReg (Reg n) =
         3 -> "bl"
         6 -> "sil"
         7 -> "dil"
-        _ -> "r" <> intDec n <> "b"
+        _ -> [i|r#{n}b|]
 
 rax, rdx, rsi, rdi :: Reg
 rax = Reg 0
@@ -193,10 +193,10 @@ rsi = Reg 6
 rdi = Reg 7
 
 op2 :: Builder -> Builder -> Builder -> Builder
-op2 o x y = ins (o <> " " <> x <> ", " <> y)
+op2 o x y = ins [i|#{o} #{x}, #{y}|]
 
 ins :: Builder -> Builder
-ins x = "    " <> x <> "\n"
+ins x = [i|    #{x}\n|]
 
 fitsImm32 :: Int -> Bool
 fitsImm32 n = n >= -2147483648 && n <= 2147483647
@@ -205,8 +205,8 @@ sym :: Label -> Builder
 sym = \case
     Entry      -> "l3_entry"
     LetRecTrap -> "l3_letrec_trap"
-    Fun n      -> "f_" <> mangle n
-    Local n ix -> ".L" <> intDec ix <> "_" <> mangle n
+    Fun n      -> [i|f_#{mangle n}|]
+    Local n ix -> [i|.L#{ix}_#{mangle n}|]
 
 mangle :: ByteString -> Builder
 mangle = B.foldr (\w acc -> char w <> acc) mempty
@@ -217,19 +217,19 @@ mangle = B.foldr (\w acc -> char w <> acc) mempty
 
 stringData :: Builder -> ByteString -> Builder
 stringData name s =
-    ".balign 8\n" <> name <> ":\n" <> ins (".quad " <> intDec (B.length s)) <> bytes s
+    [i|.balign 8\n#{name}:\n|] <> ins [i|.quad #{B.length s}|] <> bytes s
 
 bytes :: ByteString -> Builder
 bytes s
     | B.null s  = mempty
-    | otherwise = ins (".byte " <> mconcat (commas (map (intDec . fromIntegral) (B.unpack s))))
+    | otherwise = ins [i|.byte #{mconcat (commas (map (intDec . fromIntegral) (B.unpack s)))}|]
     where
     commas = foldr (\x acc -> if null acc then [x] else x : ", " : acc) []
 
 static :: Int -> Static Label -> Builder
-static ix s = ".balign 8\nl3_static_" <> intDec ix <> ":\n" <> case s of
-    StaticClosure l -> ins (".quad " <> sym l <> ", 0")
-    StaticData tag  -> ins (".quad " <> intDec tag)
+static ix s = [i|.balign 8\nl3_static_#{ix}:\n|] <> case s of
+    StaticClosure l -> ins [i|.quad #{sym l}, 0|]
+    StaticData tag  -> ins [i|.quad #{tag}|]
 
 argArea :: Program Reg -> Int
 argArea prog = maximum (0 : [ k + 1 | f <- M.elems (programFunctions prog), b <- funBlocks f, x <- blockBody b, k <- slotOf x ])

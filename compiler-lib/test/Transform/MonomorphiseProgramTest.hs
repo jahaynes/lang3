@@ -8,10 +8,11 @@ import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
 import TypeSystem.Interface           (Interface (..))
 import TypeSystem.Types               (MType)
 
-import           Data.ByteString       (ByteString)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
-import           Data.List             (sort)
+import           Data.List               (sort)
 import qualified Data.Map.Strict as M
+import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -62,7 +63,7 @@ tests = testGroup "Monomorphise, a module at a time"
     , testCase "differing copies of one name are an error" $
         case linkSpecialisations [[Fun "A.f$Int" (1 :: Int)], [Fun ("A.f$Int" :: ByteString) 2]] of
             Left _  -> pure ()
-            Right r -> assertFailure ("expected an error, got " <> show r)
+            Right r -> assertFailure [i|expected an error, got #{r}|]
     ]
 
 load :: [(ByteString, ByteString)] -> ByteString -> IO [LoadedModule]
@@ -103,8 +104,8 @@ genericsOf :: [(ByteString, ByteString)] -> ByteString -> [ByteString] -> Assert
 genericsOf mods name expected = do
     cs <- checked mods ("import " <> name <> "\nmain = 1")
     case [ cmInterface c | c <- cs, cmName c == ModuleName [name] ] of
-        i : _ -> M.keys (ifaceGenerics i) @?= expected
-        []    -> assertFailure ("no module " <> C8.unpack name)
+        iface : _ -> M.keys (ifaceGenerics iface) @?= expected
+        []        -> assertFailure [i|no module #{name}|]
 
 hashOf :: ByteString -> IO String
 hashOf a = do

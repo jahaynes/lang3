@@ -27,6 +27,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import           Data.Set                   (Set)
 import qualified Data.Set as S
+import           Data.String.Interpolate    (i)
 import           System.Directory           (doesFileExist)
 import           System.FilePath            ((<.>), (</>), joinPath, takeDirectory)
 
@@ -66,8 +67,9 @@ fromDisk roots name = go roots
     rel = moduleFilePath name
     tried = map (</> rel) roots
 
-    go []     = pure . Left $ "Module " <> renderModuleName name <> " not found; looked for:"
-                           <> mconcat [ "\n  " <> C8.pack p | p <- tried ]
+    go :: [FilePath] -> IO (Either ByteString ByteString)
+    go []     = pure . Left $ [i|Module #{renderModuleName name} not found; looked for:|]
+                           <> mconcat [ [i|\n  #{p}|] | p <- tried ]
     go (r:rs) = do
         let p = r </> rel
         exists <- doesFileExist p
@@ -116,10 +118,10 @@ loadPrelude fetch = runExceptT $ do
     src          <- ExceptT (fetch preludeName)
     (header, md) <- liftE (inModule preludeName (runModuleWithHeader src))
     case headerImports header of
-        []  -> liftE (renameAll [parsed preludeName header md]) >>= \case
+        []    -> liftE (renameAll [parsed preludeName header md]) >>= \case
                    [m] -> pure m
                    _   -> throwE "Internal error: renaming the prelude gave other than one module"
-        i:_ -> throwE $ "The prelude can't import anything, but imports " <> renderModuleName i
+        imp:_ -> throwE [i|The prelude can't import anything, but imports #{renderModuleName imp}|]
 
 parsed :: ModuleName -> Header ByteString -> Src -> Parsed
 parsed name (Header imports exports) = Parsed name (withPrelude name imports) exports

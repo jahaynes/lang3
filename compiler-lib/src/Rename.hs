@@ -10,13 +10,14 @@ import Core.Module      (ClassDefn (..), Export (..), Fun (..), InstanceDefn (..
                          TypeSig (..), instanceFunName, preludeName, qualify, qualifyFunction, renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
 
-import           Data.ByteString       (ByteString)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.List             (nub)
+import           Data.List               (nub)
 import qualified Data.Map.Strict as M
-import           Data.Set              (Set)
+import           Data.Set                (Set)
 import qualified Data.Set as S
+import           Data.String.Interpolate (i)
 
 data Exports =
     Exports { exFunctions    :: !(Set ByteString)
@@ -141,10 +142,10 @@ restrictExports md own = fmap mconcat . traverse one
     one = \case
         ExportFun f
             | f `S.member` exFunctions own -> Right mempty { exFunctions = S.singleton f }
-            | otherwise                    -> Left $ "Exported function " <> f <> " is not defined"
+            | otherwise                    -> Left [i|Exported function #{f} is not defined|]
         ExportType t
             | isType t  -> Right mempty { exTypes = S.singleton t }
-            | otherwise -> Left $ "Exported type " <> t <> " is not defined"
+            | otherwise -> Left [i|Exported type #{t} is not defined|]
         ExportTypeAll t ->
             case ( [ dcs | DataDefn t' _ dcs <- getDataDefns md, t' == t ]
                  , [ ms | ClassDefn _ c _ ms <- getClasses md, c == t ] ) of
@@ -153,8 +154,8 @@ restrictExports md own = fmap mconcat . traverse one
                 (_, ms : _)  -> Right mempty { exTypes     = S.singleton t
                                              , exFunctions = S.fromList (map fst ms) }
                 _
-                    | isType t  -> Left $ "Exported type " <> t <> " has no constructors to export"
-                    | otherwise -> Left $ "Exported type " <> t <> " is not defined"
+                    | isType t  -> Left [i|Exported type #{t} has no constructors to export|]
+                    | otherwise -> Left [i|Exported type #{t} is not defined|]
 
     isType t = t `S.member` exTypes own
 
@@ -177,23 +178,25 @@ resolveIn env ns name =
             | otherwise ->
                 case [ m | (m, ex) <- envImports env, name `S.member` inNamespace ns ex ] of
                     [m] -> Right (m, qualifyIn ns m name)
-                    []  -> Left $ "Not in scope: " <> label <> " " <> name
-                    ms  -> Left $ "Ambiguous " <> label <> " " <> name <> ": it could be "
-                               <> BS.intercalate " or " [ renderModuleName m <> "." <> name | m <- ms ]
+                    []  -> Left [i|Not in scope: #{label} #{name}|]
+                    ms  -> Left $ [i|Ambiguous #{label} #{name}: it could be |]
+                               <> BS.intercalate " or " [ [i|#{renderModuleName m}.#{name}|] | m <- ms ]
 
     where
     label = namespaceLabel ns
 
+    qualified :: ModuleName -> ByteString -> Either ByteString (ModuleName, ByteString)
     qualified m x
         | m == envSelf env = from (envOwn env) "define"
         | otherwise =
             case lookup m (envImports env) of
-                Nothing -> Left $ "Module " <> renderModuleName m <> " is not imported, in " <> name
+                Nothing -> Left [i|Module #{renderModuleName m} is not imported, in #{name}|]
                 Just ex -> from ex "export"
         where
+        from :: Exports -> ByteString -> Either ByteString (ModuleName, ByteString)
         from ex verb
             | x `S.member` inNamespace ns ex = Right (m, qualifyIn ns m x)
-            | otherwise = Left $ renderModuleName m <> " does not " <> verb <> " " <> label <> " " <> x
+            | otherwise = Left [i|#{renderModuleName m} does not #{verb} #{label} #{x}|]
 
 renameType :: Env -> Type ByteString -> Either ByteString (Type ByteString)
 renameType env = go

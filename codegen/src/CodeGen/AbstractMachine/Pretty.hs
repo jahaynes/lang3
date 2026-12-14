@@ -6,8 +6,9 @@ module CodeGen.AbstractMachine.Pretty ( renderLabel
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
 
 import qualified Data.ByteString.Char8 as C8
-import           Data.List             (intercalate, sortOn)
+import           Data.List               (intercalate, sortOn)
 import qualified Data.Map.Strict as M
+import           Data.String.Interpolate (i)
 
 renderProgram :: Program Label -> String
 renderProgram = renderProgramWhere (const True)
@@ -15,9 +16,9 @@ renderProgram = renderProgramWhere (const True)
 renderProgramWhere :: (Label -> Bool) -> Program Label -> String
 renderProgramWhere keep prog = unlines $
        [ "statics:" ]
-    <> [ "  " <> show (ix :: Int) <> ": " <> static s | (ix, s) <- zip [0 ..] (programStatics prog), keepStatic s ]
+    <> [ [i|  #{ix :: Int}: #{static s}|] | (ix, s) <- zip [0 ..] (programStatics prog), keepStatic s ]
     <> [ "strings:" ]
-    <> zipWith (\ix s -> "  " <> show (ix :: Int) <> ": " <> show s) [0 ..] (programStrings prog)
+    <> zipWith (\ix s -> [i|  #{ix :: Int}: #{show s}|]) [0 ..] (programStrings prog)
     <> concatMap function (filter (keep . funLabel) (M.elems (programFunctions prog)))
     where
     keepStatic = \case
@@ -30,16 +31,17 @@ renderProgramWhere keep prog = unlines $
         Fun n      -> (2, n, -1)
         Local n ix -> (2, n, ix)
 
+    static :: Static Label -> String
     static = \case
-        StaticClosure l -> "closure " <> renderLabel l
-        StaticData tag  -> "data " <> show tag
+        StaticClosure l -> [i|closure #{renderLabel l}|]
+        StaticData tag  -> [i|data #{tag}|]
 
     function (Function l ps bs) =
-        "" : ("fun " <> renderLabel l <> "(" <> intercalate ", " (map reg ps) <> "):")
+        "" : [i|fun #{renderLabel l}(#{intercalate ", " (map reg ps)}):|]
            : concatMap (block l) (sortOn (order . blockLabel) bs)
 
     block entry (Block l body exit) =
-        [ "  " <> renderLabel l <> ":" | l /= entry ] <> map ("    " <>) (map instr body <> [terminator exit])
+        [ [i|  #{renderLabel l}:|] | l /= entry ] <> map ("    " <>) (map instr body <> [terminator exit])
 
 renderLabel :: Label -> String
 renderLabel = \case
@@ -50,29 +52,29 @@ renderLabel = \case
 
 instr :: Instr Label -> String
 instr = \case
-    Mov d n          -> unwords ["mov", reg d, show n]
-    MovR d s         -> unwords ["mov", reg d, reg s]
-    Bin d op a b     -> unwords ["bin", reg d, show op, reg a, reg b]
-    StrBin d op a b  -> unwords ["strbin", reg d, show op, reg a, reg b]
-    LoadStr d ix     -> unwords ["loadstr", reg d, show ix]
-    LoadStatic d ix  -> unwords ["loadstatic", reg d, show ix]
-    LoadFunAddr d l  -> unwords ["loadfun", reg d, renderLabel l]
-    Call d f xs      -> unwords ["call", reg d, callee f xs]
-    Alloc d n        -> unwords ["alloc", reg d, show n]
-    WriteHeap d o s  -> unwords ["write", reg d <> "[" <> show o <> "]", reg s]
-    ReadHeap d s o   -> unwords ["read", reg d, reg s <> "[" <> show o <> "]"]
+    Mov d n          -> [i|mov #{reg d} #{n}|]
+    MovR d s         -> [i|mov #{reg d} #{reg s}|]
+    Bin d op a b     -> [i|bin #{reg d} #{op} #{reg a} #{reg b}|]
+    StrBin d op a b  -> [i|strbin #{reg d} #{op} #{reg a} #{reg b}|]
+    LoadStr d ix     -> [i|loadstr #{reg d} #{ix}|]
+    LoadStatic d ix  -> [i|loadstatic #{reg d} #{ix}|]
+    LoadFunAddr d l  -> [i|loadfun #{reg d} #{renderLabel l}|]
+    Call d f xs      -> [i|call #{reg d} #{callee f xs}|]
+    Alloc d n        -> [i|alloc #{reg d} #{n}|]
+    WriteHeap d o s  -> [i|write #{reg d}[#{o}] #{reg s}|]
+    ReadHeap d s o   -> [i|read #{reg d} #{reg s}[#{o}]|]
 
 terminator :: Terminator Label -> String
 terminator = \case
-    Return r      -> unwords ["ret", reg r]
-    Jump l        -> unwords ["jump", renderLabel l]
-    Branch r t f  -> unwords ["branch", reg r, renderLabel t, renderLabel f]
-    TailCall f xs -> unwords ["tailcall", callee f xs]
-    Halt r        -> unwords ["halt", reg r]
-    Trap msg      -> unwords ["trap", show msg]
+    Return r      -> [i|ret #{reg r}|]
+    Jump l        -> [i|jump #{renderLabel l}|]
+    Branch r t f  -> [i|branch #{reg r} #{renderLabel t} #{renderLabel f}|]
+    TailCall f xs -> [i|tailcall #{callee f xs}|]
+    Halt r        -> [i|halt #{reg r}|]
+    Trap msg      -> [i|trap #{show msg}|]
 
 callee :: Callee Label -> [R] -> String
-callee f xs = target <> "(" <> intercalate ", " (map reg xs) <> ")"
+callee f xs = [i|#{target}(#{intercalate ", " (map reg xs)})|]
     where
     target = case f of
         Direct l   -> renderLabel l

@@ -24,14 +24,15 @@ module Core.Module ( ClassDefn (..)
 import Transform.Names  (instanceFunName, startPoint)
 import TypeSystem.Types (DataDefn, Pred, Type)
 
-import           Control.Monad   (foldM)
-import           Data.ByteString (ByteString)
+import           Control.Monad           (foldM)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.Char       (isAlphaNum)
-import           Data.Map.Strict (Map)
+import           Data.Char               (isAlphaNum)
+import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
-import           Data.String     (IsString)
+import           Data.String             (IsString)
+import           Data.String.Interpolate (i)
 
 data Module a s =
     Module { getDataDefns :: ![DataDefn s]
@@ -121,7 +122,7 @@ moduleLabel name
     | otherwise              = renderModuleName name
 
 inModule :: ModuleName -> Either ByteString a -> Either ByteString a
-inModule name = either (\e -> Left ("In " <> moduleLabel name <> ": " <> e)) Right
+inModule name = either (\e -> Left [i|In #{moduleLabel name}: #{e}|]) Right
 
 -- | In a message about a module, which already names it, write the
 -- module's own names unqualified: Main.List as List. Other modules' names,
@@ -148,9 +149,9 @@ inImportOrder verb nameAndImports step = fmap (reverse . snd) . foldM go (M.empt
     where
     go (done, acc) x = do
         let (name, imports) = nameAndImports x
-        deps   <- traverse (\i -> maybe (Left (missing name i)) (\r -> Right (i, r)) (M.lookup i done)) imports
+        deps   <- traverse (\imp -> maybe (Left (missing name imp)) (\r -> Right (imp, r)) (M.lookup imp done)) imports
         (r, y) <- inModule name (step x deps)
         pure (M.insert name r done, y : acc)
 
-    missing name i = "Internal error: " <> renderModuleName name <> " was " <> verb <> " before its import "
-                  <> renderModuleName i
+    missing :: ModuleName -> ModuleName -> ByteString
+    missing name imp = [i|Internal error: #{renderModuleName name} was #{verb} before its import #{renderModuleName imp}|]

@@ -5,6 +5,7 @@ import Parse.LexAndParse
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -146,7 +147,7 @@ tests = testGroup "Parse.Expression"
     , testCase "if without else is an error" $
         case runUntypedExpr "if a then 1" of
             Left _  -> pure ()
-            Right e -> assertFailure ("expected a parse error, got: " <> show e)
+            Right e -> assertFailure [i|expected a parse error, got: #{e}|]
 
     , testCase "a constructor in argument position is nullary" $
         parsesTo "f Nil 1"
@@ -186,7 +187,7 @@ rejects :: ByteString -> Assertion
 rejects src =
     case runUntypedExpr src of
         Left _  -> pure ()
-        Right e -> assertFailure $ "expected a parse error, got " <> show e
+        Right e -> assertFailure [i|expected a parse error, got #{e}|]
 
 parsesTo :: ByteString -> Expr () ByteString -> Assertion
 parsesTo src expected =

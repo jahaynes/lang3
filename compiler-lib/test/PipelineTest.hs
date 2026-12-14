@@ -7,10 +7,11 @@ import Pipeline         (compileProgram)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (MType (..))
 
-import           Data.ByteString       (ByteString)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
-import           Data.List             (isPrefixOf)
+import           Data.List               (isPrefixOf)
 import qualified Data.Set as S
+import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -115,7 +116,7 @@ compiledFun src name = compiled src >>= \case
     Right (NModule fs) ->
         case [ f | f@(NFun n _ _ _ _) <- fs, n == name ] of
             [f] -> pure f
-            fs' -> assertFailure ("expected one " <> C8.unpack name <> ", got " <> show (length fs'))
+            fs' -> assertFailure [i|expected one #{name}, got #{length fs'}|]
 
 rejectsWith :: ByteString -> String -> Assertion
 rejectsWith = rejectsWithModules []

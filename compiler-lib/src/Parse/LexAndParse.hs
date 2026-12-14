@@ -13,14 +13,14 @@ import Parse.Module
 import Parse.Parser
 import Parse.Token
 
-import           Data.ByteString             (ByteString)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as C8
-import           Data.IntSet                 (IntSet)
+import           Data.IntSet             (IntSet)
 import qualified Data.IntSet as IS
-import           Data.Vector                 (Vector)
+import           Data.String.Interpolate (i)
+import           Data.Vector             (Vector)
 import qualified Data.Vector as V
-import           Data.Word                   (Word8)
+import           Data.Word               (Word8)
 
 runUntypedExpr :: ByteString -> Either ByteString (Expr () ByteString)
 runUntypedExpr input = do
@@ -33,7 +33,7 @@ runModule input = do
     (imports, md) <- runModuleWithImports input
     case imports of
         []  -> pure md
-        n:_ -> Left $ "Cannot import " <> renderModuleName n <> " here: imports need a loader"
+        n:_ -> Left [i|Cannot import #{renderModuleName n} here: imports need a loader|]
 
 runModuleWithImports :: ByteString
                      -> Either ByteString ([ModuleName], Module (Expr () ByteString) ByteString)
@@ -48,8 +48,7 @@ runModuleWithHeader input = do
     (parseState, md)  <- eModule
     if ps_pos parseState == length tokens
         then pure md
-        else Left $ "Unparsed input from token " <> C8.pack (show (ps_pos parseState))
-                 <> ": " <> C8.pack (show (tokens V.! ps_pos parseState))
+        else Left [i|Unparsed input from token #{ps_pos parseState}: #{tokens V.! ps_pos parseState}|]
 
 lexAndParseWith :: Parser ParseState a
                 -> ByteString

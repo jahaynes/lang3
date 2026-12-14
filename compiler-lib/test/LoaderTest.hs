@@ -7,10 +7,11 @@ import Loader            (LoadedModule (..), fromDisk, libraryDir, loadPrelude, 
 import Parse.LexAndParse (runModule, runModuleWithHeader, runModuleWithImports)
 import TypeSystem.Types  (DCon (..), DataDefn (..), Type (..))
 
-import           Data.ByteString        (ByteString)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.Map.Strict as M
+import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -28,12 +29,12 @@ tests = testGroup "Loader"
     , testCase "import must come before definitions" $
         case runModuleWithImports "main = 1\nimport Foo" of
             Left _  -> pure ()
-            Right r -> assertFailure $ "expected a parse error, got " <> show r
+            Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
     , testCase "runModule rejects imports" $
         case runModule "import Foo\nmain = 1" of
             Left _  -> pure ()
-            Right r -> assertFailure $ "expected an error, got " <> show r
+            Right r -> assertFailure [i|expected an error, got #{r}|]
 
     , testCase "module file path" $
         moduleFilePath (ModuleName ["Data", "List"]) @?= "Data/List.l3"
@@ -192,12 +193,12 @@ tests = testGroup "Loader"
         , testCase "export must come before definitions" $
             case runModuleWithHeader "f = 1\nexport f" of
                 Left _  -> pure ()
-                Right r -> assertFailure $ "expected a parse error, got " <> show r
+                Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
         , testCase "exported names can't be qualified" $
             case runModuleWithHeader "export A.f\nf = 1" of
                 Left _  -> pure ()
-                Right r -> assertFailure $ "expected a parse error, got " <> show r
+                Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
         , testCase "an unexported function is not in scope for importers" $
             failsWith [("A", "export f\nf = g\ng = 1")] "import A\nmain = g"
@@ -324,7 +325,7 @@ failsWith :: [(ByteString, ByteString)] -> ByteString -> ByteString -> Assertion
 failsWith mods src needle =
     load mods src >>= \case
         Left err | needle `BS.isInfixOf` err -> pure ()
-                 | otherwise -> assertFailure $ "error " <> show err <> " doesn't mention " <> show needle
+                 | otherwise -> assertFailure [i|error #{show err} doesn't mention #{show needle}|]
         Right _ -> assertFailure "expected an error"
 
 mainIs :: [(ByteString, ByteString)] -> ByteString -> Expr () ByteString -> Assertion

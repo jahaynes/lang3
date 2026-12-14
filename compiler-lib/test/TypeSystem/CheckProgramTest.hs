@@ -11,11 +11,12 @@ import TypeSystem.Interface    (Interface (..))
 import TypeSystem.Classes      (renderPred)
 import TypeSystem.Types        (Polytype (..), Type (..), renderType)
 
-import           Data.ByteString       (ByteString)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.List             (intercalate, nub)
+import           Data.List               (intercalate, nub)
 import qualified Data.Map.Strict as M
+import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -38,25 +39,25 @@ tests = testGroup "CheckProgram"
     , testGroup "interfaces"
 
         [ testCase "hold only what the module exports" $
-            ifaceOf [("A", "export f Box T(..)\nf x = g x\ng x = x\nBox = Box Int\nT a = C a | D")] "A" >>= \i -> do
-                M.keys (ifaceFunctions i)    @?= ["A.f"]
-                ifaceTypes i                 @?= M.fromList [("A.Box", 0), ("A.T", 1)]
-                M.keys (ifaceConstructors i) @?= ["A.C", "A.D"]
+            ifaceOf [("A", "export f Box T(..)\nf x = g x\ng x = x\nBox = Box Int\nT a = C a | D")] "A" >>= \iface -> do
+                M.keys (ifaceFunctions iface)    @?= ["A.f"]
+                ifaceTypes iface                 @?= M.fromList [("A.Box", 0), ("A.T", 1)]
+                M.keys (ifaceConstructors iface) @?= ["A.C", "A.D"]
 
         , testCase "type schemes are renamed by order of appearance" $
-            ifaceOf [("A", "k x y = x\nflip : (b -> a -> c) -> a -> b -> c\nflip f x y = f y x")] "A" >>= \i -> do
-                fmap render (ifaceFunctions i) @?= M.fromList
+            ifaceOf [("A", "k x y = x\nflip : (b -> a -> c) -> a -> b -> c\nflip f x y = f y x")] "A" >>= \iface -> do
+                fmap render (ifaceFunctions iface) @?= M.fromList
                     [ ("A.k",    "forall a0 b0. (a0, b0) -> a0")
                     , ("A.flip", "forall a0 b0 c0. ((a0, b0) -> c0, b0, a0) -> c0") ]
 
         , testCase "constructors have their type schemes" $
-            ifaceOf [("A", "T a = C a Int | D")] "A" >>= \i ->
-                fmap render (ifaceConstructors i) @?= M.fromList
+            ifaceOf [("A", "T a = C a Int | D")] "A" >>= \iface ->
+                fmap render (ifaceConstructors iface) @?= M.fromList
                     [ ("A.C", "forall a0. (a0, Int) -> A.T a0"), ("A.D", "forall a0. A.T a0") ]
 
         , testCase "arities count a definition's parameters, not its type's" $
-            ifaceOf [("A", "f x y = x + y\ng = f\nh = 1")] "A" >>= \i ->
-                ifaceArities i @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
+            ifaceOf [("A", "f x y = x + y\ng = f\nh = 1")] "A" >>= \iface ->
+                ifaceArities iface @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
         ]
 
     , testGroup "an interface's hash"
@@ -93,12 +94,12 @@ tests = testGroup "CheckProgram"
     , testGroup "classes"
 
         [ testCase "an exported function's scheme has its context" $
-            ifaceOf [("A", sizeModule <> "f x = size x + 1")] "A" >>= \i ->
-                render <$> M.lookup "A.f" (ifaceFunctions i) @?= Just "forall a0. A.Size a0 => a0 -> Int"
+            ifaceOf [("A", sizeModule <> "f x = size x + 1")] "A" >>= \iface ->
+                render <$> M.lookup "A.f" (ifaceFunctions iface) @?= Just "forall a0. A.Size a0 => a0 -> Int"
 
         , testCase "a method's scheme has its class's constraint" $
-            ifaceOf [("A", sizeModule)] "A" >>= \i ->
-                render <$> M.lookup "A.size" (ifaceFunctions i) @?= Just "forall a0. A.Size a0 => a0 -> Int"
+            ifaceOf [("A", sizeModule)] "A" >>= \iface ->
+                render <$> M.lookup "A.size" (ifaceFunctions iface) @?= Just "forall a0. A.Size a0 => a0 -> Int"
 
         , testCase "C(..) exports a class's methods, C only the class" $ do
             withMethods <- ifaceOf [("A", "export Size(..)\n" <> sizeModule)] "A"
@@ -106,16 +107,16 @@ tests = testGroup "CheckProgram"
             (M.keys (ifaceFunctions withMethods), M.keys (ifaceFunctions without)) @?= (["A.size"], [])
 
         , testCase "instances are visible through an import of an import" $
-            ifaceOf [("A", sizeModule), ("B", "import A\nf = 1")] "B" >>= \i ->
-                M.keys (ifaceInstances i) @?= [("A.Size", "A.List"), ("A.Size", "Int")] <> coreInstances
+            ifaceOf [("A", sizeModule), ("B", "import A\nf = 1")] "B" >>= \iface ->
+                M.keys (ifaceInstances iface) @?= [("A.Size", "A.List"), ("A.Size", "Int")] <> coreInstances
 
         , testCase "every visible instance method's arity is in the interface, point-free ones too" $
-            ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \i ->
-                ifaceArities i @?= M.fromList ([ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ] <> coreArities)
+            ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \iface ->
+                ifaceArities iface @?= M.fromList ([ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ] <> coreArities)
 
         , testCase "a generic instance's methods, and what they reach, are in the generics" $
-            ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \i ->
-                M.keys (ifaceGenerics i) @?= ["A.Size$A.List$A.size"]
+            ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \iface ->
+                M.keys (ifaceGenerics iface) @?= ["A.Size$A.List$A.size"]
 
         , testCase "the hash changes with an instance" $
             differentHash "class C a\n    c : a -> Int\nT = T" "class C a\n    c : a -> Int\nT = T\ninstance C T\n    c t = 1"
@@ -211,8 +212,8 @@ ifaceOf mods name = do
     program <- loaded mods ("import " <> name <> "\nmain = 1")
     checked <- either (assertFailure . C8.unpack) pure (checkProgram program)
     case [ cmInterface c | c <- checked, cmName c == ModuleName (C8.split '.' name) ] of
-        i : _ -> pure i
-        []    -> assertFailure ("no module " <> C8.unpack name)
+        iface : _ -> pure iface
+        []        -> assertFailure [i|no module #{name}|]
 
 -- | Every module sees the prelude's instances.
 coreInstances :: [(ByteString, ByteString)]
@@ -244,7 +245,7 @@ failsWith mods src needle = do
     program <- loaded mods src
     case checkProgram program of
         Left err | needle `BS.isInfixOf` err -> pure ()
-                 | otherwise -> assertFailure $ "error " <> show err <> " doesn't mention " <> show needle
+                 | otherwise -> assertFailure [i|error #{show err} doesn't mention #{show needle}|]
         Right _ -> assertFailure "expected an error"
 
 render :: Polytype ByteString -> String

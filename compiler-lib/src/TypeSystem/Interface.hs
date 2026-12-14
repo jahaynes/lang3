@@ -18,14 +18,15 @@ import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.InferModule      (Imported (..), constructorTypes)
 import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..), renderName)
 
-import           Data.ByteString  (ByteString)
-import           Data.Map.Strict  (Map)
+import           Data.ByteString         (ByteString)
+import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
-import           Data.Set         (Set)
+import           Data.Set                (Set)
 import qualified Data.Set as S
-import           Data.String      (IsString)
+import           Data.String             (IsString)
+import           Data.String.Interpolate (i)
 import qualified Data.ByteString.Char8 as C8
-import           GHC.Fingerprint  (Fingerprint, fingerprintString)
+import           GHC.Fingerprint         (Fingerprint, fingerprintString)
 
 data Interface =
     Interface { ifaceTypes        :: !(Map ByteString Int)
@@ -120,7 +121,7 @@ interfaceOf name exports deps md = do
     pure (Interface types ctors' funs arities generics classes instances hash)
 
 classEnvOfInterface :: Interface -> ClassEnv ByteString
-classEnvOfInterface i = ClassEnv (ifaceClasses i) (M.map snd (ifaceInstances i))
+classEnvOfInterface iface = ClassEnv (ifaceClasses iface) (M.map snd (ifaceInstances iface))
 
 -- | With no orphans, local checks already make each instance unique in a
 -- program; this turns any slip into a proper error.
@@ -128,11 +129,10 @@ checkInstanceOrigins :: [Interface] -> Either ByteString ()
 checkInstanceOrigins ifaces =
     case [ (k, ms) | (k, ms) <- M.toList origins, S.size ms > 1 ] of
         []               -> Right ()
-        ((c, t), ms) : _ -> Left $ "instance " <> C8.pack (renderName c) <> " " <> C8.pack (renderName t)
-                                <> " is defined in more than one module: "
+        ((c, t), ms) : _ -> Left $ [i|instance #{renderName c} #{renderName t} is defined in more than one module: |]
                                 <> C8.intercalate ", " (S.toList ms)
     where
-    origins = M.fromListWith (<>) [ (k, S.singleton m) | i <- ifaces, (k, (m, _)) <- M.toList (ifaceInstances i) ]
+    origins = M.fromListWith (<>) [ (k, S.singleton m) | iface <- ifaces, (k, (m, _)) <- M.toList (ifaceInstances iface) ]
 
 nullaryFunctions :: [Interface] -> Set ByteString
 nullaryFunctions = M.keysSet . M.filter (== 0) . foldMap ifaceArities
@@ -149,8 +149,8 @@ reachable available = go M.empty
                 Just e  -> go (M.insert n e acc) (S.toList (freeVars e) <> ns)
 
 imported :: [Interface] -> Imported ByteString
-imported = foldMap $ \i ->
-    Imported (ifaceConstructors i <> ifaceFunctions i) (ifaceTypes i) (classEnvOfInterface i)
+imported = foldMap $ \iface ->
+    Imported (ifaceConstructors iface <> ifaceFunctions iface) (ifaceTypes iface) (classEnvOfInterface iface)
 
 isGeneric :: (IsString s, Ord s) => Expr (Type s) s -> Bool
 isGeneric = not . S.null . freeInType . typeOf

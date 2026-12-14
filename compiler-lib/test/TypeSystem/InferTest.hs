@@ -11,10 +11,11 @@ import TypeSystem.Classes      (renderPred)
 import TypeSystem.Class        (TypeOf (..))
 import TypeSystem.Types
 
-import           Data.ByteString       (ByteString)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
-import           Data.List             (isInfixOf)
+import           Data.List               (isInfixOf)
 import qualified Data.Map.Strict as M
+import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -478,7 +479,7 @@ rejectsWith :: ByteString -> String -> Assertion
 rejectsWith src msg =
     fmap (>>= compileProgram) (loadSource [] src) >>= \case
             Left err | msg `isInfixOf` C8.unpack err -> pure ()
-                     | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
+                     | otherwise -> assertFailure [i|wrong error: #{err}|]
             Right _  -> assertFailure "expected an error"
 
 listDefn :: DataDefn ByteString
@@ -526,9 +527,8 @@ failsModuleWith :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -
 failsModuleWith dataDefns defs msg =
     infer (mempty { getDataDefns = dataDefns, getFunDefns = [ Fun n e | (n, e) <- defs ] }) >>= \case
         Left err | msg `isInfixOf` C8.unpack err -> pure ()
-                 | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
-        Right md -> assertFailure $ "expected a type error, got: "
-                                 <> show [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ]
+                 | otherwise -> assertFailure [i|wrong error: #{err}|]
+        Right md -> assertFailure [i|expected a type error, got: #{[ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ]}|]
 
 -- | Signatures, given as source, and definitions.
 signedModule :: [(ByteString, ByteString)] -> [(ByteString, ByteString)]
@@ -555,9 +555,8 @@ failsSignedWith :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> S
 failsSignedWith sigs defs msg =
     inferEither (signedModule sigs defs) >>= \case
         Left err | msg `isInfixOf` C8.unpack err -> pure ()
-                 | otherwise -> assertFailure $ "wrong error: " <> C8.unpack err
-        Right md -> assertFailure $ "expected a type error, got: "
-                                 <> show [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ]
+                 | otherwise -> assertFailure [i|wrong error: #{err}|]
+        Right md -> assertFailure [i|expected a type error, got: #{[ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ]}|]
 
 eVar :: ByteString -> Expr () ByteString
 eVar = Term . Var ()

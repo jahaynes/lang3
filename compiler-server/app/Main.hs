@@ -25,6 +25,7 @@ import           Control.Applicative      ((<|>))
 import           Control.Exception        (SomeException, evaluate, try)
 import           Control.Monad.IO.Class   (liftIO)
 import           Data.ByteString          (ByteString)
+import           Data.String.Interpolate  (i)
 import           Control.Monad            (unless)
 import           System.Directory         (doesFileExist, makeAbsolute)
 import           System.Environment       (getArgs)
@@ -101,7 +102,7 @@ compilePanes = \case
                                                     <> pane "codegen" Succeeded (T.pack (renderProgramWhere ownLabel prog)))
 
 prettyModules :: [LoadedModule] -> ByteString
-prettyModules mods = C8.intercalate "\n" [ "-- " <> renderModuleName (lmName m) <> "\n" <> prettyModule (lmModule m)
+prettyModules mods = C8.intercalate "\n" [ [i|-- #{renderModuleName (lmName m)}\n#{prettyModule (lmModule m)}|]
                                          | m <- mods, lmName m /= preludeName ]
 
 ownAnf :: NModule t ByteString -> NModule t ByteString
@@ -145,7 +146,7 @@ interpret render result = do
     out <- try . timeout runLimitMicros . evaluate . forced $
                either (Left . decode) (Right . T.pack . render) result
     pure $ case out of
-        Left e                -> Crashed ("exception: " <> T.pack (show (e :: SomeException)))
+        Left e                -> Crashed [i|exception: #{e :: SomeException}|]
         Right Nothing         -> Crashed "timed out after 5s"
         Right (Just (Left e)) -> Crashed e
         Right (Just (Right v))-> Ran v
@@ -212,7 +213,7 @@ main = do
     absLib <- makeAbsolute libDir
     absDir <- makeAbsolute staticDir
     found  <- doesFileExist (absDir <> "/index.html")
-    unless found . die $ "No index.html in " <> absDir <> " (run from the repo root, or pass STATIC_DIR)"
-    putStrLn $ "Serving " <> absDir <> " at http://localhost:" <> show port <> "/"
-    putStrLn $ "Imports resolve under " <> absLib
+    unless found . die $ [i|No index.html in #{absDir} (run from the repo root, or pass STATIC_DIR)|]
+    putStrLn [i|Serving #{absDir} at http://localhost:#{port}/|]
+    putStrLn [i|Imports resolve under #{absLib}|]
     run port . devCors $ serve (Proxy :: Proxy Api) (server absDir absLib)

@@ -8,6 +8,7 @@ import TypeSystem.Types
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -43,17 +44,17 @@ tests = testGroup "Parse.Module"
     , testCase "spaces around the dot don't make a qualified name" $
         case runModule "main = M . f" of
             Left _  -> pure ()
-            Right r -> assertFailure $ "expected a parse error, got " <> show r
+            Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
     , testCase "a definition's name can't be qualified" $
         case runModule "M.f = 1" of
             Left _  -> pure ()
-            Right r -> assertFailure $ "expected a parse error, got " <> show r
+            Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
     , testCase "comparisons don't chain" $
         case runModule "f = a == b == c" of
             Left _  -> pure ()
-            Right r -> assertFailure $ "expected a parse error, got " <> show r
+            Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
     , testCase "parenthesised comparisons chain" $
         funsAre "f = (a < b) == c"
@@ -141,12 +142,12 @@ tests = testGroup "Parse.Module"
     , testCase "unparseable definition is an error" $
         case runModule "f = 1\n= 2" of
             Left _   -> pure ()
-            Right pm -> assertFailure $ "expected a parse error, got " <> show pm
+            Right pm -> assertFailure [i|expected a parse error, got #{pm}|]
 
     , testCase "indented definition is an error" $
         case runModule "  f = 1" of
             Left _   -> pure ()
-            Right pm -> assertFailure $ "expected a parse error, got " <> show pm
+            Right pm -> assertFailure [i|expected a parse error, got #{pm}|]
 
     , testCase "lets chain without staircasing" $
         printsAs "main = let a = 1 in let b = let c = a in c in a + b"
@@ -193,8 +194,7 @@ parsed src k =
 roundTrips :: ByteString -> Assertion
 roundTrips src = parsed src $ \pm ->
     case runModule (prettyModule pm) of
-        Left err  -> assertFailure $ "reparse error: " <> C8.unpack err
-                                  <> "\nprinted:\n" <> C8.unpack (prettyModule pm)
+        Left err  -> assertFailure [i|reparse error: #{err}\nprinted:\n#{prettyModule pm}|]
         Right pm' -> pm' @?= pm
 
 printsAs :: ByteString -> [ByteString] -> Assertion

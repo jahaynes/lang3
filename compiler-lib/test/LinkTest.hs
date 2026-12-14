@@ -4,10 +4,11 @@ import Core.Expression (Pattern (..), Term (..))
 import Link            (link, references)
 import Transform.Anf   (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 
-import           Data.ByteString (ByteString)
+import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
@@ -79,5 +80,5 @@ failsWith :: [[F]] -> ByteString -> Assertion
 failsWith ms needle =
     case link (map NModule ms) of
         Left err | needle `BS.isInfixOf` err -> pure ()
-                 | otherwise -> assertFailure $ "error " <> show err <> " doesn't mention " <> show needle
+                 | otherwise -> assertFailure [i|error #{show err} doesn't mention #{show needle}|]
         Right _ -> assertFailure "expected an error"
