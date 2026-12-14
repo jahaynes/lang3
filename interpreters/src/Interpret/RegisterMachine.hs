@@ -1,0 +1,157 @@
+module Interpret.RegisterMachine ( runRegisterMachine
+                                 ) where
+
+import CodeGen.AbstractMachine.InstructionSet (Label, Static (..))
+import CodeGen.AbstractMachine.Pretty         (renderLabel)
+import CodeGen.RegisterMachine.InstructionSet
+import CodeGen.RegisterMachine.Target         (Fixed (..), Target (..))
+import Interpret.Arithmetic                   (binOp, strOp)
+
+import           Data.ByteString         (ByteString)
+import qualified Data.ByteString.Char8 as C8
+import           Data.IntMap.Strict      (IntMap)
+import qualified Data.IntMap.Strict as IM
+import qualified Data.IntSet as IS
+import qualified Data.Map.Strict as M
+import           Data.String.Interpolate (i)
+import qualified Data.Vector as V
+
+data Frame =
+    Frame !Label !(IntMap Int) !(IntMap Int) ![Instr Reg Label] !(Terminator Reg Label)
+
+data Machine =
+    Machine { fun     :: !Label
+            , regs    :: !(IntMap Int)
+            , slots   :: !(IntMap Int)
+            , args    :: !(IntMap Int)
+            , calls   :: ![Frame]
+            , heap    :: !(IntMap Int)
+            , heapTop :: !Int
+            }
+
+type Run a = Either ByteString a
+
+runRegisterMachine :: Target -> Program Reg -> Run Int
+runRegisterMachine t prog = do
+    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) IM.empty IM.empty IM.empty [] IM.empty 1, [])) (programStatics prog)
+    let (m0, addrs) = start
+        statics     = V.fromList (reverse addrs)
+    enter statics m0 (programEntry prog)
+    where
+    blocks  = M.fromList [ (blockLabel b, b) | f <- M.elems (programFunctions prog), b <- funBlocks f ]
+    funs    = V.fromList (M.keys (programFunctions prog))
+    address = M.fromList (zip (M.keys (programFunctions prog)) [0 ..])
+
+    codeAddr l = maybe (failWith [i|#{renderLabel l} is not a function|]) pure (M.lookup l address)
+
+    allocStatic s (m, addrs) = do
+        cells <- case s of
+                     StaticClosure l -> (\a -> [a, 0]) <$> codeAddr l
+                     StaticData tag  -> pure [tag]
+        let (m', addr) = alloc m (length cells)
+        pure (m' { heap = foldl' (\h (off, v) -> IM.insert (addr + off) v h) (heap m') (zip [0 ..] cells) }, addr : addrs)
+
+    enter statics m l =
+        case M.lookup l blocks of
+            Nothing                  -> failWith [i|jump to unknown block #{renderLabel l}|]
+            Just (Block _ body exit) -> go statics m body exit
+
+    go statics m [] term = terminate statics m term
+    go statics m (x : xs) term =
+        case x of
+            Call f _ _ -> do
+                target <- callee m f
+                let frame = Frame (fun m) (slots m) (regs m) xs term
+                enter statics m { fun = target, regs = arguments m, slots = IM.empty, calls = frame : calls m } target
+            _ -> step statics m x >>= \m' -> go statics m' xs term
+
+    terminate statics m = \case
+        Return _ ->
+            case calls m of
+                [] -> failWith "return with no caller"
+                Frame f ss rs body exit : rest -> do
+                    result <- reg m (targetResult t)
+                    let survivors = destroy (targetCallClobbers t) rs
+                    go statics (set m { fun = f, regs = survivors, slots = ss, calls = rest } (targetResult t) result) body exit
+        Jump l -> enter statics m l
+        Branch r yes no -> do
+            v <- reg m r
+            enter statics m (if v /= 0 then yes else no)
+        TailCall f _ -> do
+            target <- callee m f
+            enter statics m { fun = target, regs = arguments m, slots = IM.empty } target
+        Halt r -> reg m r
+        Trap msg -> Left msg
+
+    step statics m = \case
+        Mov d n          -> pure (set m d n)
+        Move d s         -> set m d <$> reg m s
+        Bin d op a b _   -> do
+            x <- reg m a
+            y <- reg m b
+            binOp op x y >>= fixed (targetBin t op) m d a b
+        StrBin d op a b _ -> do
+            x <- reg m a >>= str
+            y <- reg m b >>= str
+            strOp op x y >>= fixed (targetStrBin t) m d a b
+        LoadStr d ix     -> pure (set m d ix)
+        LoadStatic d ix  ->
+            case statics V.!? ix of
+                Nothing   -> failWith [i|no static #{ix}|]
+                Just addr -> pure (set m d addr)
+        LoadFunAddr d l  -> set m d <$> codeAddr l
+        Call{}           -> failWith "call handled by go"
+        Alloc d n        ->
+            let (m', addr) = alloc m n
+            in pure (set m' d addr)
+        WriteHeap d o s  -> do
+            addr <- (+ o) <$> reg m d
+            v    <- reg m s
+            if IM.member addr (heap m)
+                then pure m { heap = IM.insert addr v (heap m) }
+                else failWith [i|write to unallocated address #{addr}|]
+        ReadHeap d s o   -> do
+            addr <- (+ o) <$> reg m s
+            case IM.lookup addr (heap m) of
+                Nothing -> failWith [i|read from unallocated address #{addr}|]
+                Just v  -> pure (set m d v)
+        ArgOut k s       -> (\v -> m { args = IM.insert k v (args m) }) <$> reg m s
+        ArgIn d k        -> maybe (failWith [i|argument #{k} was not passed|]) (pure . set m d) (IM.lookup k (args m))
+        Spill k s        -> (\v -> m { slots = IM.insert k v (slots m) }) <$> reg m s
+        Reload d k       -> maybe (failWith [i|#{renderLabel (fun m)}: reload of empty slot #{k}|]) (pure . set m d) (IM.lookup k (slots m))
+
+    callee m = \case
+        Direct l   -> pure l
+        Indirect r -> do
+            a <- reg m r
+            maybe (failWith [i|call to #{a}, which is not a function|]) pure (funs V.!? a)
+
+    arguments m = IM.restrictKeys (regs m) (IS.fromList [ r | Reg r <- targetArgs t ])
+
+    fixed (Fixed pinned result clobbers) m d a b v
+        | or (zipWith misplaced [a, b] (pinned <> repeat Nothing)) || maybe False (/= d) result =
+            failWith [i|#{renderLabel (fun m)}: an operand is not where the target fixes it|]
+        | otherwise = Right (set m { regs = destroy clobbers (regs m) } d v)
+        where
+        misplaced x = maybe (x `elem` clobbers) (/= x)
+
+    reg m u@(Reg r) =
+        maybe (failWith [i|#{renderLabel (fun m)}: read of clobbered or unset register #{targetRegName t u}|]) pure (IM.lookup r (regs m))
+
+    str ix = maybe (failWith [i|no string #{ix}|]) pure (V.fromList (programStrings prog) V.!? ix)
+
+alloc :: Machine -> Int -> (Machine, Int)
+alloc m n =
+    let addr = heapTop m
+    in ( m { heap    = foldl' (\h a -> IM.insert a 0 h) (heap m) [addr .. addr + n - 1]
+           , heapTop = addr + max 1 n }
+       , addr )
+
+destroy :: [Reg] -> IntMap Int -> IntMap Int
+destroy rs m = foldr (\(Reg r) -> IM.delete r) m rs
+
+set :: Machine -> Reg -> Int -> Machine
+set m (Reg r) v = m { regs = IM.insert r v (regs m) }
+
+failWith :: String -> Run a
+failWith = Left . C8.pack

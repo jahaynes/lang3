@@ -1,15 +1,16 @@
 module Main (main) where
 
-import Interpret.Anf                 (runAnf)
-import Interpret.Both                (Both (..), runBoth)
-import Interpret.Common              (Value, renderValue)
-import Interpret.Core                (runCore)
-import Core.Module                   (ModuleName (..))
-import Loader                        (LoadedModule (..), fromDisk, libraryDir, loadSource, loadWith)
-import Pipeline                      (compile, compileProgram)
-import Transform.Monomorphise.Module (monomorphise)
-import TypeSystem.CheckProgram       (inferProgram)
-import TypeSystem.InferModule        (inferModule)
+import CodeGen.RegisterMachine.Target (smallTarget)
+import Interpret.Anf                  (runAnf)
+import Interpret.Both                 (Both (..), runBoth)
+import Interpret.Common               (Value, renderValue)
+import Interpret.Core                 (runCore)
+import Core.Module                    (ModuleName (..))
+import Loader                         (LoadedModule (..), fromDisk, libraryDir, loadSource, loadWith)
+import Pipeline                       (compile, compileProgram)
+import Transform.Monomorphise.Module  (monomorphise)
+import TypeSystem.CheckProgram        (inferProgram)
+import TypeSystem.InferModule         (inferModule)
 
 import           Control.Monad           (join)
 import           Data.ByteString         (ByteString)
@@ -470,14 +471,19 @@ runsModuleTo :: [LoadedModule] -> String -> Assertion
 runsModuleTo mods expected = do
     check "core"               (join (bothCore both))
     check "anf"                (join (bothAnf both))
-    case join (bothAbstractMachine both) of
-        Left err -> assertFailure [i|machine: #{err}|]
-        Right n  -> ("machine" :: String, show n) @?= ("machine", expected)
+    machine "machine"                 (bothAbstractMachine both)
+    machine "register machine, 3 regs" (bothRegisterMachine both (smallTarget 3))
     check "core, whole program" (inferModule md >>= monomorphise >>= runCore)
     check "anf, whole program"  (compile md >>= runAnf)
     where
     md   = foldMap lmModule mods
     both = runBoth mods
+
+    machine :: String -> Either ByteString (Either ByteString Int) -> Assertion
+    machine stage result =
+        case join result of
+            Left err -> assertFailure [i|#{stage}: #{err}|]
+            Right n  -> (stage, show n) @?= (stage, expected)
 
     check :: String -> Either ByteString (Value ByteString) -> Assertion
     check stage = \case

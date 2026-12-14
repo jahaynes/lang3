@@ -29,6 +29,13 @@ library
                       CodeGen.Colouring
                       CodeGen.Colouring.Internal
                       CodeGen.Colouring.Types
+                      CodeGen.RegisterMachine
+                      CodeGen.RegisterMachine.Allocate
+                      CodeGen.RegisterMachine.InstructionSet
+                      CodeGen.RegisterMachine.Liveness
+                      CodeGen.RegisterMachine.Lower
+                      CodeGen.RegisterMachine.Pretty
+                      CodeGen.RegisterMachine.Target
     hs-source-dirs:   src
 
 test-suite codegen-test

@@ -3,7 +3,7 @@ module Interpret.AbstractMachine ( runAbstractMachine
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Instr (..), R (..), Static (..), Terminator (..))
 import CodeGen.AbstractMachine.Link           (LinkedProgram (..))
-import Core.Expression                        (Op (..))
+import Interpret.Arithmetic                   (binOp, strOp)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -124,42 +124,6 @@ reg m (R r) = maybe (failWith [i|read of unset register r#{r}|]) pure (IM.lookup
 
 set :: Machine -> R -> Int -> Machine
 set m (R r) v = m { regs = IM.insert r v (regs m) }
-
-binOp :: Op -> Int -> Int -> Run Int
-binOp op x y =
-    case op of
-        Plus      -> pure (x + y)
-        Minus     -> pure (x - y)
-        Times     -> pure (x * y)
-        Div       | y == 0    -> failWith "division by zero"
-                  | otherwise -> pure (x `div` y)
-        And       -> pure (bool (x /= 0 && y /= 0))
-        Or        -> pure (bool (x /= 0 || y /= 0))
-        _         -> pure (bool (comparison op (compare x y)))
-
-strOp :: Op -> ByteString -> ByteString -> Run Int
-strOp op x y =
-    case op of
-        Equals    -> pure (bool (x == y))
-        NotEquals -> pure (bool (x /= y))
-        Lt        -> pure (bool (x < y))
-        LtEq      -> pure (bool (x <= y))
-        Gt        -> pure (bool (x > y))
-        GtEq      -> pure (bool (x >= y))
-        _         -> failWith [i|#{show op} on strings|]
-
-comparison :: Op -> Ordering -> Bool
-comparison op o =
-    case op of
-        Equals    -> o == EQ
-        NotEquals -> o /= EQ
-        Lt        -> o == LT
-        LtEq      -> o /= GT
-        Gt        -> o == GT
-        _         -> o /= LT
-
-bool :: Bool -> Int
-bool b = if b then 1 else 0
 
 failWith :: String -> Run a
 failWith = Left . C8.pack

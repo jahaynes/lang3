@@ -5,10 +5,13 @@ module Interpret.Both ( Both (..)
 import CodeGen                                (codegen)
 import CodeGen.AbstractMachine.InstructionSet (Label, Program)
 import CodeGen.AbstractMachine.Link           (link)
+import CodeGen.RegisterMachine                (registerMachine)
+import CodeGen.RegisterMachine.Target         (Target)
 import Interpret.AbstractMachine              (runAbstractMachine)
 import Interpret.Anf                          (runAnf)
 import Interpret.Common                       (Eval, Value)
 import Interpret.Core                         (runCore)
+import Interpret.RegisterMachine              (runRegisterMachine)
 import Loader                                 (LoadedModule)
 import Pipeline                               (compileChecked)
 import Transform.Anf                          (NModule)
@@ -24,6 +27,7 @@ data Both =
          , bothCore            :: Either ByteString (Eval ByteString (Value ByteString))
          , bothAnf             :: Either ByteString (Eval ByteString (Value ByteString))
          , bothAbstractMachine :: Either ByteString (Eval ByteString Int)
+         , bothRegisterMachine :: Target -> Either ByteString (Eval ByteString Int)
          }
 
 runBoth :: [LoadedModule] -> Both
@@ -32,6 +36,7 @@ runBoth mods = Both compiled
                     (runCore <$> (checked >>= monomorphiseProgram))
                     (runAnf <$> compiled)
                     (runAbstractMachine <$> (generated >>= link))
+                    (\t -> runRegisterMachine t <$> (generated >>= registerMachine t))
     where
     checked   = checkProgram mods
     compiled  = checked >>= compileChecked

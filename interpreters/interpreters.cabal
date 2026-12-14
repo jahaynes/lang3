@@ -22,9 +22,11 @@ library
     import:           common
     exposed-modules:  Interpret.AbstractMachine
                       Interpret.Anf
+                      Interpret.Arithmetic
                       Interpret.Both
                       Interpret.Common
                       Interpret.Core
+                      Interpret.RegisterMachine
     hs-source-dirs:   src
 
 executable interpret
