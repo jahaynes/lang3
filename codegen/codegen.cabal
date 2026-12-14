@@ -14,6 +14,7 @@ common common
         bytestring,
         compiler-lib,
         containers,
+        pqueue,
         string-interpolate,
         transformers,
         vector
@@ -25,4 +26,18 @@ library
                       CodeGen.AbstractMachine.InstructionSet
                       CodeGen.AbstractMachine.Link
                       CodeGen.AbstractMachine.Pretty
+                      CodeGen.Colouring
+                      CodeGen.Colouring.Internal
+                      CodeGen.Colouring.Types
     hs-source-dirs:   src
+
+test-suite codegen-test
+    import:           common
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Main.hs
+    other-modules:    ColouringTest
+    build-depends:
+        codegen,
+        tasty,
+        tasty-hunit
