@@ -8,7 +8,7 @@ module Transform.Anf ( Atom (..)
 
 import Core.Expression (Op, Pattern (..), Term (..), patternVars, shortCircuitsOn)
 import Transform.Hoist (HExpr (..), HFun (..), HModule (..))
-import Transform.Names (numbered, renamed, withRenames)
+import Transform.Names (anfTemp, renamed, withRenames)
 
 import           Control.Monad.Trans.RWS.Strict (RWST, ask, evalRWST, get, gets, local, modify, put)
 import           Data.List.NonEmpty             (NonEmpty (..))
@@ -201,7 +201,7 @@ bind n = do
 fresh :: (Monad m, Ord s, IsString s) => Anf s m s
 fresh = do
     NState n u <- get
-    let s = numbered "anf_" n
+    let s = anfTemp n
     put $ NState (n + 1) (S.insert s u)
     pure s
 

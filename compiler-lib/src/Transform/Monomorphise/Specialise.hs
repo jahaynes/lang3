@@ -8,12 +8,12 @@ import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, matchIns
                                     substituteType, traverseExprType, typeVarsInOrder)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.Interface        (isGeneric)
+import Transform.Names             (specialisationName)
 import TypeSystem.Types            (MType (..), Type (..), renderName, typeInt)
 
 import           Control.Monad.Trans.Class    (lift)
 import           Control.Monad.Trans.RWS.CPS  (RWST, ask, asks, evalRWST, get, put, tell)
 import           Data.Foldable                (toList)
-import           Data.List                    (intercalate)
 import           Data.Map.Strict              (Map)
 import qualified Data.Map.Strict as M
 import           Data.Sequence                (Seq)
@@ -120,24 +120,6 @@ specialise origName qs body concreteTy = do
             tell (Seq.singleton (Fun specName mono))
 
             pure specName
-
-specialisationName :: (IsString s, Show s) => s -> [Type s] -> s
-specialisationName origName args =
-    fromString (renderName origName ++ "$" ++ argsPart)
-
-    where
-    argsPart | null args = "_"
-             | otherwise = intercalate "_" (map mangle args)
-
-    mangle = \case
-        TyVar v    -> renderName v
-        TyCon c    -> renderName c
-        t@TyApp {} -> let (f, xs) = spine t []
-                      in mangle f ++ "(" ++ intercalate "_" (map mangle xs) ++ ")"
-        TyArr ps r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
-
-    spine (TyApp f x) acc = spine f (x : acc)
-    spine t           acc = (t, acc)
 
 totalise :: (IsString s, Ord s) => Set s -> Map s (Type s) -> Map s (Type s)
 totalise qs matched =

@@ -1,12 +1,60 @@
-module Transform.Names ( numbered
+module Transform.Names ( anfTemp
+                       , etaParam
+                       , instanceFunName
+                       , lifted
                        , renamed
+                       , specialisationName
+                       , startPoint
                        , withRenames
                        ) where
 
+import TypeSystem.Types (Type (..), renderName)
+
 import           Control.Monad.Trans.RWS.Strict (RWST, asks, local)
+import           Data.List                      (intercalate)
 import           Data.Map.Strict                (Map)
 import qualified Data.Map.Strict as M
 import           Data.String                    (IsString (..))
+
+-- | A source name is letters and digits only, so every generated name has
+-- a "$" or "_", and each phase's are shaped differently: NamesTest checks
+-- both.
+
+-- | C$T$m: class, type constructor, method.
+instanceFunName :: (IsString s, Semigroup s) => s -> s -> s -> s
+instanceFunName cls tycon method = cls <> "$" <> tycon <> "$" <> method
+
+-- | f$Int_Bool, or f$_ with no type arguments.
+specialisationName :: (IsString s, Show s) => s -> [Type s] -> s
+specialisationName origName args =
+    fromString (renderName origName ++ "$" ++ argsPart)
+
+    where
+    argsPart | null args = "_"
+             | otherwise = intercalate "_" (map mangle args)
+
+    mangle = \case
+        TyVar v    -> renderName v
+        TyCon c    -> renderName c
+        t@TyApp {} -> let (f, xs) = spine t []
+                      in mangle f ++ "(" ++ intercalate "_" (map mangle xs) ++ ")"
+        TyArr ps r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
+
+    spine (TyApp f x) acc = spine f (x : acc)
+    spine t           acc = (t, acc)
+
+etaParam :: IsString s => Int -> s
+etaParam = numbered "eta$"
+
+-- | f$0: a lambda lifted out of the top level f.
+lifted :: (IsString s, Semigroup s) => s -> Int -> s
+lifted top n = top <> numbered "$" n
+
+anfTemp :: IsString s => Int -> s
+anfTemp = numbered "anf_"
+
+startPoint :: IsString s => s
+startPoint = "$start"
 
 numbered :: IsString s => String -> Int -> s
 numbered prefix n = fromString (prefix ++ show n)

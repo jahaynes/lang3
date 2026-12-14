@@ -86,6 +86,7 @@ test-suite compiler-lib-test
                       Transform.HoistTest
                       Transform.MonomorphiseProgramTest
                       Transform.MonomorphiseTest
+                      Transform.NamesTest
                       TypeSystem.CheckProgramTest
                       TypeSystem.InferTest
     build-depends:

@@ -21,6 +21,7 @@ module Core.Module ( ClassDefn (..)
                    , unqualifyOwn
                    ) where
 
+import Transform.Names  (instanceFunName, startPoint)
 import TypeSystem.Types (DataDefn, Pred, Type)
 
 import           Control.Monad   (foldM)
@@ -103,18 +104,8 @@ qualify m x
 qualifyFunction :: ModuleName -> ByteString -> ByteString
 qualifyFunction m x = renderModuleName m <> "." <> x
 
--- | The function defining an instance's method: C$T$m. Nothing else can
--- have a "$" in its name.
-instanceFunName :: ByteString -> ByteString -> ByteString -> ByteString
-instanceFunName cls tycon method = cls <> "$" <> tycon <> "$" <> method
-
 entryPoint :: IsString s => s
 entryPoint = "Main.main"
-
--- | Where a compiled program starts: it calls the entry point and
--- terminates with its result. No source name can start with "$".
-startPoint :: IsString s => s
-startPoint = "$start"
 
 fromPrelude :: ByteString -> Bool
 fromPrelude name =

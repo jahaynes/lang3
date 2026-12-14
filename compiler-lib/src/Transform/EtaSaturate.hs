@@ -5,7 +5,7 @@ module Transform.EtaSaturate ( etaSaturate
 import Core.Expression   (Expr (..), Term (..), patternVars, takesArguments)
 import Core.Module       (Fun (..), Module (..))
 import TypeSystem.Class  (TypeOf (..))
-import Transform.Names   (numbered)
+import Transform.Names   (etaParam)
 import TypeSystem.Types  (MType (..), arity, tyArr)
 
 import           Control.Monad.Trans.Class        (lift)
@@ -108,13 +108,11 @@ eFun (Fun n body) = do
 hiding :: Ord s => [s] -> Set s -> Set s
 hiding vs nullary = nullary `S.difference` S.fromList vs
 
--- | A name not handed out before. "$" can't occur in a source identifier,
--- so it can't capture or be captured by anything the program names.
 fresh :: IsString s => Sat s s
 fresh = do
     n <- lift get
     lift (put (n + 1))
-    pure (numbered "eta$" n)
+    pure (etaParam n)
 
 saturate :: (IsString s, Ord s, Show s) => Expr (MType s) s -> Sat s (Expr (MType s) s)
 saturate expr =

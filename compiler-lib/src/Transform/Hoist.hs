@@ -9,7 +9,7 @@ import Core.Expression          (Op, Pattern, Term (..), patternVars)
 import Core.Module              (Fun (..), Module (..))
 import Transform.Class
 import Transform.ClosureConvert (CCExpr (..))
-import Transform.Names          (numbered, renamed, withRenames)
+import Transform.Names          (lifted, renamed, withRenames)
 import TypeSystem.Class         (LitTypes, TypeOf (..))
 
 import           Control.Monad.Trans.RWS.Strict (RWST, get, local, put, runRWST, tell)
@@ -120,7 +120,7 @@ fresh :: (Monad m, Semigroup s, IsString s) => H t s m s
 fresh = do
     (top, n) <- get
     put (top, n + 1)
-    pure (top <> numbered "$" n)
+    pure (lifted top n)
 
 shadow :: (Monad m, Ord s) => [s] -> H t s m a -> H t s m a
 shadow ns = local $ \rn -> foldr M.delete rn ns

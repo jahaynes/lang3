@@ -12,6 +12,7 @@ import qualified Transform.EtaSaturateTest
 import qualified Transform.HoistTest
 import qualified Transform.MonomorphiseProgramTest
 import qualified Transform.MonomorphiseTest
+import qualified Transform.NamesTest
 import qualified TypeSystem.CheckProgramTest
 import qualified TypeSystem.InferTest
 
@@ -31,6 +32,7 @@ main = defaultMain $ testGroup "compiler-lib"
     , Transform.HoistTest.tests
     , Transform.AnfTest.tests
     , Pretty.AnfTest.tests
+    , Transform.NamesTest.tests
     , LinkTest.tests
     , PipelineTest.tests
     ]
