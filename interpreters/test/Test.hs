@@ -1,6 +1,7 @@
 module Main (main) where
 
 import CodeGen.RegisterMachine.Target (smallTarget)
+import CodeGen.X86_64.Target          (x86_64)
 import Interpret.Anf                  (runAnf)
 import Interpret.Both                 (Both (..), runBoth)
 import Interpret.Common               (Value, renderValue)
@@ -472,6 +473,7 @@ runsModuleTo mods expected = do
     check "core"               (join (bothCore both))
     check "anf"                (join (bothAnf both))
     machine "machine"                 (bothAbstractMachine both)
+    machine "register machine, x86-64" (bothRegisterMachine both x86_64)
     machine "register machine, 3 regs" (bothRegisterMachine both (smallTarget 3))
     check "core, whole program" (inferModule md >>= monomorphise >>= runCore)
     check "anf, whole program"  (compile md >>= runAnf)

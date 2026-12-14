@@ -1,0 +1,135 @@
+module CodeGen.X86_64.Runtime ( runtime
+                              , runtimeMessages
+                              ) where
+
+import Data.ByteString         (ByteString)
+import Data.ByteString.Builder (Builder)
+import Data.String.Interpolate (i)
+
+runtimeMessages :: [(Builder, ByteString)]
+runtimeMessages =
+    [ ("l3_msg_division_by_zero", "division by zero")
+    , ("l3_msg_out_of_memory", "out of memory")
+    ]
+
+runtime :: Builder -> Builder
+runtime entry = [i|
+.globl _start
+_start:
+    mov eax, 9
+    xor edi, edi
+    mov rsi, #{heapBytes}
+    mov edx, 3
+    mov r10d, 0x4022
+    mov r8, -1
+    xor r9d, r9d
+    syscall
+    cmp rax, -4096
+    ja l3_out_of_memory
+    mov qword ptr [rip + l3_hp], rax
+    add rax, rsi
+    mov qword ptr [rip + l3_heap_end], rax
+    mov eax, 9
+    xor edi, edi
+    mov rsi, #{stackBytes}
+    mov edx, 3
+    mov r10d, 0x4022
+    mov r8, -1
+    xor r9d, r9d
+    syscall
+    cmp rax, -4096
+    ja l3_out_of_memory
+    lea rsp, [rax + rsi]
+    mov rdi, rax
+    mov esi, 4096
+    xor edx, edx
+    mov eax, 10
+    syscall
+    call #{entry}
+    mov rdi, rax
+
+l3_halt:
+    mov rbx, rdi
+    lea rsi, [rip + l3_numbuf + 31]
+    mov byte ptr [rsi], 10
+    mov rax, rdi
+    test rax, rax
+    jns 1f
+    neg rax
+1:
+    mov ecx, 10
+2:
+    xor edx, edx
+    div rcx
+    add dl, 48
+    dec rsi
+    mov byte ptr [rsi], dl
+    test rax, rax
+    jnz 2b
+    test rbx, rbx
+    jns 3f
+    dec rsi
+    mov byte ptr [rsi], 45
+3:
+    lea rdx, [rip + l3_numbuf + 32]
+    sub rdx, rsi
+    mov edi, 1
+    mov eax, 1
+    syscall
+    mov edi, ebx
+    mov eax, 60
+    syscall
+
+l3_division_by_zero:
+    lea rsi, [rip + l3_msg_division_by_zero]
+    jmp l3_trap
+
+l3_out_of_memory:
+    lea rsi, [rip + l3_msg_out_of_memory]
+
+l3_trap:
+    mov rdx, qword ptr [rsi]
+    add rsi, 8
+    mov edi, 2
+    mov eax, 1
+    syscall
+    lea rsi, [rip + l3_numbuf]
+    mov byte ptr [rsi], 10
+    mov edx, 1
+    mov edi, 2
+    mov eax, 1
+    syscall
+    mov edi, 1
+    mov eax, 60
+    syscall
+
+l3_strcmp:
+    mov rcx, qword ptr [rdi]
+    mov rdx, qword ptr [rsi]
+    mov r8, rcx
+    cmp r8, rdx
+    cmova r8, rdx
+    add rdi, 8
+    add rsi, 8
+    xor r9d, r9d
+1:
+    cmp r9, r8
+    je 2f
+    movzx eax, byte ptr [rdi + r9]
+    movzx r10d, byte ptr [rsi + r9]
+    inc r9
+    cmp eax, r10d
+    je 1b
+    jmp 3f
+2:
+    cmp rcx, rdx
+3:
+    seta al
+    setb cl
+    sub al, cl
+    movsx rax, al
+    ret
+|]
+    where
+    heapBytes  = 1024 * 1024 * 1024 :: Int
+    stackBytes = 1024 * 1024 * 1024 :: Int

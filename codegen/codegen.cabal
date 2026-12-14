@@ -36,7 +36,19 @@ library
                       CodeGen.RegisterMachine.Lower
                       CodeGen.RegisterMachine.Pretty
                       CodeGen.RegisterMachine.Target
+                      CodeGen.X86_64.Emit
+                      CodeGen.X86_64.Runtime
+                      CodeGen.X86_64.Target
     hs-source-dirs:   src
+
+executable l3c
+    import:           common
+    hs-source-dirs:   app
+    main-is:          Main.hs
+    build-depends:
+        codegen,
+        filepath,
+        process
 
 test-suite codegen-test
     import:           common
