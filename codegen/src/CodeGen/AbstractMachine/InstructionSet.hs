@@ -1,13 +1,13 @@
-module CodeGen.InstructionSet ( Block (..)
-                              , Callee (..)
-                              , Function (..)
-                              , Instr (..)
-                              , Label (..)
-                              , Program (..)
-                              , R (..)
-                              , Static (..)
-                              , Terminator (..)
-                              ) where
+module CodeGen.AbstractMachine.InstructionSet ( Block (..)
+                                              , Callee (..)
+                                              , Function (..)
+                                              , Instr (..)
+                                              , Label (..)
+                                              , Program (..)
+                                              , R (..)
+                                              , Static (..)
+                                              , Terminator (..)
+                                              ) where
 
 import Core.Expression (Op)
 

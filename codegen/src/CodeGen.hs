@@ -2,12 +2,12 @@ module CodeGen ( codegen
                , codegenChecked
                ) where
 
-import CodeGen.Compile         (compileModule)
-import CodeGen.InstructionSet  (Label, Program)
-import CodeGen.Link            (LinkedProgram, link)
-import Core.Module             (Module (..))
-import Pipeline                (compileChecked)
-import TypeSystem.CheckProgram (CheckedModule (..))
+import CodeGen.AbstractMachine.Compile        (compileModule)
+import CodeGen.AbstractMachine.InstructionSet (Label, Program)
+import CodeGen.AbstractMachine.Link           (LinkedProgram, link)
+import Core.Module                            (Module (..))
+import Pipeline                               (compileChecked)
+import TypeSystem.CheckProgram                (CheckedModule (..))
 
 import Data.ByteString (ByteString)
 

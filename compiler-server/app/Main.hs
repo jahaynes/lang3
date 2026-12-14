@@ -2,14 +2,14 @@
 
 module Main ( main ) where
 
-import CodeGen.InstructionSet  (Label (..))
-import CodeGen.Pretty          (renderProgramWhere)
-import Interpret.Both          (Both (..), runBoth)
-import Interpret.Common        (renderValue)
-import Core.Module             (fromPrelude, preludeName, renderModuleName)
-import Loader                  (LoadedModule (..), loadSource)
-import Pretty.Class            (prettyAnf, prettyModule)
-import Transform.Anf           (NFun (..), NModule (..))
+import CodeGen.AbstractMachine.InstructionSet (Label (..))
+import CodeGen.AbstractMachine.Pretty         (renderProgramWhere)
+import Interpret.Both                         (Both (..), runBoth)
+import Interpret.Common                       (renderValue)
+import Core.Module                            (fromPrelude, preludeName, renderModuleName)
+import Loader                                 (LoadedModule (..), loadSource)
+import Pretty.Class                           (prettyAnf, prettyModule)
+import Transform.Anf                          (NFun (..), NModule (..))
 
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
@@ -123,7 +123,7 @@ runH libDir (CompileReq src) = do
         Right (_, both) -> do
             core    <- either (pure . NotRun . ("not run: " <>) . decode) (interpret renderValue) (bothCore both)
             anf     <- either (const (pure (NotRun "not run: compile failed"))) (interpret renderValue) (bothAnf both)
-            machine <- either (const (pure (NotRun "not run: codegen failed"))) (interpret show) (bothMachine both)
+            machine <- either (const (pure (NotRun "not run: codegen failed"))) (interpret show) (bothAbstractMachine both)
             pure (core, anf, machine)
     let runStatus = case (core, anf, machine) of
             (Ran a, Ran b, Ran c) | a == b && b == c -> "ok"

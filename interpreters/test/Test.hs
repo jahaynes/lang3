@@ -470,7 +470,7 @@ runsModuleTo :: [LoadedModule] -> String -> Assertion
 runsModuleTo mods expected = do
     check "core"               (join (bothCore both))
     check "anf"                (join (bothAnf both))
-    case join (bothMachine both) of
+    case join (bothAbstractMachine both) of
         Left err -> assertFailure [i|machine: #{err}|]
         Right n  -> ("machine" :: String, show n) @?= ("machine", expected)
     check "core, whole program" (inferModule md >>= monomorphise >>= runCore)

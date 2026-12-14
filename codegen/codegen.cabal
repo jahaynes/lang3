@@ -21,8 +21,8 @@ common common
 library
     import:           common
     exposed-modules:  CodeGen
-                      CodeGen.Compile
-                      CodeGen.InstructionSet
-                      CodeGen.Link
-                      CodeGen.Pretty
+                      CodeGen.AbstractMachine.Compile
+                      CodeGen.AbstractMachine.InstructionSet
+                      CodeGen.AbstractMachine.Link
+                      CodeGen.AbstractMachine.Pretty
     hs-source-dirs:   src

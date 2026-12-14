@@ -1,9 +1,9 @@
-module CodeGen.Pretty ( renderLabel
-                      , renderProgram
-                      , renderProgramWhere
-                      ) where
+module CodeGen.AbstractMachine.Pretty ( renderLabel
+                                      , renderProgram
+                                      , renderProgramWhere
+                                      ) where
 
-import CodeGen.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
 
 import qualified Data.ByteString.Char8 as C8
 import           Data.List             (intercalate, sortOn)

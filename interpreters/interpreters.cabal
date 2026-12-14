@@ -20,11 +20,11 @@ common common
 
 library
     import:           common
-    exposed-modules:  Interpret.Anf
+    exposed-modules:  Interpret.AbstractMachine
+                      Interpret.Anf
                       Interpret.Both
                       Interpret.Common
                       Interpret.Core
-                      Interpret.Machine
     hs-source-dirs:   src
 
 executable interpret

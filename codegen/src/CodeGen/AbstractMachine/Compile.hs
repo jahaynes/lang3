@@ -1,11 +1,11 @@
-module CodeGen.Compile ( compileModule
-                       ) where
+module CodeGen.AbstractMachine.Compile ( compileModule
+                                       ) where
 
-import CodeGen.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
-import Core.Expression        (Op (Equals), Pattern (..), Term (..))
-import Core.Module            (startPoint)
-import Transform.Anf          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
-import TypeSystem.Types       (DCon (..), DataDefn (..), MType (..), renderName)
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
+import Core.Expression                        (Op (Equals), Pattern (..), Term (..))
+import Core.Module                            (startPoint)
+import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
+import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), renderName)
 
 import           Control.Monad              (foldM, forM_, unless, when)
 import           Control.Monad.Trans.Class  (lift)

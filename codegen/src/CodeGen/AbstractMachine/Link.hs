@@ -1,8 +1,8 @@
-module CodeGen.Link ( LinkedProgram (..)
-                    , link
-                    ) where
+module CodeGen.AbstractMachine.Link ( LinkedProgram (..)
+                                    , link
+                                    ) where
 
-import CodeGen.InstructionSet (Block (..), Function (..), Label, Program (..), R, Static)
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Function (..), Label, Program (..), R, Static)
 
 import           Data.ByteString         (ByteString)
 import           Data.IntMap.Strict      (IntMap)

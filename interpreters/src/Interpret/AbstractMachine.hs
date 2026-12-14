@@ -1,9 +1,9 @@
-module Interpret.Machine ( runMachine
-                         ) where
+module Interpret.AbstractMachine ( runAbstractMachine
+                                 ) where
 
-import CodeGen.InstructionSet (Block (..), Callee (..), Instr (..), R (..), Static (..), Terminator (..))
-import CodeGen.Link           (LinkedProgram (..))
-import Core.Expression        (Op (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Instr (..), R (..), Static (..), Terminator (..))
+import CodeGen.AbstractMachine.Link           (LinkedProgram (..))
+import Core.Expression                        (Op (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -24,8 +24,8 @@ data Machine =
 
 type Run a = Either ByteString a
 
-runMachine :: LinkedProgram -> Run Int
-runMachine prog = enter start (entryAddr prog)
+runAbstractMachine :: LinkedProgram -> Run Int
+runAbstractMachine prog = enter start (entryAddr prog)
     where
     (start, staticAddrs) = foldl' allocStatic (Machine IM.empty [] IM.empty 1, []) (V.toList (statics prog))
     staticTable = V.fromList (reverse staticAddrs)

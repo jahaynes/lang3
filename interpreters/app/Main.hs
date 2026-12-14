@@ -19,7 +19,7 @@ main = getArgs >>= parseArgs [] >>= \case
         let both = runBoth mods
         core <- orDie "type" (bothCore both)
         let anf = join (bothAnf both)
-            machine = join (bothMachine both)
+            machine = join (bothAbstractMachine both)
 
         putStrLn [i|core:    #{showResult core}|]
         putStrLn [i|anf:     #{showResult anf}|]
