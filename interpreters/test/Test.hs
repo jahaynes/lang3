@@ -184,6 +184,48 @@ main = defaultMain $ testGroup "interpreters"
             runsWith "import Gen\nimport UsesGen\nmain = apply (\\x. x) 1 + b" "21"
         ]
 
+    , testGroup "main as a function of ()"
+
+        [ testCase "pure" $
+            runsTo "main () = 42" "42"
+
+        , testCase "doing IO" $
+            runsTo (put <> "main : () ->{IO} Int\nmain () = put 1 + put 2") "3"
+
+        , testCase "with its effects inferred" $
+            runsTo (put <> "main () = put 3") "3"
+
+        , testCase "ignoring its parameter" $
+            runsTo "main : () -> Int\nmain x = 4" "4"
+
+        , testCase "defined as another function" $
+            runsTo (put <> "run () = put 5\nmain = run") "5"
+
+        , testCase "returned by a call" $
+            runsTo (put <> "const x y = x\nmain : () ->{IO} Int\nmain = const (\\(). put 6) 1") "6"
+        ]
+
+    , testGroup "()"
+
+        [ testCase "parameters among others" $
+            runsTo "f () x () y = 10 * x + y\nmain = f () 1 () 2" "12"
+
+        , testCase "nested () lambdas" $
+            runsTo "main = ((\\(). \\(). 7) ()) ()" "7"
+
+        , testCase "in a local function" $
+            runsTo "main = let f () = 8 in f ()" "8"
+
+        , testCase "in data, matched" $
+            runsTo "Maybe a = Nothing | Just a\nf m = case m of\n  Nothing -> 1\n  Just () -> 2\nmain = 10 * f Nothing + f (Just ())" "12"
+
+        , testCase "isn't a user's Unit" $
+            runsTo "Unit = Unit\nf : Unit -> () -> Int\nf u = \\(). 9\nmain = (f Unit) ()" "9"
+
+        , testCase "isn't an Int" $
+            rejected "f () = 1\nmain = f 1"
+        ]
+
     , testGroup "too many arguments are rejected"
 
         [ testCase "to a function" $
@@ -478,6 +520,10 @@ runsWith src expected =
     loadWith fetch src >>= \case
         Left err   -> assertFailure [i|load: #{err}|]
         Right mods -> runsModuleTo mods expected
+
+-- | There's no real IO yet: put's signature just says it does some.
+put :: ByteString
+put = "put : Int ->{IO} Int\nput n = n\n"
 
 runsTo :: ByteString -> String -> Assertion
 runsTo src expected =

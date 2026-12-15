@@ -18,6 +18,7 @@ module Core.Module ( ClassDefn (..)
                    , qualify
                    , qualifyFunction
                    , renderModuleName
+                   , unitConstructor
                    , unqualifyOwn
                    ) where
 
@@ -107,6 +108,9 @@ qualifyFunction m x = renderModuleName m <> "." <> x
 
 entryPoint :: IsString s => s
 entryPoint = "Main.main"
+
+unitConstructor :: IsString s => s
+unitConstructor = "()"
 
 fromPrelude :: ByteString -> Bool
 fromPrelude name =

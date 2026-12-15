@@ -50,23 +50,32 @@ tests = testGroup "Pipeline"
                     S.fromList [ "Eq$Main.Box$Core.equals", "Main.Size$Int$Main.size"
                                , "Main.f", "Main.f$0", "Main.main", startPoint ]
 
-    , testGroup "main must be an Int"
+    , testGroup "main must be an Int, or a function from () to one"
 
         [ testCase "a Bool" $
-            rejectsWith "main = True" "In <main>: main must have type Int, but has type Bool"
+            rejectsWith "main = True" "In <main>: main must have type Int or () ->{IO} Int, but has type Bool"
 
         , testCase "a signed Bool" $
-            rejectsWith "main : Bool\nmain = True" "In <main>: main must have type Int, but has type Bool"
+            rejectsWith "main : Bool\nmain = True" "In <main>: main must have type Int or () ->{IO} Int, but has type Bool"
 
         , testCase "a function" $
-            rejectsWith "main = \\x. x" "In <main>: main must have type Int, but has type a0 -> a0"
+            rejectsWith "main = \\x. x" "In <main>: main must have type Int or () ->{IO} Int, but has type a0 -> a0"
 
         , testCase "a type variable" $
-            rejectsWith "f x = f x\nmain = f 1" "In <main>: main must have type Int, but has type a0"
+            rejectsWith "f x = f x\nmain = f 1" "In <main>: main must have type Int or () ->{IO} Int, but has type a0"
 
         , testCase "a class method" $
             rejectsWith "main = equals"
-                "In <main>: main must have type Int, but has type Eq a0 => (a0, a0) -> Bool"
+                "In <main>: main must have type Int or () ->{IO} Int, but has type Eq a0 => (a0, a0) -> Bool"
+
+        , testCase "a function of something else" $
+            rejectsWith "main : Int ->{IO} Int\nmain n = n" "In <main>: main must have type Int or () ->{IO} Int, but has type Int ->{IO} Int"
+
+        , testCase "a function returning ()" $
+            rejectsWith "main () = ()" "In <main>: main must have type Int or () ->{IO} Int, but has type () -> ()"
+
+        , testCase "a function of any type" $
+            rejectsWith "main x = 1" "In <main>: main must have type Int or () ->{IO} Int, but has type a0 -> Int"
         ]
 
     , testGroup "a missing instance"

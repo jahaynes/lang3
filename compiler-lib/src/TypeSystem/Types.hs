@@ -22,6 +22,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , typeBool
                         , typeInt
                         , typeString
+                        , typeUnit
                         ) where
 
 import Pretty.Common    (parensIf)
@@ -201,10 +202,11 @@ data DCon s =
     DCon !s ![Type s]
         deriving (Eq, Show)
 
-typeBool, typeInt, typeString :: IsString s => Type s
+typeBool, typeInt, typeString, typeUnit :: IsString s => Type s
 typeBool   = TyCon "Bool"
 typeInt    = TyCon "Int"
 typeString = TyCon "String"
+typeUnit   = TyCon "()"
 
 instance IsString s => LitTypes (Type s) where
     litIntType    = typeInt

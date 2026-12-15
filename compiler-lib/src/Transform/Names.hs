@@ -5,6 +5,7 @@ module Transform.Names ( anfTemp
                        , renamed
                        , specialisationName
                        , startPoint
+                       , unitParam
                        , withRenames
                        ) where
 
@@ -55,6 +56,9 @@ anfTemp = numbered "anf_"
 
 startPoint :: IsString s => s
 startPoint = "$start"
+
+unitParam :: IsString s => Int -> s
+unitParam = numbered "unit_"
 
 numbered :: IsString s => String -> Int -> s
 numbered prefix n = fromString (prefix ++ show n)

@@ -6,7 +6,7 @@ module Pipeline ( compile
                 ) where
 
 import Core.Expression                (Expr, Term (..))
-import Core.Module                    (Module (..), entryPoint, startPoint)
+import Core.Module                    (Module (..), entryPoint, startPoint, unitConstructor)
 import Link                           (link)
 import Loader                         (LoadedModule)
 import Transform.Anf                  (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..), anf)
@@ -56,12 +56,21 @@ compileMono :: Module (Expr (MType ByteString) ByteString) ByteString
             -> Either ByteString (NModule (MType ByteString) ByteString)
 compileMono = compileModule mempty
 
--- | Add the program's start, which calls the entry point and terminates
--- with its result.
+-- | Add the program's start, which calls the entry point, with () if it's a
+-- function, and terminates with its result. An entry point defined as
+-- another function (main = run) is a call that returns the one to call.
 withStart :: NModule (MType ByteString) ByteString -> NModule (MType ByteString) ByteString
 withStart (NModule fs) = NModule (fs <> [start])
     where
     start = NFun startPoint int S.empty []
-                (NLet int "code" (CExpr (CApp int (ATerm (Var int entryPoint)) []))
-                    (NTerminate (ATerm (Var int "code"))))
-    int = MTyCon "Int"
+                (run (NTerminate (ATerm (Var int "code"))))
+
+    run = case [ (t, ps) | NFun n t _ ps _ <- fs, n == entryPoint ] of
+        (t@MTyArr{}, []) : _ -> call t "main" t entryPoint [] . call int "code" t "main" [unit]
+        (t@MTyArr{}, _)  : _ -> call int "code" t entryPoint [unit]
+        _                    -> call int "code" int entryPoint []
+
+    call t n ft f xs = NLet t n (CExpr (CApp t (ATerm (Var ft f)) xs))
+
+    unit = ACon (MTyCon "()") unitConstructor
+    int  = MTyCon "Int"

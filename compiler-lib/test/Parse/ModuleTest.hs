@@ -80,6 +80,25 @@ tests = testGroup "Parse.Module"
             , DataDefn "Other" [] [DCon "Other" []]
             ]
 
+    , testCase "() is a type, a value and a pattern" $
+        parsed "f : () -> Maybe ()\nf x = case x of\n  () -> Just ()" $ \pm -> do
+            getTypeSigs pm @?= [TypeSig "f" [] (tyArr [TyCon "Core.()"] (TyApp (TyCon "Maybe") (TyCon "Core.()")))]
+            getFunDefns pm @?= [Fun "f" (Lam () ["x"] (Case () (var "x") [(unitP, DataCon () "Just" [DataCon () "Core.()" []])]))]
+
+    , testCase "a () parameter is matched against ()" $ do
+        funsAre "f () = 1"
+            [Fun "f" (Lam () ["unit_0"] (Case () (var "unit_0") [(unitP, int 1)]))]
+        funsAre "f () x () = x"
+            [Fun "f" (Lam () ["unit_0", "x", "unit_2"]
+                         (Case () (var "unit_0") [(unitP, Case () (var "unit_2") [(unitP, var "x")])]))]
+        funsAre "f = \\(). 1"
+            [Fun "f" (Lam () ["unit_0"] (Case () (var "unit_0") [(unitP, int 1)]))]
+
+    , testCase "() can't be defined as a function" $
+        case runModule "() x = 1" of
+            Left _  -> pure ()
+            Right r -> assertFailure [i|expected a parse error, got #{r}|]
+
     , testCase "type signature" $
         typeSigsAre "f : Int"
             [TypeSig "f" [] (TyCon "Int")]
@@ -226,6 +245,9 @@ tests = testGroup "Parse.Module"
                    \act : (Int ->{e} Int, List (Int ->{IO} Int)) ->{IO, e} Int -> Int\n\
                    \orphan : Pair Int (List Bool)"
     ]
+
+unitP :: Pattern ByteString
+unitP = PDataCon "Core.()" []
 
 parsed :: ByteString -> (Module (Expr () ByteString) ByteString -> Assertion) -> Assertion
 parsed src k =

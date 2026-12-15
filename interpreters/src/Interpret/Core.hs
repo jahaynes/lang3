@@ -3,7 +3,7 @@ module Interpret.Core ( runCore
                       ) where
 
 import Core.Expression  (Expr (..), Term (..), shortCircuitsOn)
-import Core.Module      (Fun (..), Module (..), entryPoint)
+import Core.Module      (Fun (..), Module (..), entryPoint, unitConstructor)
 import Interpret.Common
 import TypeSystem.Types (DataDefn (..), DCon (..), renderName)
 
@@ -15,7 +15,9 @@ import           Data.String.Interpolate (i)
 runCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Value s)
 runCore md = do
     globals <- evalCore md
-    lookupVar globals entryPoint
+    lookupVar globals entryPoint >>= \case
+        f@VFun{} -> applyExact f [VData unitConstructor []]
+        v        -> pure v
 
 evalCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Env s)
 evalCore md =

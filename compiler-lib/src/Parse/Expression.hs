@@ -1,15 +1,19 @@
 module Parse.Expression ( parseExpr
                         , parseConName
                         , parseLowerStart
+                        , parseNamed
                         , parseSatisfy
                         , parseUpperStart
+                        , parseUnit
                         , parseVarName
+                        , parameters
                         , token
                         ) where
 
 import Core.Expression
 import Parse.Parser
 import Parse.Token
+import Transform.Names (unitParam)
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -102,6 +106,7 @@ parseAtomicPattern :: Parser ParseState (Pattern ByteString)
 parseAtomicPattern = wild
                  <|> (PVar <$> parseLowerStart)
                  <|> (PDataCon <$> parseConName <*> pure [])
+                 <|> (PDataCon "Core.()" [] <$ parseUnit)
                  <|> literal
                  <|> (token TLParen *> parsePattern <* token TRParen)
     where
@@ -122,12 +127,10 @@ parseNonApply = parseLet
 
 parseLet :: Parser ParseState (Expr () ByteString)
 parseLet = do
-    (f,xs) <- token TLet *> parseWhileColumns1 MoreRight parseLowerStart
+    (f,xs) <- token TLet *> parseNamed
     e1     <- token TEq  *> parseExpr
     e2     <- token TIn  *> parseExpr
-    pure $ case xs of
-        [] -> Let [((), f,           e1)] e2
-        _  -> Let [((), f, Lam () xs e1)] e2
+    pure $ Let [((), f, parameters xs e1)] e2
 
 parseIf :: Parser ParseState (Expr () ByteString)
 parseIf = do
@@ -139,9 +142,34 @@ parseIf = do
 
 parseLambda :: Parser ParseState (Expr () ByteString)
 parseLambda = do
-    (v, vs) <- token TLambda *> parseWhileColumns1 NotLeft parseLowerStart
+    (p, ps) <- token TLambda *> parseWhileColumns1 NotLeft parseParam
     body    <- token TDot    *> parseExpr
-    pure $ Lam () (v:vs) body
+    pure $ parameters (p:ps) body
+
+data Param = Named ByteString
+           | Unit
+
+parseParam :: Parser ParseState Param
+parseParam = (Named <$> parseLowerStart) <|> (Unit <$ parseUnit)
+
+-- | A name being defined, and its parameters.
+parseNamed :: Parser ParseState (ByteString, [Param])
+parseNamed = parseWhileColumns1 MoreRight parseParam >>= \case
+    (Named f, ps) -> pure (f, ps)
+    (Unit, _)     -> Parser (const (Left "() can't be defined"))
+
+-- | A () parameter is matched against (), so that's its type.
+parameters :: [Param] -> Expr () ByteString -> Expr () ByteString
+parameters [] body = body
+parameters ps body = Lam () (zipWith name [0 ..] ps) (foldr match body (zip [0 ..] ps))
+
+    where
+    name n = \case
+        Named v -> v
+        Unit    -> unitParam n
+
+    match (_, Named _) e = e
+    match (n, Unit)    e = Case () (Term (Var () (unitParam n))) [(PDataCon "Core.()" [], e)]
 
 parseTerm :: Parser ParseState (Expr () ByteString)
 parseTerm = parseLiteral <|> parseVariable <|> parseConstructor
@@ -182,7 +210,7 @@ parseVariable :: Parser ParseState (Expr () ByteString)
 parseVariable = Term . Var () <$> parseVarName
 
 parseConstructor :: Parser ParseState (Expr () ByteString)
-parseConstructor = (\c -> DataCon () c []) <$> parseConName
+parseConstructor = (\c -> DataCon () c []) <$> (parseConName <|> ("Core.()" <$ parseUnit))
 
 parseParen :: Parser ParseState (Expr () ByteString)
 parseParen = token TLParen *> parseExpr <* token TRParen
@@ -198,6 +226,9 @@ parseUpperStart = parseSatisfy "upperStart" f
     where
     f (TUpperStart x) = Just x
     f               _ = Nothing
+
+parseUnit :: Parser ParseState ()
+parseUnit = token TLParen *> token TRParen
 
 parseVarName :: Parser ParseState ByteString
 parseVarName = parseSatisfy "variable" $ \case

@@ -108,17 +108,14 @@ parsePred = Pred <$> notAtLineStart parseConName <*> parseAtomicType
 
 parseFunDefn :: Parser ParseState (Fun (Expr () ByteString) ByteString)
 parseFunDefn = do
-    (name, vars) <- parseWhileColumns1 MoreRight parseLowerStart
+    (name, params) <- parseNamed
     token TEq
     expr <- parseExpr
-    pure $ Fun name $
-        case vars of
-            [] -> expr
-            _  -> Lam () vars expr
+    pure $ Fun name (parameters params expr)
 
 parseDataDefn :: Parser ParseState (DataDefn ByteString)
 parseDataDefn = do
-    name   <- atLineStart parseUpperStart
+    name   <- atLineStart parseDefinedName
     tyVars <- notAtLineStarts parseLowerStart
     _      <- notAtLineStart (token TEq)
     dc1    <- notAtLineStart parseDataConstructor
@@ -127,8 +124,11 @@ parseDataDefn = do
 
     where
     parseDataConstructor :: Parser ParseState (DCon ByteString)
-    parseDataConstructor = DCon <$> parseUpperStart
+    parseDataConstructor = DCon <$> parseDefinedName
                                 <*> notAtLineStarts parseAtomicType
+
+    -- () = (), in the prelude
+    parseDefinedName = parseUpperStart <|> ("()" <$ parseUnit)
 
 parseTypeSig :: Parser ParseState (TypeSig ByteString)
 parseTypeSig = do
@@ -172,6 +172,7 @@ parseAtomicType :: Parser ParseState (Type ByteString)
 parseAtomicType = notAtLineStart $
         (TyVar <$> parseLowerStart)
     <|> (TyCon <$> parseConName)
+    <|> (TyCon "Core.()" <$ parseUnit)
     <|> (token TLParen *> parseType <* token TRParen)
 
 atLineStart :: Parser ParseState a -> Parser ParseState a

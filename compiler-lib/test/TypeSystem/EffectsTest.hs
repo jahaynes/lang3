@@ -43,8 +43,8 @@ tests = testGroup "TypeSystem.Effects"
             accepts ["put2 : (Int, Int) ->{IO} Int", "put2 a b = put a", "f : Int -> Int ->{IO} Int", "f n = put2 n"]
 
         , testCase "a lambda is pure until it's called" $ do
-            accepts ["f : Int -> Unit ->{IO} Int", "f n = \\u. put n"]
-            rejects ["f : Int -> Unit -> Int", "f n = \\u. put n"] "effect IO"
+            accepts ["f : Int -> () ->{IO} Int", "f n = \\(). put n"]
+            rejects ["f : Int -> () -> Int", "f n = \\(). put n"] "effect IO"
 
         , testCase "a signature's effects hold even if the definition is pure" $
             rejects ["f : Int ->{IO} Int", "f n = n", "g : Int -> Int", "g n = f n"] "effect IO"
@@ -133,7 +133,7 @@ tests = testGroup "TypeSystem.Effects"
             rejects ["x : Int", "x = put 1"] "in a top-level value"
 
         , testCase "but can be an IO function" $
-            accepts ["x = put", "y = \\u. put 1"]
+            accepts ["x = put", "y = \\(). put 1"]
 
         , testCase "the entry point can do IO" $ do
             runs ["main = put 1"]
@@ -164,9 +164,9 @@ tests = testGroup "TypeSystem.Effects"
     , testGroup "data"
 
         [ testCase "a list of actions is pure, and running it isn't" $ do
-            accepts (runAll <> ["later : List Int -> List (Unit ->{IO} Int)", "later xs = map (\\x. \\u. put x) xs"])
-            accepts (runAll <> ["f : List Int ->{IO} List Int", "f xs = runAll (map (\\x. \\u. put x) xs)"])
-            rejects (runAll <> ["f : List Int -> List Int", "f xs = runAll (map (\\x. \\u. put x) xs)"]) "effect IO"
+            accepts (runAll <> ["later : List Int -> List (() ->{IO} Int)", "later xs = map (\\x. \\(). put x) xs"])
+            accepts (runAll <> ["f : List Int ->{IO} List Int", "f xs = runAll (map (\\x. \\(). put x) xs)"])
+            rejects (runAll <> ["f : List Int -> List Int", "f xs = runAll (map (\\x. \\(). put x) xs)"]) "effect IO"
 
         , testCase "pure and IO functions in one list" $
             infers ["it = Cons put (Cons (\\x. x) Nil)"] "List (Int ->{IO, a0} Int)"
@@ -224,14 +224,13 @@ tests = testGroup "TypeSystem.Effects"
     where
     compose  = ["compose : (b ->{e} c, a ->{e} b, a) ->{e} c", "compose f g x = f (g x)", "inc : Int -> Int", "inc n = n + 1"]
     compose2 = ["compose2 : (b ->{e} c, a ->{g} b, a) ->{e, g} c", "compose2 f g x = f (g x)", "inc : Int -> Int", "inc n = n + 1"]
-    runAll   = ["runAll : List (Unit ->{e} a) ->{e} List a", "runAll xs = map (\\x. x Unit) xs"]
+    runAll   = ["runAll : List (() ->{e} a) ->{e} List a", "runAll xs = map (\\x. x ()) xs"]
     classRun = ["class Run a", "    run : a ->{IO} Int", "instance Run Int", "    run n = put n"]
 
 -- | There's no real IO yet: put's signature just says it does some.
 prelude :: [ByteString]
 prelude =
     [ "List a = Nil | Cons a (List a)"
-    , "Unit = Unit"
     , "put : Int ->{IO} Int"
     , "put n = n"
     , "map : (a ->{e} b, List a) ->{e} List b"

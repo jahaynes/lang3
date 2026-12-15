@@ -345,4 +345,4 @@ int = Term . LitInt
 
 -- | The types the prelude defines.
 coreTypes :: [ByteString]
-coreTypes = ["Bool", "Ordering"]
+coreTypes = ["()", "Bool", "Ordering"]
