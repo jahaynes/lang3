@@ -2,10 +2,12 @@ module Main (main) where
 
 import Interpret.Both            (Both (..), runBoth)
 import Interpret.Common          (Value (..), renderValue)
+import Interpret.Eval            (Eval (..), collect)
 import Loader                    (loadFile)
 
-import           Control.Monad           (join)
+import           Control.Monad           (when)
 import           Data.ByteString         (ByteString)
+import qualified Data.ByteString.Char8 as C8
 import           Data.String.Interpolate (i)
 import           System.Environment      (getArgs)
 import           System.Exit             (ExitCode (..), exitFailure, exitWith)
@@ -17,13 +19,18 @@ main = getArgs >>= parseArgs [] >>= \case
     Just (roots, path) -> do
         mods <- orDie "load" =<< loadFile roots path
         let both = runBoth mods
-        core <- orDie "type" (bothCore both)
-        let anf = join (bothAnf both)
-            machine = join (bothAbstractMachine both)
+        (output, core) <- collect <$> orDie "type" (bothCore both)
+        let (anfOutput, anf)         = collect (either Failed id (bothAnf both))
+            (machineOutput, machine) = collect (either Failed id (bothAbstractMachine both))
+
+        mapM_ C8.putStrLn output
 
         putStrLn [i|core:    #{showResult core}|]
         putStrLn [i|anf:     #{showResult anf}|]
         putStrLn [i|machine: #{either (\e -> "error: " <> show e) show machine}|]
+
+        when (anfOutput /= output || machineOutput /= output) $
+            hPutStrLn stderr "interpreters disagree on output" >> exitFailure
 
         case (core, anf) of
             (Right (VInt code), Right (VInt code')) | code == code' -> exitWith (exitCode code)

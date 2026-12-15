@@ -6,6 +6,7 @@ import CodeGen.AbstractMachine.InstructionSet (Label (..))
 import CodeGen.AbstractMachine.Pretty         (renderProgramWhere)
 import Interpret.Both                         (Both (..), runBoth)
 import Interpret.Common                       (renderValue)
+import Interpret.Eval                         (Eval, collect)
 import Core.Module                            (fromPrelude, preludeName, renderModuleName)
 import Loader                                 (LoadedModule (..), loadSource)
 import Pretty.Class                           (prettyAnf, prettyModule)
@@ -141,16 +142,18 @@ runPane ident = \case
     Crashed e -> pane ident Failed e
     NotRun r  -> pane ident Skipped r
 
-interpret :: (a -> String) -> Either ByteString a -> IO Run
+interpret :: (a -> String) -> Eval ByteString a -> IO Run
 interpret render result = do
     out <- try . timeout runLimitMicros . evaluate . forced $
-               either (Left . decode) (Right . T.pack . render) result
+               either (Left . after . decode) (Right . after . T.pack . render) end
     pure $ case out of
         Left e                -> Crashed [i|exception: #{e :: SomeException}|]
         Right Nothing         -> Crashed "timed out after 5s"
         Right (Just (Left e)) -> Crashed e
         Right (Just (Right v))-> Ran v
   where
+    (output, end) = collect result
+    after         = (T.unlines (map decode output) <>)
     forced r = either T.length T.length r `seq` r
 
 runLimitMicros :: Int

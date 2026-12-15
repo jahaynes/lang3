@@ -4,6 +4,7 @@ module Interpret.Anf ( runAnf
 import Core.Expression  (Term (..))
 import Core.Module      (startPoint)
 import Interpret.Common
+import Interpret.Host   (hostEnv)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (renderName)
 
@@ -123,6 +124,7 @@ term funs env = \case
                       failWith [i|closure code #{renderName v} referenced without mkclo|]
                   | null ps   -> call funs fun M.empty []
                   | otherwise -> pure (closure funs fun M.empty)
+        | Just x <- M.lookup v hostEnv -> pure x
         | otherwise ->
             failWith [i|unbound variable #{renderName v}|]
 

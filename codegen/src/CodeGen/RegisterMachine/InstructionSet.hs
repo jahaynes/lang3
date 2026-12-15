@@ -18,6 +18,7 @@ module CodeGen.RegisterMachine.InstructionSet ( Block (..)
                                               ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Label, Static)
+import CodeGen.PortableHostInterface          (HostFunction)
 import Core.Expression                        (Op)
 
 import Data.ByteString (ByteString)
@@ -43,6 +44,7 @@ data Instr r l
     | Alloc !r !Int
     | WriteHeap !r !Int !r
     | ReadHeap !r !r !Int
+    | Host !HostFunction ![r] ![r]
     | ArgOut !Int !r
     | ArgIn !r !Int
     | Spill !Int !r
@@ -95,6 +97,7 @@ instrDefs = \case
     Alloc d _        -> [d]
     WriteHeap{}      -> []
     ReadHeap d _ _   -> [d]
+    Host _ _ cs      -> cs
     ArgOut{}         -> []
     ArgIn d _        -> [d]
     Spill{}          -> []
@@ -113,6 +116,7 @@ instrUses = \case
     Alloc{}          -> []
     WriteHeap d _ s  -> [d, s]
     ReadHeap _ s _   -> [s]
+    Host _ us _      -> us
     ArgOut _ s       -> [s]
     ArgIn{}          -> []
     Spill _ s        -> [s]
@@ -157,6 +161,7 @@ mapInstr f = \case
     Alloc d n          -> Alloc (f d) n
     WriteHeap d o s    -> WriteHeap (f d) o (f s)
     ReadHeap d s o     -> ReadHeap (f d) (f s) o
+    Host h us cs       -> Host h (map f us) (map f cs)
     ArgOut k s         -> ArgOut k (f s)
     ArgIn d k          -> ArgIn (f d) k
     Spill k s          -> Spill k (f s)

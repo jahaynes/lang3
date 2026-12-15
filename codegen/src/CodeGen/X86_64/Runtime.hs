@@ -12,8 +12,8 @@ runtimeMessages =
     , ("l3_msg_out_of_memory", "out of memory")
     ]
 
-runtime :: Builder -> Builder
-runtime entry = [i|
+runtime :: Builder -> Builder -> Builder
+runtime host entry = [i|
 .globl _start
 _start:
     mov eax, 9
@@ -88,20 +88,37 @@ l3_out_of_memory:
     lea rsi, [rip + l3_msg_out_of_memory]
 
 l3_trap:
-    mov rdx, qword ptr [rsi]
-    add rsi, 8
     mov edi, 2
-    mov eax, 1
-    syscall
-    lea rsi, [rip + l3_numbuf]
-    mov byte ptr [rsi], 10
-    mov edx, 1
-    mov edi, 2
-    mov eax, 1
-    syscall
+    call l3_write_line
     mov edi, 1
     mov eax, 60
     syscall
+
+l3_write_line:
+    mov rdx, qword ptr [rsi]
+    add rsi, 8
+    call l3_write
+    lea rsi, [rip + l3_newline]
+    mov edx, 1
+
+l3_write:
+    test rdx, rdx
+    jz 2f
+1:
+    mov eax, 1
+    syscall
+    test rax, rax
+    js 2f
+    add rsi, rax
+    sub rdx, rax
+    jnz 1b
+2:
+    ret
+
+l3_newline:
+    .byte 10
+
+#{host}
 
 l3_strcmp:
     mov rcx, qword ptr [rdi]

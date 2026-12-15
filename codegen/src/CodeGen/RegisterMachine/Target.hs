@@ -22,12 +22,16 @@ anywhere = Fixed [] Nothing []
 
 -- | 'targetRegisters' are the allocatable registers. An internal call takes
 -- its arguments in 'targetArgs' (the rest go through the argument area),
--- returns in 'targetResult', and destroys 'targetCallClobbers'.
+-- returns in 'targetResult', and destroys 'targetCallClobbers'. A call to
+-- the host takes its arguments in 'targetHostArgs', all of them, and
+-- destroys 'targetHostClobbers'.
 data Target =
     Target { targetRegisters    :: ![Reg]
            , targetArgs         :: ![Reg]
            , targetResult       :: !Reg
            , targetCallClobbers :: ![Reg]
+           , targetHostArgs     :: ![Reg]
+           , targetHostClobbers :: ![Reg]
            , targetBin          :: !(Op -> Fixed)
            , targetStrBin       :: !Fixed
            , targetRegName      :: !(Reg -> String)
@@ -41,6 +45,8 @@ smallTarget k =
            , targetArgs         = take 2 regs
            , targetResult       = Reg 0
            , targetCallClobbers = regs
+           , targetHostArgs     = take 2 regs
+           , targetHostClobbers = take 2 regs
            , targetBin          = \case
                                      Div -> Fixed [Just (Reg 0)] (Just (Reg 0)) [Reg 1]
                                      _   -> anywhere

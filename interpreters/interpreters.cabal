@@ -26,6 +26,8 @@ library
                       Interpret.Both
                       Interpret.Common
                       Interpret.Core
+                      Interpret.Eval
+                      Interpret.Host
                       Interpret.RegisterMachine
     hs-source-dirs:   src
 

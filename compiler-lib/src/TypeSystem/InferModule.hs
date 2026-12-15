@@ -7,6 +7,7 @@ module TypeSystem.InferModule ( Imported (..)
 import Core.Expression             (Expr, operatorFunction)
 import Core.FreeVars               (freeVars)
 import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), entryPoint)
+import Core.Primitives             (primitiveFunctions)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
 import Pretty.Expression           (opBS)
@@ -79,7 +80,7 @@ inferModuleWith imported md = do
 
     mapM_ (checkFieldKinds tyArities) dataDefns
 
-    ctorEnv <- foldM dataDefnToType (importedEnv imported) dataDefns
+    ctorEnv <- foldM dataDefnToType (importedEnv imported `M.union` primitiveEnv) dataDefns
 
     let knownClasses = S.fromList [ c | ClassDefn _ c _ _ <- getClasses md ]
                        <> M.keysSet (ceClasses (importedClasses imported))
@@ -142,6 +143,9 @@ inferModuleWith imported md = do
     checkEntryPoint typed
 
     typedMd <$ checkRecursion ce env typedMd
+
+primitiveEnv :: (IsString s, Ord s) => Env s
+primitiveEnv = M.fromList [ (n, Forall [] [] t) | (n, t) <- primitiveFunctions ]
 
 -- | The entry point is the program's exit code, or a function of () that
 -- returns it, which can do IO.

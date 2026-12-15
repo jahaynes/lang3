@@ -5,6 +5,7 @@ module Link ( link
 
 import Core.Expression  (Term (..), patternVars)
 import Core.Module      (entryPoint)
+import Core.Primitives  (primitiveFunctions)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (renderName)
 
@@ -19,7 +20,8 @@ link :: (Eq t, Ord s, Show s, IsString s) => [NModule t s] -> Either s (NModule 
 link ms = do
     funs <- linkBy funName [ fs | NModule fs <- ms ]
     let defined = S.fromList (map funName funs)
-    case [ (f, r) | f <- funs, r <- S.toList (references f), r `S.notMember` defined ] of
+        known   = defined <> S.fromList (map fst primitiveFunctions)
+    case [ (f, r) | f <- funs, r <- S.toList (references f), r `S.notMember` known ] of
         (f, r) : _ -> Left $ fromString [iii|#{renderName r}, used by #{renderName (funName f)}, is not defined|]
         []
             | entryPoint `S.member` defined -> pure (NModule funs)

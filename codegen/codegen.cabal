@@ -29,6 +29,8 @@ library
                       CodeGen.Colouring
                       CodeGen.Colouring.Internal
                       CodeGen.Colouring.Types
+                      CodeGen.PortableHostInterface
+                      CodeGen.PortableHostInterface.LinuxX86_64
                       CodeGen.RegisterMachine
                       CodeGen.RegisterMachine.Allocate
                       CodeGen.RegisterMachine.InstructionSet
@@ -56,6 +58,7 @@ test-suite codegen-test
     hs-source-dirs:   test
     main-is:          Main.hs
     other-modules:    ColouringTest
+                      HostTest
     build-depends:
         codegen,
         tasty,

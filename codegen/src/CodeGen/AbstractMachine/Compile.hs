@@ -2,12 +2,13 @@ module CodeGen.AbstractMachine.Compile ( compileModule
                                        ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
+import CodeGen.PortableHostInterface          (HostFunction, hostArity, hostFunctions, hostGlobal)
 import Core.Expression                        (Op (Equals), Pattern (..), Term (..))
-import Core.Module                            (startPoint)
+import Core.Module                            (startPoint, unitConstructor)
 import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), renderName)
 
-import           Control.Monad              (foldM, forM_, unless, when)
+import           Control.Monad              (foldM, forM_, replicateM, unless, when)
 import           Control.Monad.Trans.Class  (lift)
 import           Control.Monad.Trans.Reader (ReaderT, asks, runReaderT)
 import           Control.Monad.Trans.State  (StateT, execStateT, get, gets, modify', put)
@@ -71,7 +72,7 @@ compileModule dds (NModule fs) = do
         Left [i|#{renderName (startPoint :: Name)} is not defined|]
     (cons, sharedTags) <- constructors (length closureNames) dds
     let env = Env cons globals (M.fromList (zip closureNames [0 ..]))
-    st <- execStateT (runReaderT (compileEntry >> mapM_ compileFun fs) env) initial
+    st <- execStateT (runReaderT (compileEntry >> mapM_ compileHost hostFunctions >> mapM_ compileFun fs) env) initial
     pure Program { programFunctions = functions st
                  , programEntry     = Entry
                  , programStatics   = map (StaticClosure . Fun) closureNames <> map StaticData sharedTags
@@ -79,6 +80,7 @@ compileModule dds (NModule fs) = do
                  }
     where
     globals      = M.fromList [ (n, Global fvs (length ps)) | NFun n _ fvs ps _ <- fs ]
+                <> M.fromList [ (hostGlobal f, Global S.empty (hostArity f)) | f <- hostFunctions ]
     closureNames = [ n | (n, Global fvs arity) <- M.toList globals, S.null fvs, arity > 0 ]
     initial      = CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty
 
@@ -109,6 +111,17 @@ compileEntry = do
     function LetRecTrap startPoint $ do
         finish (Trap "a recursive binding was used before it was defined")
         pure []
+
+-- | A host function as one of the program's own, so it can be called, or
+-- passed around, like any other.
+compileHost :: HostFunction -> Compile ()
+compileHost f =
+    function (Fun (hostGlobal f)) (hostGlobal f) $ do
+        er <- freshReg
+        xs <- replicateM (hostArity f) freshReg
+        emit (Host f xs)
+        atom (ACon (MTyCon "()") unitConstructor) >>= finish . Return
+        pure (er : xs)
 
 compileFun :: NFun Ty Name -> Compile ()
 compileFun (NFun n _ fvs ps body) =

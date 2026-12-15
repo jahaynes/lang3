@@ -31,7 +31,10 @@ tests = testGroup "Link"
     , testCase "a call to a function nothing defines is an error" $
         failsWith [[main_ (call "A.g")]] "A.g, used by Main.main, is not defined"
 
-    , testCase "so is a closure over one" $
+    , testCase "but not to a primitive, which codegen supplies" $
+        linksTo [[main_ (call "Core.putStrLn")]] ["Main.main"]
+
+    , testCase "a closure over one is" $
         failsWith [[main_ (CExpr (CMkClo () M.empty "Main.main$0"))]] "Main.main$0, used by Main.main, is not defined"
 
     , testCase "the entry point must be defined" $

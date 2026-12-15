@@ -14,6 +14,7 @@ module Interpret.Common ( Env
                         ) where
 
 import Core.Expression  (Op (..), Pattern (..))
+import Interpret.Eval   (Eval (..))
 import Pretty.Common    (parensIf)
 import TypeSystem.Types (renderName)
 
@@ -21,8 +22,6 @@ import           Data.Map.Lazy           (Map)
 import qualified Data.Map.Lazy as M
 import           Data.String             (IsString (..))
 import           Data.String.Interpolate (i)
-
-type Eval s = Either s
 
 type Env s = Map s (Value s)
 
@@ -33,7 +32,7 @@ data Value s
     | VFun !Int ([Value s] -> Eval s (Value s))
 
 failWith :: IsString s => String -> Eval s a
-failWith = Left . fromString
+failWith = Failed . fromString
 
 renderValue :: Show s => Value s -> String
 renderValue = go False
@@ -69,12 +68,17 @@ bindRec :: (Ord s, Show s)
         => Env s
         -> [(s, Env s -> Eval s (Value s))]
         -> Eval s (Env s)
-bindRec env bs = env' <$ sequence_ results
+bindRec env bs = bound <$> sequence results
     where
-    results = [ f env' | (_, f) <- bs ]
-    env'    = M.union (M.fromList (zipWith bound bs results)) env
-    bound (n, _) r = (n, either (const (failedRec n)) id r)
-    failedRec n = error [i|Interpret.Common.bindRec: recursive binding #{renderName n} was used, but failed|]
+    results  = [ f env' | (_, f) <- bs ]
+    env'     = bound (zipWith (\(n, _) r -> value n r) bs results)
+    bound vs = M.union (M.fromList (zip (map fst bs) vs)) env
+
+    -- Inference only lets a pure binding refer to itself.
+    value n = \case
+        Done v   -> v
+        Failed _ -> error [i|Interpret.Common.bindRec: recursive binding #{renderName n} was used, but failed|]
+        Output{} -> error [i|Interpret.Common.bindRec: recursive binding #{renderName n} was used, but does output|]
 
 evalOp :: (Ord s, IsString s, Show s) => Op -> Value s -> Value s -> Eval s (Value s)
 evalOp op a b =

@@ -3,12 +3,13 @@ module Interpret.Arithmetic ( binOp
                             ) where
 
 import Core.Expression (Op (..))
+import Interpret.Eval  (Eval (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.String.Interpolate (i)
 
-type Run a = Either ByteString a
+type Run a = Eval ByteString a
 
 binOp :: Op -> Int -> Int -> Run Int
 binOp op x y =
@@ -47,4 +48,4 @@ bool :: Bool -> Int
 bool b = if b then 1 else 0
 
 failWith :: String -> Run a
-failWith = Left . C8.pack
+failWith = Failed . C8.pack

@@ -1,11 +1,13 @@
 module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label (..), Static (..))
-import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
-import CodeGen.X86_64.Runtime                 (runtime, runtimeMessages)
-import CodeGen.X86_64.Target                  (regName, scratch)
-import Core.Expression                        (Op (..))
+import CodeGen.AbstractMachine.InstructionSet    (Label (..), Static (..))
+import CodeGen.PortableHostInterface             (hostSymbol)
+import CodeGen.PortableHostInterface.LinuxX86_64 (linuxX86_64)
+import CodeGen.RegisterMachine.InstructionSet    (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
+import CodeGen.X86_64.Runtime                    (runtime, runtimeMessages)
+import CodeGen.X86_64.Target                     (regName, scratch)
+import Core.Expression                           (Op (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as B
@@ -28,7 +30,7 @@ emitAssembly prog = do
     pure . toLazyByteString $ mconcat
         [ ".intel_syntax noprefix\n"
         , ".text\n"
-        , runtime (sym (programEntry prog))
+        , runtime linuxX86_64 (sym (programEntry prog))
         , mconcat funs
         , ".section .rodata\n"
         , mconcat (zipWith (\ix -> stringData [i|l3_str_#{ix :: Int}|]) [0 ..] (programStrings prog))
@@ -90,6 +92,7 @@ instr = \case
         ]
     WriteHeap d o s      -> pure (op2 "mov" (field d o) (reg s))
     ReadHeap d s o       -> pure (op2 "mov" (reg d) (field s o))
+    Host f _ _           -> pure (ins [i|call #{hostSymbol f :: Builder}|])
     ArgOut k s           -> pure (op2 "mov" (arg k) (reg s))
     ArgIn d k            -> pure (op2 "mov" (reg d) (arg k))
     Spill k s            -> pure (op2 "mov" (slot k) (reg s))

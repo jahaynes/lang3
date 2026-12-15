@@ -4,6 +4,8 @@ module Interpret.AbstractMachine ( runAbstractMachine
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Instr (..), R (..), Static (..), Terminator (..))
 import CodeGen.AbstractMachine.Link           (LinkedProgram (..))
 import Interpret.Arithmetic                   (binOp, strOp)
+import Interpret.Eval                         (Eval (..))
+import Interpret.Host                         (hostMachine)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -22,7 +24,7 @@ data Machine =
             , heapTop :: !Int
             }
 
-type Run a = Either ByteString a
+type Run a = Eval ByteString a
 
 runAbstractMachine :: LinkedProgram -> Run Int
 runAbstractMachine prog = enter start (entryAddr prog)
@@ -64,7 +66,7 @@ runAbstractMachine prog = enter start (entryAddr prog)
             (addr, regs') <- invoke m f args
             enter m { regs = regs' } addr
         Halt r -> reg m r
-        Trap msg -> Left msg
+        Trap msg -> Failed msg
 
     step m = \case
         Mov d n          -> pure (set m d n)
@@ -98,6 +100,7 @@ runAbstractMachine prog = enter start (entryAddr prog)
             case IM.lookup addr (heap m) of
                 Nothing -> failWith [i|read from unallocated address #{addr}|]
                 Just v  -> pure (set m d v)
+        Host f xs        -> m <$ (traverse (reg m) xs >>= hostMachine str f)
 
     invoke m f args = do
         addr <- case f of
@@ -126,4 +129,4 @@ set :: Machine -> R -> Int -> Machine
 set m (R r) v = m { regs = IM.insert r v (regs m) }
 
 failWith :: String -> Run a
-failWith = Left . C8.pack
+failWith = Failed . C8.pack

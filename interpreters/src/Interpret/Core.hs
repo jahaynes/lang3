@@ -5,6 +5,7 @@ module Interpret.Core ( runCore
 import Core.Expression  (Expr (..), Term (..), shortCircuitsOn)
 import Core.Module      (Fun (..), Module (..), entryPoint, unitConstructor)
 import Interpret.Common
+import Interpret.Host   (hostEnv)
 import TypeSystem.Types (DataDefn (..), DCon (..), renderName)
 
 import           Data.Map.Lazy           (Map)
@@ -21,7 +22,7 @@ runCore md = do
 
 evalCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Env s)
 evalCore md =
-    bindRec M.empty [ (n, \g -> eval arities g e) | Fun n e <- getFunDefns md ]
+    bindRec hostEnv [ (n, \g -> eval arities g e) | Fun n e <- getFunDefns md ]
     where
     arities = M.fromList [ (c, length ts)
                          | DataDefn _ _ cs <- getDataDefns md

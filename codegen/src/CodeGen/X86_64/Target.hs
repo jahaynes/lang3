@@ -26,12 +26,15 @@ r15 = Reg 15
 scratch :: Reg
 scratch = r11
 
+-- | Calls to the host follow the System V ABI, so it can be C.
 x86_64 :: Target
 x86_64 =
     Target { targetRegisters    = allocatable
            , targetArgs         = [rdi, rsi, rdx, rcx, r8, r9, r10, rax]
            , targetResult       = rax
            , targetCallClobbers = allocatable
+           , targetHostArgs     = [rdi, rsi, rdx, rcx, r8, r9]
+           , targetHostClobbers = [rax, rcx, rdx, rsi, rdi, r8, r9, r10]
            , targetBin          = \case
                                      Div -> Fixed [Just rax] (Just rax) [rdx]
                                      _   -> anywhere

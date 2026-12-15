@@ -6,6 +6,7 @@ import Interpret.Anf                  (runAnf)
 import Interpret.Both                 (Both (..), runBoth)
 import Interpret.Common               (Value, renderValue)
 import Interpret.Core                 (runCore)
+import Interpret.Eval                 (Eval, collect)
 import Core.Module                    (ModuleName (..))
 import Loader                         (LoadedModule (..), fromDisk, libraryDir, loadSource, loadWith)
 import Pipeline                       (compile, compileProgram)
@@ -13,7 +14,6 @@ import Transform.Monomorphise.Module  (monomorphise)
 import TypeSystem.CheckProgram        (inferProgram)
 import TypeSystem.InferModule         (inferModule)
 
-import           Control.Monad           (join)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.String.Interpolate (i)
@@ -203,6 +203,53 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "returned by a call" $
             runsTo (put <> "const x y = x\nmain : () ->{IO} Int\nmain = const (\\(). put 6) 1") "6"
+        ]
+
+    , testGroup "putStrLn"
+
+        [ testCase "prints, in order" $
+            prints "main () = case putStrLn \"one\" of\n  () -> case putStrLn \"two\" of\n    () -> 3" ["one", "two"] "3"
+
+        , testCase "from a main that's a value" $
+            prints "main = let u = putStrLn \"hi\" in 0" ["hi"] "0"
+
+        , testCase "through a signed function, with values live across it" $
+            prints (C8.unlines
+                [ "log : (String, Int) ->IO Int"
+                , "log s n = let u = putStrLn s in n"
+                , "main () = log \"a\" 1 + 10 * log \"b\" 2 + 100 * log \"\" 3"
+                ]) ["a", "b", ""] "321"
+
+        , testCase "only in the branch taken" $
+            prints "main () = let u = if 1 < 2 then putStrLn \"yes\" else putStrLn \"no\" in 0" ["yes"] "0"
+
+        , testCase "passed to a function" $
+            prints (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "each : (a ->e (), List a) ->e ()"
+                , "each f xs = case xs of"
+                , "    Nil -> ()"
+                , "    Cons y ys -> case f y of"
+                , "        () -> each f ys"
+                , "main () = case each putStrLn (Cons \"x\" (Cons \"y\" Nil)) of"
+                , "    () -> 0"
+                ]) ["x", "y"] "0"
+
+        , testCase "bound to another name" $
+            prints "say = putStrLn\nmain () = let u = say \"hi\" in 0" ["hi"] "0"
+
+        , testCase "in a loop" $
+            prints "loop n = if n == 0 then 0 else let u = putStrLn \"again\" in loop (n - 1)\nmain () = loop 1000"
+                (replicate 1000 "again") "0"
+
+        , testCase "can be shadowed, and used qualified" $
+            prints "putStrLn s = Core.putStrLn \"mine\"\nmain () = let u = putStrLn \"x\" in 0" ["mine"] "0"
+
+        , testCase "from a pure function is rejected" $
+            rejected "f : Int -> Int\nf n = let u = putStrLn \"x\" in n\nmain = f 1"
+
+        , testCase "of an Int is rejected" $
+            rejected "main () = let u = putStrLn 1 in 0"
         ]
 
     , testGroup "()"
@@ -521,39 +568,48 @@ runsWith src expected =
         Left err   -> assertFailure [i|load: #{err}|]
         Right mods -> runsModuleTo mods expected
 
--- | There's no real IO yet: put's signature just says it does some.
+-- | put does no IO: its signature just says it does some.
 put :: ByteString
 put = "put : Int ->{IO} Int\nput n = n\n"
 
 runsTo :: ByteString -> String -> Assertion
-runsTo src expected =
+runsTo src = prints src []
+
+prints :: ByteString -> [ByteString] -> String -> Assertion
+prints src output expected =
     loadSource [] src >>= \case
         Left err -> assertFailure [i|load error: #{err}|]
-        Right md -> runsModuleTo md expected
+        Right md -> runsModulePrinting md output expected
 
 runsModuleTo :: [LoadedModule] -> String -> Assertion
-runsModuleTo mods expected = do
-    check "core"               (join (bothCore both))
-    check "anf"                (join (bothAnf both))
+runsModuleTo mods = runsModulePrinting mods []
+
+-- | Every interpreter outputs these lines, and gives this result.
+runsModulePrinting :: [LoadedModule] -> [ByteString] -> String -> Assertion
+runsModulePrinting mods output expected = do
+    check "core"               (bothCore both)
+    check "anf"                (bothAnf both)
     machine "machine"                 (bothAbstractMachine both)
     machine "register machine, x86-64" (bothRegisterMachine both x86_64)
     machine "register machine, 3 regs" (bothRegisterMachine both (smallTarget 3))
-    check "core, whole program" (inferModule md >>= monomorphise >>= runCore)
-    check "anf, whole program"  (compile md >>= runAnf)
+    check "core, whole program" (inferModule md >>= monomorphise >>= pure . runCore)
+    check "anf, whole program"  (runAnf <$> compile md)
     where
     md   = foldMap lmModule mods
     both = runBoth mods
 
-    machine :: String -> Either ByteString (Either ByteString Int) -> Assertion
-    machine stage result =
-        case join result of
-            Left err -> assertFailure [i|#{stage}: #{err}|]
-            Right n  -> (stage, show n) @?= (stage, expected)
+    machine :: String -> Either ByteString (Eval ByteString Int) -> Assertion
+    machine = gives show
 
-    check :: String -> Either ByteString (Value ByteString) -> Assertion
-    check stage = \case
-        Left err -> assertFailure [i|#{stage}: #{err}|]
-        Right v  -> (stage, renderValue v) @?= (stage, expected)
+    check :: String -> Either ByteString (Eval ByteString (Value ByteString)) -> Assertion
+    check = gives renderValue
+
+    gives :: (a -> String) -> String -> Either ByteString (Eval ByteString a) -> Assertion
+    gives render stage = \case
+        Left err  -> assertFailure [i|#{stage}: #{err}|]
+        Right run -> case collect run of
+            (_, Left err)       -> assertFailure [i|#{stage}: #{err}|]
+            (printed, Right v)  -> (stage, printed, render v) @?= (stage, output, expected)
 
 rejected :: ByteString -> Assertion
 rejected src = loadSource [] src >>= rejectedLoaded

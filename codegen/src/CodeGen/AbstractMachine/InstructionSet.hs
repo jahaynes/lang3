@@ -9,7 +9,8 @@ module CodeGen.AbstractMachine.InstructionSet ( Block (..)
                                               , Terminator (..)
                                               ) where
 
-import Core.Expression (Op)
+import CodeGen.PortableHostInterface (HostFunction)
+import Core.Expression               (Op)
 
 import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
@@ -36,6 +37,7 @@ data Instr l
     | Alloc !R !Int
     | WriteHeap !R !Int !R
     | ReadHeap !R !R !Int
+    | Host !HostFunction ![R]
         deriving (Eq, Show, Functor, Foldable, Traversable)
 
 data Callee l

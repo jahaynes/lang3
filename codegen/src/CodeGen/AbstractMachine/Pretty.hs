@@ -4,6 +4,7 @@ module CodeGen.AbstractMachine.Pretty ( renderLabel
                                       ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
+import CodeGen.PortableHostInterface          (hostName)
 
 import qualified Data.ByteString.Char8 as C8
 import           Data.List               (intercalate, sortOn)
@@ -63,6 +64,7 @@ instr = \case
     Alloc d n        -> [i|alloc #{reg d} #{n}|]
     WriteHeap d o s  -> [i|write #{reg d}[#{o}] #{reg s}|]
     ReadHeap d s o   -> [i|read #{reg d} #{reg s}[#{o}]|]
+    Host f xs        -> [i|host #{hostName f :: String}(#{intercalate ", " (map reg xs)})|]
 
 terminator :: Terminator Label -> String
 terminator = \case

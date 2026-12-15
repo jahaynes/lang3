@@ -8,6 +8,7 @@ module Rename ( Exports (..)
 import Core.Expression  (Expr (..), Term (..), operatorFunction, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), InstanceDefn (..), Module (..), ModuleName (..),
                          TypeSig (..), instanceFunName, preludeName, qualify, qualifyFunction, renderModuleName)
+import Core.Primitives  (primitiveNames)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
 
 import           Data.ByteString         (ByteString)
@@ -41,7 +42,8 @@ primitiveTypes = ["Int", "String"]
 exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =
     Exports { exFunctions    = S.fromList ([ f | Fun f _ <- getFunDefns md, f `S.notMember` instanceFuns ]
-                                           <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ])
+                                           <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
+                                           <> primFuns)
             , exConstructors = S.fromList [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
             , exTypes        = S.fromList ([ t | DataDefn t _ _ <- getDataDefns md ]
                                            <> [ c | ClassDefn _ c _ _ <- getClasses md ] <> prims)
@@ -49,8 +51,8 @@ exportsOf self md =
     where
     instanceFuns = S.fromList [ f | InstanceDefn _ _ _ ms <- getInstances md, (_, f) <- ms ]
 
-    prims | self == preludeName = primitiveTypes
-          | otherwise           = []
+    (prims, primFuns) | self == preludeName = (primitiveTypes, primitiveNames)
+                      | otherwise           = ([], [])
 
 data Namespace = Functions | Constructors | Types
 

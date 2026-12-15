@@ -6,6 +6,8 @@ import CodeGen.AbstractMachine.Pretty         (renderLabel)
 import CodeGen.RegisterMachine.InstructionSet
 import CodeGen.RegisterMachine.Target         (Fixed (..), Target (..))
 import Interpret.Arithmetic                   (binOp, strOp)
+import Interpret.Eval                         (Eval (..))
+import Interpret.Host                         (hostMachine)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -29,7 +31,7 @@ data Machine =
             , heapTop :: !Int
             }
 
-type Run a = Either ByteString a
+type Run a = Eval ByteString a
 
 runRegisterMachine :: Target -> Program Reg -> Run Int
 runRegisterMachine t prog = do
@@ -81,7 +83,7 @@ runRegisterMachine t prog = do
             target <- callee m f
             enter statics m { fun = target, regs = arguments m, slots = IM.empty } target
         Halt r -> reg m r
-        Trap msg -> Left msg
+        Trap msg -> Failed msg
 
     step statics m = \case
         Mov d n          -> pure (set m d n)
@@ -115,6 +117,10 @@ runRegisterMachine t prog = do
             case IM.lookup addr (heap m) of
                 Nothing -> failWith [i|read from unallocated address #{addr}|]
                 Just v  -> pure (set m d v)
+        Host f us cs
+            | us /= take (length us) (targetHostArgs t) || cs /= targetHostClobbers t ->
+                failWith [i|#{renderLabel (fun m)}: a host call's registers are not the target's|]
+            | otherwise  -> m { regs = destroy cs (regs m) } <$ (traverse (reg m) us >>= hostMachine str f)
         ArgOut k s       -> (\v -> m { args = IM.insert k v (args m) }) <$> reg m s
         ArgIn d k        -> maybe (failWith [i|argument #{k} was not passed|]) (pure . set m d) (IM.lookup k (args m))
         Spill k s        -> (\v -> m { slots = IM.insert k v (slots m) }) <$> reg m s
@@ -131,7 +137,7 @@ runRegisterMachine t prog = do
     fixed (Fixed pinned result clobbers) m d a b v
         | or (zipWith misplaced [a, b] (pinned <> repeat Nothing)) || maybe False (/= d) result =
             failWith [i|#{renderLabel (fun m)}: an operand is not where the target fixes it|]
-        | otherwise = Right (set m { regs = destroy clobbers (regs m) } d v)
+        | otherwise = pure (set m { regs = destroy clobbers (regs m) } d v)
         where
         misplaced x = maybe (x `elem` clobbers) (/= x)
 
@@ -154,4 +160,4 @@ set :: Machine -> Reg -> Int -> Machine
 set m (Reg r) v = m { regs = IM.insert r v (regs m) }
 
 failWith :: String -> Run a
-failWith = Left . C8.pack
+failWith = Failed . C8.pack
