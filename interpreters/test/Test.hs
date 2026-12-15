@@ -56,11 +56,11 @@ main = defaultMain $ testGroup "interpreters"
         runsTo "plus a b = a + b\ninc = plus 1\nmain = inc 41" "42"
 
     , testCase "higher order" $
-        runsTo "twice : (Int -> Int) -> Int -> Int\ntwice f x = f (f x)\nmain = twice (\\y. y * 3) 2" "18"
+        runsTo "twice : (Int -> Int, Int) -> Int\ntwice f x = f (f x)\nmain = twice (\\y. y * 3) 2" "18"
 
     , testCase "closure capturing a renamed variable" $
         runsTo (C8.unlines
-            [ "apply : (Int -> Int) -> Int -> Int"
+            [ "apply : (Int -> Int, Int) -> Int"
             , "apply k v = k v"
             , "f b x = apply (let x = 100 in \\y. b - x) x"
             , "main = f 1 2"
@@ -79,7 +79,7 @@ main = defaultMain $ testGroup "interpreters"
         runsTo (C8.unlines
             [ "List a = Nil | Cons a (List a)"
             , "Maybe a = Nothing | Just a"
-            , "map : (a -> b) -> List a -> List b"
+            , "map : (a -> b, List a) -> List b"
             , "map f xs = case xs of"
             , "  Nil -> Nil"
             , "  Cons y ys -> Cons (f y) (map f ys)"
@@ -94,7 +94,7 @@ main = defaultMain $ testGroup "interpreters"
         runsTo (C8.unlines
             [ "List a = Nil | Cons a (List a)"
             , "Pair a b = Pair a b"
-            , "map : (a -> b) -> List a -> List b"
+            , "map : (a -> b, List a) -> List b"
             , "map f xs = case xs of"
             , "  Nil -> Nil"
             , "  Cons y ys -> Cons (f y) (map f ys)"
@@ -148,7 +148,7 @@ main = defaultMain $ testGroup "interpreters"
         runsTo "main = if False && 1 / 0 == 1 then 1 else 2" "2"
 
     , testCase "calling a returned function needs nested calls" $
-        runsTo "g : Int -> (Int -> Int)\ng x = \\y. x + y\nmain = (g 1) 2" "3"
+        runsTo "g : Int -> Int -> Int\ng x = \\y. x + y\nmain = (g 1) 2" "3"
 
     , testCase "a program split across imported modules" $
         loadWith fetch "import Data.List\nimport Data.Maybe\nmain = sum (mapMaybe (\\x. if x > 1 then Just x else Nothing) (Cons 1 (Cons 2 (Cons 3 Nil))))" >>= \case
@@ -173,7 +173,7 @@ main = defaultMain $ testGroup "interpreters"
             rejected "id x = x\nmain = id 1 2"
 
         , testCase "to a function returning a function" $
-            rejected "g : Int -> (Int -> Int)\ng x = \\y. x + y\nmain = g 1 2"
+            rejected "g : Int -> Int -> Int\ng x = \\y. x + y\nmain = g 1 2"
 
         , testCase "to a constructor" $
             rejected "Maybe a = Nothing | Just a\nmain = Just 1 2"
@@ -346,7 +346,7 @@ main = defaultMain $ testGroup "interpreters"
         [ testCase "at a larger type is rejected" $
             rejected (C8.unlines
                 [ "List a = Nil | Cons a (List a)"
-                , "f : a -> Int -> Int"
+                , "f : (a, Int) -> Int"
                 , "f x n = case n of"
                 , "  0 -> 0"
                 , "  _ -> f (Cons x Nil) (n - 1)"
@@ -355,7 +355,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "that swaps type variables runs" $
             runsTo (C8.unlines
-                [ "f : a -> b -> Int -> Int"
+                [ "f : (a, b, Int) -> Int"
                 , "f x y n = if n == 0 then 0 else 1 + f y x (n - 1)"
                 , "main = f 1 True 3"
                 ]) "3"
@@ -374,7 +374,7 @@ fetch = \case
     ModuleName ["Data", "Maybe"] -> pure . Right $ C8.unlines
         [ "import Data.List"
         , "Maybe a = Nothing | Just a"
-        , "mapMaybe : (a -> Maybe b) -> List a -> List b"
+        , "mapMaybe : (a -> Maybe b, List a) -> List b"
         , "mapMaybe f xs = case xs of"
         , "  Nil -> Nil"
         , "  Cons y ys -> case f y of"
@@ -389,7 +389,7 @@ fetch = \case
         [ "export apply"
         , "add a b = a + b"
         , "bump = add 10"
-        , "apply : (a -> Int) -> a -> Int"
+        , "apply : (a -> Int, a) -> Int"
         , "apply f x = let g = \\y. f y in bump (g x)"
         ]
     ModuleName ["UsesGen"] -> pure . Right $ C8.unlines
@@ -401,7 +401,7 @@ fetch = \case
         , "List a = Nil | Cons a (List a)"
         , "class Size a"
         , "    size : a -> Int"
-        , "    tag : a -> b -> b"
+        , "    tag : (a, b) -> b"
         , "sizeInt n = n"
         , "instance Size Int"
         , "    size = sizeInt"

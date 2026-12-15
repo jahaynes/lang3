@@ -5,7 +5,7 @@ module Pretty.Module ( buildModule
 import Core.Expression   (Expr, lambdaParams)
 import Core.Module       (Fun (..), Module (..), TypeSig (..))
 import Pretty.Expression (buildExprAt)
-import TypeSystem.Types  (ArrowStyle (..), DCon (..), DataDefn (..), Pred (..), Type, layoutType, layoutTypeAt)
+import TypeSystem.Types  (DCon (..), DataDefn (..), Pred (..), Type, layoutType, layoutTypeAt)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
@@ -44,7 +44,7 @@ buildTypeSig toBS (TypeSig n ctx t) =
         []  -> mempty
         [p] -> buildPred p <> " => "
         ps  -> "(" <> mconcat (intersperse ", " (map buildPred ps)) <> ") => "
-    buildPred (Pred c ct) = B.byteString (toBS c) <> " " <> layoutTypeAt Curried 2 (B.byteString . toBS) ct
+    buildPred (Pred c ct) = B.byteString (toBS c) <> " " <> layoutTypeAt 2 (B.byteString . toBS) ct
 
 buildDataDefn :: (s -> ByteString) -> DataDefn s -> Builder
 buildDataDefn toBS (DataDefn n vs dcs) =
@@ -52,7 +52,7 @@ buildDataDefn toBS (DataDefn n vs dcs) =
         <> " = "
         <> mconcat (intersperse " | " (map dcon dcs))
     where
-    dcon (DCon c fs) = mconcat (B.byteString (toBS c) : map (\t -> " " <> layoutTypeAt Curried 2 (B.byteString . toBS) t) fs)
+    dcon (DCon c fs) = mconcat (B.byteString (toBS c) : map (\t -> " " <> layoutTypeAt 2 (B.byteString . toBS) t) fs)
 
 buildType :: (s -> ByteString) -> Type s -> Builder
-buildType toBS = layoutType Curried (B.byteString . toBS)
+buildType toBS = layoutType (B.byteString . toBS)

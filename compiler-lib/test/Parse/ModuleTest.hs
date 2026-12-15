@@ -83,13 +83,31 @@ tests = testGroup "Parse.Module"
         typeSigsAre "f : Int"
             [TypeSig "f" [] (TyCon "Int")]
 
-    , testCase "arrow chain is one n-ary arrow" $
-        typeSigsAre "f : Int -> List a -> Bool"
+    , testCase "bracketed parameters are taken at once" $
+        typeSigsAre "f : (Int, List a) -> Bool"
             [TypeSig "f" [] (TyArr [TyCon "Int", TyApp (TyCon "List") (TyVar "a")] (TyCon "Bool"))]
 
-    , testCase "parenthesised arrow is curried" $
-        typeSigsAre "f : a -> (b -> c)"
-            [TypeSig "f" [] (TyArr [TyVar "a"] (TyArr [TyVar "b"] (TyVar "c")))]
+    , testCase "arrows associate to the right" $
+        typeSigsAre "f : a -> b -> c\ng : a -> (b -> c)\nh : (a -> b) -> c"
+            [ TypeSig "f" [] (TyArr [TyVar "a"] (TyArr [TyVar "b"] (TyVar "c")))
+            , TypeSig "g" [] (TyArr [TyVar "a"] (TyArr [TyVar "b"] (TyVar "c")))
+            , TypeSig "h" [] (TyArr [TyArr [TyVar "a"] (TyVar "b")] (TyVar "c"))
+            ]
+
+    , testCase "a function parameter needs no brackets of its own" $
+        typeSigsAre "f : (a -> b, (a, b) -> c) -> (a, b) -> c"
+            [TypeSig "f" [] (TyArr [ TyArr [TyVar "a"] (TyVar "b")
+                                   , TyArr [TyVar "a", TyVar "b"] (TyVar "c") ]
+                                (TyArr [TyVar "a", TyVar "b"] (TyVar "c")))]
+
+    , testCase "a signature's context before bracketed parameters" $
+        typeSigsAre "f : (Show a, Eq b) => (a, b) -> a"
+            [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (TyArr [TyVar "a", TyVar "b"] (TyVar "a"))]
+
+    , testCase "bracketed types are only parameters" $
+        case runModule "f : (a, b)\nf = 1" of
+            Left _  -> pure ()
+            Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
     , testCase "a signature's context" $
         typeSigsAre "f : Show a => a -> String"
@@ -107,7 +125,7 @@ tests = testGroup "Parse.Module"
             getFunDefns pm @?= [Fun "main" (int 1)]
 
     , testCase "a class's superclass" $
-        parsed "class Eq a => Ord a\n    lessEquals : a -> a -> Bool\nmain = 1" $ \pm ->
+        parsed "class Eq a => Ord a\n    lessEquals : (a, a) -> Bool\nmain = 1" $ \pm ->
             getClasses pm @?=
                 [ClassDefn [Pred "Eq" (TyVar "a")] "Ord" "a"
                     [("lessEquals", TyArr [TyVar "a", TyVar "a"] (TyCon "Bool"))]]
@@ -172,7 +190,7 @@ tests = testGroup "Parse.Module"
                    \Pair a b = Pair a b\n\
                    \len : List a -> Int\n\
                    \len xs = 0\n\
-                   \apply : (a -> b) -> a -> (Int -> b)\n\
+                   \apply : (a -> b, a) -> Int -> b\n\
                    \apply f x = f x\n\
                    \main = let a = 1 in let b = a + 2 in apply (len a) b + b\n\
                    \first xs = let h = let y = xs in y in let g = \\x. let z = x in z in g h\n\

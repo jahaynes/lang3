@@ -27,11 +27,11 @@ tests = testGroup "CheckProgram"
     [ testGroup "agrees with checking the whole program at once"
 
         [ testCase "an unsigned generic function used from another module" $
-            agrees [("A", "twice : (a -> a) -> a -> a\ntwice f x = f (f x)\npair x y = Pair x y\nPair a b = Pair a b")]
+            agrees [("A", "twice : (a -> a, a) -> a\ntwice f x = f (f x)\npair x y = Pair x y\nPair a b = Pair a b")]
                    "import A\nmain = case pair (twice (\\n. n + 1) 1) True of\n  Pair n b -> n"
 
         , testCase "signed functions, data types and a chain of imports" $
-            agrees [ ("Data.List", "List a = Nil | Cons a (List a)\nmap : (a -> b) -> List a -> List b\nmap f xs = case xs of\n  Nil -> Nil\n  Cons y ys -> Cons (f y) (map f ys)")
+            agrees [ ("Data.List", "List a = Nil | Cons a (List a)\nmap : (a -> b, List a) -> List b\nmap f xs = case xs of\n  Nil -> Nil\n  Cons y ys -> Cons (f y) (map f ys)")
                    , ("Data.Maybe", "import Data.List\nMaybe a = Nothing | Just a\ncatMaybes : List (Maybe a) -> List a\ncatMaybes xs = case xs of\n  Nil -> Nil\n  Cons m ms -> case m of\n    Nothing -> catMaybes ms\n    Just x -> Cons x (catMaybes ms)") ]
                    "import Data.List\nimport Data.Maybe\nxs = catMaybes (map Just (Cons 1 Nil))"
         ]
@@ -45,7 +45,7 @@ tests = testGroup "CheckProgram"
                 M.keys (ifaceConstructors iface) @?= ["A.C", "A.D"]
 
         , testCase "type schemes are renamed by order of appearance" $
-            ifaceOf [("A", "k x y = x\nflip : (b -> a -> c) -> a -> b -> c\nflip f x y = f y x")] "A" >>= \iface -> do
+            ifaceOf [("A", "k x y = x\nflip : ((b, a) -> c, a, b) -> c\nflip f x y = f y x")] "A" >>= \iface -> do
                 fmap render (ifaceFunctions iface) @?= M.fromList
                     [ ("A.k",    "forall a0 b0. (a0, b0) -> a0")
                     , ("A.flip", "forall a0 b0 c0. ((a0, b0) -> c0, b0, a0) -> c0") ]
@@ -76,7 +76,7 @@ tests = testGroup "CheckProgram"
             nub hs @?= take 1 hs
 
         , testCase "doesn't change with how a signature names its type variables" $
-            sameHash "k : a -> b -> a\nk x y = x" "k : q -> p -> q\nk x y = x"
+            sameHash "k : (a, b) -> a\nk x y = x" "k : (q, p) -> q\nk x y = x"
 
         , testCase "changes with an exported function's type" $
             differentHash "f x = x + 1" "f x = x == 1"

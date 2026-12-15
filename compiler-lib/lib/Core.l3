@@ -1,7 +1,7 @@
 Bool = False | True
 
 class Eq a
-    equals : a -> a -> Bool
+    equals : (a, a) -> Bool
 
 instance Eq Int
     equals x y = x == y
@@ -12,7 +12,7 @@ instance Eq String
 instance Eq Bool
     equals x y = x == y
 
-notEquals : Eq a => a -> a -> Bool
+notEquals : Eq a => (a, a) -> Bool
 notEquals x y = equals x y == False
 
 not : Bool -> Bool
@@ -24,7 +24,7 @@ instance Eq Ordering
     equals x y = x == y
 
 class Eq a => Ord a
-    lessEquals : a -> a -> Bool
+    lessEquals : (a, a) -> Bool
 
 instance Ord Int
     lessEquals x y = x <= y
@@ -32,23 +32,23 @@ instance Ord Int
 instance Ord String
     lessEquals x y = x <= y
 
-lessThan : Ord a => a -> a -> Bool
+lessThan : Ord a => (a, a) -> Bool
 lessThan x y = lessEquals y x == False
 
-greaterThan : Ord a => a -> a -> Bool
+greaterThan : Ord a => (a, a) -> Bool
 greaterThan x y = lessEquals x y == False
 
-greaterEquals : Ord a => a -> a -> Bool
+greaterEquals : Ord a => (a, a) -> Bool
 greaterEquals x y = lessEquals y x
 
-compare : Ord a => a -> a -> Ordering
+compare : Ord a => (a, a) -> Ordering
 compare x y =
     if lessEquals x y
         then if lessEquals y x then EQ else LT
         else GT
 
-min : Ord a => a -> a -> a
+min : Ord a => (a, a) -> a
 min x y = if lessEquals x y then x else y
 
-max : Ord a => a -> a -> a
+max : Ord a => (a, a) -> a
 max x y = if lessEquals x y then y else x

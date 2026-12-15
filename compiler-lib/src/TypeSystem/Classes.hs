@@ -17,7 +17,7 @@ module TypeSystem.Classes ( ClassEnv (..)
 import Core.Module                 (ClassDefn (..), InstanceDefn (..), Module (..))
 import TypeSystem.Common           (Subst (..), matchInstantiation, substituteType, typeVarsInOrder)
 import TypeSystem.ConstraintSolver (freeInType)
-import TypeSystem.Types            (ArrowStyle (..), Polytype (..), Pred (..), Type (..), layoutTypeAt,
+import TypeSystem.Types            (Polytype (..), Pred (..), Type (..), layoutTypeAt,
                                     renderName, splitTyCon)
 
 import           Data.Containers.ListUtils (nubOrd)
@@ -138,4 +138,4 @@ substitutePred su (Pred c t) = Pred c (substituteType su t)
 
 -- | As in an error message: Show (List a).
 renderPred :: Show s => Pred s -> String
-renderPred (Pred c t) = renderName c ++ " " ++ layoutTypeAt Tupled 2 renderName t
+renderPred (Pred c t) = renderName c ++ " " ++ layoutTypeAt 2 renderName t

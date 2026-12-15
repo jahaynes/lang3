@@ -205,10 +205,10 @@ tests = testGroup "Infer"
         failsSignedWith [("f", "a -> a")] [("f", "\\x. x + 1")] "less polymorphic"
 
     , testCase "a signature's type variables are distinct" $
-        failsSignedWith [("k", "a -> b -> a")] [("k", "\\x y. y")] "less polymorphic"
+        failsSignedWith [("k", "(a, b) -> a")] [("k", "\\x y. y")] "less polymorphic"
 
     , testCase "a signature's arity is checked" $
-        failsSignedWith [("k", "a -> b -> a")] [("k", "\\x. \\y. x")] "arity mismatch"
+        failsSignedWith [("k", "(a, b) -> a")] [("k", "\\x. \\y. x")] "arity mismatch"
 
     , testCase "a signed function is polymorphic in its own recursion" $
         typesSignedTo [("f", "a -> Int")]
@@ -310,21 +310,21 @@ tests = testGroup "Infer"
     , testGroup "superclasses"
 
         [ testCase "a superclass's method can be used with only the subclass's constraint" $
-            compiles (classLe <> "f : Le a => a -> a -> Int\nf x y = if x == y then 1 else if le x y then 2 else 3\nmain = f 1 2")
+            compiles (classLe <> "f : Le a => (a, a) -> Int\nf x y = if x == y then 1 else if le x y then 2 else 3\nmain = f 1 2")
 
         , testCase "a superclass doesn't give its subclasses' methods" $
-            rejectsWith (classLe <> "f : Eq a => a -> a -> Bool\nf x y = le x y\nmain = 1")
+            rejectsWith (classLe <> "f : Eq a => (a, a) -> Bool\nf x y = le x y\nmain = 1")
                 "f needs Le a, which its type signature Eq a => (a, a) -> Bool doesn't provide"
 
         , testCase "an inferred context leaves out what a superclass implies" $
             contextIs (classLe <> "g x y = x == y && le x y\nmain = 1") "Main.g" ["Main.Le a0"]
 
         , testCase "an instance needs its superclass's instance" $
-            rejectsWith "class Le a\n    le : a -> a -> Bool\nclass Le a => Lt a\n    lt : a -> a -> Bool\ninstance Lt Int\n    lt x y = x < y\nmain = 1"
+            rejectsWith "class Le a\n    le : (a, a) -> Bool\nclass Le a => Lt a\n    lt : (a, a) -> Bool\ninstance Lt Int\n    lt x y = x < y\nmain = 1"
                 "instance Lt Int needs an instance Le Int, for its superclass Le"
 
         , testCase "the superclass's instance may come later in the module" $
-            compiles "class Le a\n    le : a -> a -> Bool\nclass Le a => Lt a\n    lt : a -> a -> Bool\ninstance Lt Int\n    lt x y = x < y\ninstance Le Int\n    le x y = x < y || x == y\nmain = 1"
+            compiles "class Le a\n    le : (a, a) -> Bool\nclass Le a => Lt a\n    lt : (a, a) -> Bool\ninstance Lt Int\n    lt x y = x < y\ninstance Le Int\n    le x y = x < y || x == y\nmain = 1"
 
         , testCase "a parametric instance's context must give its superclass instance's" $
             rejectsWith (classLe <> "Box a = Box a\nclass Show a\n    show : a -> Int\ninstance Show a => Eq (Box a)\n    equals x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
@@ -371,7 +371,7 @@ tests = testGroup "Infer"
         [ testCase "a signed function calling itself at a larger type is rejected, though unused" $
             rejectsWith (C8.unlines
                 [ "List a = Nil | Cons a (List a)"
-                , "f : a -> Int -> Int"
+                , "f : (a, Int) -> Int"
                 , "f x n = case n of"
                 , "  0 -> 0"
                 , "  _ -> f (Cons x Nil) (n - 1)"
@@ -400,14 +400,14 @@ tests = testGroup "Infer"
 
         , testCase "recursion that reorders type variables is accepted" $
             compiles (C8.unlines
-                [ "f : a -> b -> Int -> Int"
+                [ "f : (a, b, Int) -> Int"
                 , "f x y n = if n == 0 then 0 else f y x (n - 1)"
                 , "main = f 1 True 3"
                 ])
 
         , testCase "recursion at a closed type is accepted" $
             compiles (C8.unlines
-                [ "f : a -> Int -> Int"
+                [ "f : (a, Int) -> Int"
                 , "f x n = if n == 0 then 0 else f True (n - 1)"
                 , "main = f 1 3"
                 ])
@@ -416,7 +416,7 @@ tests = testGroup "Infer"
             compiles (C8.unlines
                 [ "List a = Nil | Cons a (List a)"
                 , "Maybe a = Nothing | Just a"
-                , "map : (a -> b) -> List a -> List b"
+                , "map : (a -> b, List a) -> List b"
                 , "map f xs = case xs of"
                 , "  Nil -> Nil"
                 , "  Cons y ys -> Cons (f y) (map f ys)"
@@ -440,7 +440,7 @@ compiles src =
 classLe :: ByteString
 classLe = C8.unlines
     [ "class Eq a => Le a"
-    , "    le : a -> a -> Bool"
+    , "    le : (a, a) -> Bool"
     , "instance Le Int"
     , "    le x y = x < y || x == y"
     ]

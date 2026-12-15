@@ -1,7 +1,6 @@
 {-# LANGUAGE DeriveFunctor #-}
 
-module TypeSystem.Types ( ArrowStyle (..)
-                        , DataDefn (..)
+module TypeSystem.Types ( DataDefn (..)
                         , DCon (..)
                         , MType (..)
                         , Polytype (..)
@@ -99,18 +98,15 @@ showType t = case viewType t of
     showParams [p] = p
     showParams ps  = "(" ++ intercalate ", " ps ++ ")"
 
--- | How an arrow's parameters are written: 'Tupled' as in error messages,
--- @(Int, Int) -> Int@; 'Curried' as in source, @Int -> Int -> Int@ (where a
--- curried type is @Int -> (Int -> Int)@).
-data ArrowStyle = Tupled | Curried
-
-layoutType :: (TypeLike t, IsString b, Monoid b) => ArrowStyle -> (s -> b) -> t s -> b
-layoutType style = layoutTypeAt style 0
+-- | A type as it's written in source: @(Int, Int) -> Int@ takes two
+-- arguments at once, and @Int -> Int -> Int@ takes one, returning a function.
+layoutType :: (TypeLike t, IsString b, Monoid b) => (s -> b) -> t s -> b
+layoutType = layoutTypeAt 0
 
 -- | At precedence 0 (anywhere), 1 (an arrow's parameter, or the head of an
 -- application) or 2 (an application's argument).
-layoutTypeAt :: (TypeLike t, IsString b, Monoid b) => ArrowStyle -> Int -> (s -> b) -> t s -> b
-layoutTypeAt style p0 name = go p0
+layoutTypeAt :: (TypeLike t, IsString b, Monoid b) => Int -> (s -> b) -> t s -> b
+layoutTypeAt p0 name = go p0
     where
     go p t = case viewType t of
         VarView v    -> name v
@@ -118,17 +114,17 @@ layoutTypeAt style p0 name = go p0
         AppView f x  -> parensIf (p > (1 :: Int)) (go 1 f <> " " <> go 2 x)
         ArrView ps r -> parensIf (p > 0) (arrowParts ps r)
 
-    arrowParts ps r = case (style, ps) of
-        (Tupled, [q]) -> go 1 q <> " -> " <> go 0 r
-        (Tupled, _)   -> "(" <> commas (map (go 0) ps) <> ") -> " <> go 0 r
-        (Curried, _)  -> mconcat (intersperse " -> " (map (go 1) (ps ++ [r])))
+    arrowParts ps r = params ps <> " -> " <> go 0 r
+
+    params [q] = go 1 q
+    params ps  = "(" <> commas (map (go 0) ps) <> ")"
 
     commas = mconcat . intersperse ", "
 
 -- | A type as it reads in an error message: @(Int, Int) -> List a@.
 -- Names are shown without the quotes 'show' gives a String.
 renderType :: (TypeLike t, Show s) => t s -> String
-renderType = layoutType Tupled renderName
+renderType = layoutType renderName
 
 -- | A name as it reads in an error message, without the quotes 'show'
 -- gives a String or ByteString.

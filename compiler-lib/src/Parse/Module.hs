@@ -135,12 +135,15 @@ parseTypeSig = do
     TypeSig name <$> (parseContext <|> pure []) <*> parseType
 
 parseType :: Parser ParseState (Type ByteString)
-parseType = do
-    t  <- parseAppliedType
-    ts <- V.toList <$> many (notAtLineStart (token TArr) *> parseAppliedType)
-    pure $ case ts of
-        [] -> t
-        _  -> TyArr (t : init ts) (last ts)
+parseType = (TyArr <$> parseParams <*> parseResult)
+        <|> (parseAppliedType >>= \t -> (TyArr [t] <$> parseResult) <|> pure t)
+
+    where
+    parseResult = notAtLineStart (token TArr) *> parseType
+    parseParams = notAtLineStart (token TLParen) *> (several <$> parseType <*> another <*> many another) <* token TRParen
+    another     = token TComma *> parseType
+
+    several t u ts = t : u : V.toList ts
 
 parseAppliedType :: Parser ParseState (Type ByteString)
 parseAppliedType = uncurry (foldl TyApp) <$> parseWhileColumns1 MoreRight parseAtomicType

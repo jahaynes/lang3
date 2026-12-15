@@ -7,7 +7,7 @@ module Pretty.Anf ( buildNModule
 import Core.Expression   (Term (..))
 import Pretty.Expression (buildOp, buildPattern, buildTerm)
 import Transform.Anf     (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
-import TypeSystem.Types  (ArrowStyle (..), MType, layoutType)
+import TypeSystem.Types  (MType, layoutType)
 
 import           Data.ByteString         (ByteString)
 import           Data.ByteString.Builder (Builder)
@@ -110,7 +110,7 @@ multiline = \case
     NTerminate _     -> False
 
 buildMType :: (s -> ByteString) -> MType s -> Builder
-buildMType toBS = layoutType Tupled (B.byteString . toBS)
+buildMType toBS = layoutType (B.byteString . toBS)
 
 braces :: (s -> ByteString) -> S.Set s -> Builder
 braces toBS vs =

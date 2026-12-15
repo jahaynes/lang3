@@ -1,6 +1,6 @@
 List a = Nil | Cons a (List a)
 
-map : (a -> b) -> List a -> List b
+map : (a -> b, List a) -> List b
 map f xs = case xs of
     Nil -> Nil
     Cons y ys -> Cons (f y) (map f ys)
