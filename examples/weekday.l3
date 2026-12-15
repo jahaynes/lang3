@@ -1,0 +1,39 @@
+Day = Saturday | Sunday | Monday | Tuesday | Wednesday | Thursday | Friday
+
+mod : (Int, Int) -> Int
+mod a b = a - a / b * b
+
+weekday : (Int, Int, Int) -> Day
+weekday year month day =
+    if month < 3
+        then zellersCongruence (year - 1) (month + 12) day
+        else zellersCongruence year month day
+
+zellersCongruence : (Int, Int, Int) -> Day
+zellersCongruence y m d = toDay (mod (d + 13 * (m + 1) / 5 + y + y / 4 - y / 100 + y / 400) 7)
+
+toDay : Int -> Day
+toDay n = case n of
+    0 -> Saturday
+    1 -> Sunday
+    2 -> Monday
+    3 -> Tuesday
+    4 -> Wednesday
+    5 -> Thursday
+    _ -> Friday
+
+name : Day -> String
+name day = case day of
+    Saturday  -> "Saturday"
+    Sunday    -> "Sunday"
+    Monday    -> "Monday"
+    Tuesday   -> "Tuesday"
+    Wednesday -> "Wednesday"
+    Thursday  -> "Thursday"
+    Friday    -> "Friday"
+
+main : () ->IO Int
+main () =
+    case putStrLn "The first moon landing, 20 July 1969, was on a" of
+        () -> case putStrLn (name (weekday 1969 7 20)) of
+            () -> 0
