@@ -5,6 +5,7 @@ module TypeSystem.InferModule ( Imported (..)
                               ) where
 
 import Core.Expression             (Expr, operatorFunction)
+import Core.FreeVars               (freeVars)
 import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), entryPoint)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
@@ -12,6 +13,7 @@ import Pretty.Expression           (opBS)
 import TypeSystem.Classes
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver
+import TypeSystem.Effects
 import TypeSystem.InferExpression
 import TypeSystem.Recursion        (checkRecursion)
 import TypeSystem.Types
@@ -113,11 +115,20 @@ inferModuleWith imported md = do
         step (env, done) grp =
             case [ (n, untyped M.! n) | n <- S.toList grp ] of
                 [(n, e)] | Just sig <- M.lookup n sigEnv -> do
-                    typed <- checkSigned ce (M.lookup n instanceOf) env n sig e
+                    typed <- checkSigned ce (M.lookup n instanceOf) atTopLevel env n sig e
                     pure (env, M.insert n typed done)
                 defs -> do
-                    (envDelta, typed) <- inferGroup ce describeDefn env defs
+                    (envDelta, typed) <- inferGroup ce describeDefn atTopLevel env defs
                     pure (envDelta `M.union` env, M.fromList typed `M.union` done)
+
+        -- Running the program evaluates its entry point once, so that can
+        -- do IO. A definition using it would evaluate it again.
+        atTopLevel n e
+            | n /= entryPoint = Allow (Within "in a top-level value, which must be pure" e mempty)
+            | entryPointUsed  = Allow (Within "in the program's entry point, as a definition uses it" e mempty)
+            | otherwise       = Allow (Within "in the program's entry point" e (Effect knownEffects mempty))
+
+        entryPointUsed = any (S.member entryPoint . freeVars) untyped
 
         instanceOf = M.fromList [ (f, Pred c t) | InstanceDefn _ c t ms <- getInstances md, (_, f) <- ms ]
 
@@ -156,6 +167,7 @@ checkClass tyArities known (ClassDefn ctx c v ms) = do
         |]
     forM_ ms $ \(m, t) -> do
         checkKinds tyArities [iii|the type of method #{renderName m}|] t
+        checkEffectVars [iii|the type of method #{renderName m}|] t
         unless (v `S.member` freeInType t) $ failS [iii|
             the type of method #{renderName m}, #{renderType t}, doesn't mention
             class #{renderName c}'s type variable #{renderName v}
@@ -304,11 +316,16 @@ dataDefnToType env (DataDefn typeName params dcons) =
     go (DCon dc fields) =
         let escaping = foldMap freeInType fields S.\\ declared
         in if S.null escaping
-            then Right (dc, Forall params [] (tyArr fields resultTy))
+            then (dc, Forall params [] (tyArr fields resultTy)) <$ forM_ (concatMap effectVarsOf fields) noEffectVar
             else Left $ fromString [iii|
                      undeclared type variable(s) #{unwords (map renderName (S.toList escaping))}
                      in constructor #{renderName dc} of data type #{renderName typeName}
                  |]
+        where
+        noEffectVar v = failS [iii|
+            effect variable #{renderName v} in constructor #{renderName dc} of data type
+            #{renderName typeName}: a data type can't have effect parameters
+        |]
 
 -- | Each signature is for a function defined in the module, and there's at
 -- most one per function. Its context only constrains its type's variables.
@@ -325,6 +342,7 @@ checkTypeSigs tyArities ce defined = foldM add mempty
         | not (S.member n defined) = failS [iii|type signature for #{renderName n}, which is not defined|]
         | otherwise = do
             checkKinds tyArities [iii|the type signature for #{renderName n}|] t
+            checkEffectVars [iii|the type signature for #{renderName n}|] t
             forM_ ctx $ \p@(Pred c ct) -> do
                 unless (c `M.member` ceClasses ce) $
                     failS [iii|unknown class #{renderName c} in the type signature for #{renderName n}|]
@@ -334,7 +352,7 @@ checkTypeSigs tyArities ce defined = foldM add mempty
                              the type signature for #{renderName n} can only constrain
                              type variables of its type, not #{renderPred p}
                          |]
-            pure (M.insert n (Forall (S.toList (freeInType t)) (nubOrd ctx) t) acc)
+            pure (M.insert n (Forall (typeVarsInOrder t) (nubOrd ctx) t) acc)
 
 checkFieldKinds :: (IsString s, Ord s, Show s) => Map s Int -> DataDefn s -> Either s ()
 checkFieldKinds tyArities (DataDefn typeName _ dcons) =
@@ -352,7 +370,10 @@ checkKinds tyArities context = go []
     where
     go args = \case
         TyApp f x  -> go [] x *> go (x : args) f
-        TyArr ps r -> mapM_ (go []) (r : ps) *> noArgs
+        TyArr ps e r -> do
+            forM_ (S.toList (effectNames e S.\\ knownEffects)) $ \n ->
+                failS [iii|unknown effect #{renderName n} in #{context}|]
+            mapM_ (go []) (r : ps) *> noArgs
         TyVar _    -> pure ()
         TyCon c    -> case M.lookup c tyArities of
             Nothing -> failS [iii|unknown type #{renderName c} in #{context}|]
@@ -365,6 +386,44 @@ checkKinds tyArities context = go []
         noArgs | null args = pure ()
                | otherwise = failS [iii|a function type is applied to arguments in #{context}|]
 
+-- | IO is every effect there is, so far.
+knownEffects :: (IsString s, Ord s) => Set s
+knownEffects = S.singleton "IO"
+
+-- | A variable stands for a type or an effect, not both. A function that's
+-- passed in, or in a type's argument, can only have one effect variable:
+-- with two, nothing would say which of them its effects belong to.
+checkEffectVars :: (IsString s, Ord s, Show s) => String -> Type s -> Either s ()
+checkEffectVars context t = do
+    forM_ (filter (`S.member` freeInType t) (effectVarsOf t)) $ \v ->
+        failS [iii|#{renderName v} is both a type and an effect in #{context}|]
+    go Covariant t
+    where
+    go p = \case
+        TyArr ps e r -> do
+            when (p /= Covariant && S.size (effectVars e) > 1) $ failS [iii|
+                more than one effect variable in {#{renderEffect e}} in #{context}: a
+                function that's passed in can only have one
+            |]
+            mapM_ (go (opposite p)) ps *> go p r
+        TyApp f x -> go p f *> go Invariant x
+        _         -> pure ()
+
+effectVarsOf :: Ord s => Type s -> [s]
+effectVarsOf = \case
+    TyArr ps e r -> concatMap effectVarsOf ps <> S.toList (effectVars e) <> effectVarsOf r
+    TyApp f x    -> effectVarsOf f <> effectVarsOf x
+    _            -> []
+
+-- | Solve a binding group's constraints, giving how to fill in its types.
+-- The effects of the functions its members are passed are left as
+-- variables: see 'solveEffects'.
+solve :: (IsString s, Ord s, Show s) => String -> Map s s -> [Type s] -> [Constraint s] -> Either s (Type s -> Type s)
+solve who rigid members cs = do
+    (su, within) <- solveGroup cs
+    effects      <- solveEffects who rigid (foldMap (inputEffects . substituteType su) members) within
+    pure (mapEffects effects . substituteType su)
+
 -- | Check a function's definition against its declared type. The declared
 -- type's variables are rigid: the definition has to work for every type
 -- they could stand for, so solving mustn't fix any of them to a particular
@@ -374,20 +433,27 @@ checkKinds tyArities context = go []
 -- instance.
 checkSigned :: (IsString s, Ord s, Show s) => ClassEnv s
                                            -> Maybe (Pred s)
+                                           -> (s -> Effect s -> Constraint s)
                                            -> Env s
                                            -> s
                                            -> Polytype s
                                            -> Expr () s
                                            -> Infer s (Expr (Type s) s, [Pred s])
-checkSigned ce inst env n (Forall vs given declared) e = do
+checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
 
     rigid <- traverse (const freshTVar) vs
     let declared' = substituteType (Subst (M.fromList (zip vs rigid))) declared
 
-    (cs, e') <- inferExpr env e
-    solved   <- lift (solveGroup (Equal declared' (typeOf e') : cs))
+    (csDeclared, expected) <- openEffects Invariant [iii|by #{signature}|] declared'
+    allowed                <- freshEffect
+    (csBody, e')           <- inferExpr allowed env e
 
-    let images = map (substituteType solved) rigid
+    let cs = csDeclared ++ csBody
+
+    solved <- lift (solve who (M.fromList [ (u, v) | (v, TyVar u) <- zip vs rigid ]) []
+                          (Equal expected (typeOf e') : atTopLevel n allowed : cs))
+
+    let images = map solved rigid
         clash  = [ (v, t) | (v, t) <- zip vs images
                           , case t of
                                 TyVar _ -> length (filter (== t) images) > 1
@@ -401,7 +467,7 @@ checkSigned ce inst env n (Forall vs given declared) e = do
             #{describe t}
         |]
 
-    wanted <- lift (reduceUses ce who [ (x, substitutePred solved p) | Has x p <- cs ])
+    wanted <- lift (reduceUses ce who [ (x, Pred c (solved t)) | Has x (Pred c t) <- cs ])
 
     let fromRigid = Subst (M.fromList [ (u, TyVar v) | (v, TyVar u) <- zip vs images ])
 
@@ -416,7 +482,7 @@ checkSigned ce inst env n (Forall vs given declared) e = do
         |]
 
     let (rename, e'') = generaliseWith solved e'
-        toSolved      = substituteType solved . substituteType (Subst (M.fromList (zip vs rigid)))
+        toSolved      = solved . substituteType (Subst (M.fromList (zip vs rigid)))
 
     pure (e'', [ Pred c (rename (toSolved t)) | Pred c t <- given ])
 
@@ -428,7 +494,7 @@ checkSigned ce inst env n (Forall vs given declared) e = do
     context = maybe ("its type signature " ++ renderQualType given declared) (const "its context") inst
 
     describe (TyVar _) = "the same type as another of its type variables"
-    describe t         = renderType t
+    describe t         = renderType (eraseEffects t)
 
 failS :: IsString s => String -> Either s a
 failS = Left . fromString
@@ -438,10 +504,11 @@ failS = Left . fromString
 -- type variable the context constrains.
 inferGroup :: (IsString s, Ord s, Show s) => ClassEnv s
                                           -> (s -> String)
+                                          -> (s -> Effect s -> Constraint s)
                                           -> Env s
                                           -> [(s, Expr () s)]
                                           -> Infer s (Env s, [(s, (Expr (Type s) s, [Pred s]))])
-inferGroup ce describeDefn prevEnv grp = do
+inferGroup ce describeDefn atTopLevel prevEnv grp = do
 
     -- Assign fresh metavariables to all function names in this group (an
     -- arrow of them, for a lambda: see 'seedType')
@@ -452,14 +519,15 @@ inferGroup ce describeDefn prevEnv grp = do
     let env = M.fromList (zip (map fst grp) (Forall [] [] <$> seeds)) `M.union` prevEnv
 
     (css, typed) <- mapAndUnzipM (\((n, e), seed) -> do
-                        (cs, e') <- inferExpr env e
-                        pure (Equal seed (typeOf e') : cs, (n, e')))
+                        allowed  <- freshEffect
+                        (cs, e') <- inferExpr allowed env e
+                        pure (Equal seed (typeOf e') : atTopLevel n allowed : cs, (n, e')))
                     (zip grp seeds)
 
-    solved <- lift (solveGroup (concat css))
+    solved <- lift (solve (intercalate ", " (map (describeDefn . fst) grp)) mempty seeds (concat css))
 
     wanted <- lift $ nubOrd . concat <$> sequence
-                  [ reduceUses ce (describeDefn n) [ (x, substitutePred solved p) | Has x p <- cs ]
+                  [ reduceUses ce (describeDefn n) [ (x, Pred c (solved t)) | Has x (Pred c t) <- cs ]
                   | ((n, _), cs) <- zip grp css ]
 
     -- Apply the mapping of metavariables to monotypes, and generalise
@@ -515,14 +583,14 @@ dropImplied ce ps = [ p | p <- ps, p `notElem` withSupers ce (filter (/= p) ps) 
 -- its own type's first, so they don't depend on inference's counter.
 -- Returns the renaming too, for types the solution has been substituted
 -- into.
-generaliseWith :: (IsString s, Ord s) => Subst s -> Expr (Type s) s -> (Type s -> Type s, Expr (Type s) s)
-generaliseWith subst tex =
+generaliseWith :: (IsString s, Ord s) => (Type s -> Type s) -> Expr (Type s) s -> (Type s -> Type s, Expr (Type s) s)
+generaliseWith solved tex =
 
     (rename, mapExprType rename tex')
 
     where
-    tex'   = mapExprType (substituteType subst) tex
-    vs     = nubOrd (concatMap typeVarsInOrder (typeOf tex' : exprTypes tex'))
+    tex'   = mapExprType solved tex
+    vs     = varsInOrder (typeOf tex' : exprTypes tex')
     rename = renameTypeVars (canonicalNames vs)
 
 renderQualType :: Show s => [Pred s] -> Type s -> String
@@ -530,4 +598,4 @@ renderQualType [] t = renderType t
 renderQualType ps t = intercalate ", " (map renderPred ps) ++ " => " ++ renderType t
 
 typeVars :: Ord s => Expr (Type s) s -> Set s
-typeVars = foldMap freeInType . exprTypes
+typeVars = S.fromList . varsInOrder . exprTypes

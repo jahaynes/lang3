@@ -5,7 +5,7 @@ import Core.Expression         (Expr (..), Term (..), traversePatternCons)
 import Core.Module             (Fun (..), Module (..), TypeSig (..), mainModuleName, qualify)
 import Loader                  (fromDisk, libraryDir, loadModule)
 import TypeSystem.CheckProgram (CheckedModule (..), checkProgram)
-import TypeSystem.Types        (DCon (..), DataDefn (..), Type)
+import TypeSystem.Types        (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString        (ByteString)
 import qualified Data.ByteString as BS
@@ -38,7 +38,11 @@ unqualifyMain md =
 
     u n = maybe n id (BS.stripPrefix prefix n)
 
-    ty = fmap u
+    ty = \case
+        TyVar v      -> TyVar (u v)
+        TyCon c      -> TyCon (u c)
+        TyArr ps e r -> TyArr (map ty ps) e (ty r)
+        TyApp f x    -> TyApp (ty f) (ty x)
 
     expr = \case
         Term tm        -> Term (term tm)

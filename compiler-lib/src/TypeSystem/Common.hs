@@ -4,6 +4,7 @@ module TypeSystem.Common ( GroupState (..)
                          , canonical
                          , canonicalNames
                          , exprTypes
+                         , freshEffect
                          , freshTVar
                          , instantiate
                          , instantiateQual
@@ -13,7 +14,9 @@ module TypeSystem.Common ( GroupState (..)
                          , renameTypeVars
                          , substituteType
                          , traverseExprType
+                         , substituteEffect
                          , typeVarsInOrder
+                         , varsInOrder
                          ) where
 
 import Core.Expression  (Expr (..), Term (..))
@@ -47,16 +50,31 @@ freshTVar = do
     put (GroupState (n + 1))
     pure . TyVar $ numToVar n
 
+freshEffect :: (Monad m, IsString s, Ord s) => StateT GroupState m (Effect s)
+freshEffect = do
+    GroupState n <- get
+    put (GroupState (n + 1))
+    pure . Effect mempty . S.singleton $ numToVar n
+
 numToVar :: IsString s => Int -> s
 numToVar n =
     let (num, letter) = n `divMod` 26
     in fromString (chr (letter + 97) : show num)
 
+-- | An effect variable can only be substituted with another: the effects it
+-- stands for are found by 'TypeSystem.Effects.solveEffects'.
 substituteType :: Ord s => Subst s -> Type s -> Type s
 substituteType         _       t@TyCon{} = t
 substituteType (Subst s)     t@(TyVar a) = M.findWithDefault t a s
-substituteType         s (TyArr ps r)    = TyArr (map (substituteType s) ps) (substituteType s r)
+substituteType         s (TyArr ps e r)  = TyArr (map (substituteType s) ps) (substituteEffect s e) (substituteType s r)
 substituteType         s (t1 `TyApp` t2) = substituteType s t1 `TyApp` substituteType s t2
+
+substituteEffect :: Ord s => Subst s -> Effect s -> Effect s
+substituteEffect (Subst s) (Effect ns vs) = Effect ns (S.map rename vs)
+    where
+    rename v = case M.lookup v s of
+        Just (TyVar w) -> w
+        _              -> v
 
 instantiate :: (Monad m, Ord s, IsString s) => Polytype s -> StateT GroupState m (Type s)
 instantiate = fmap snd . instantiateQual
@@ -69,14 +87,24 @@ instantiateQual (Forall as ps t) = do
     pure ( [ Pred c (substituteType s ct) | Pred c ct <- ps ]
          , substituteType s t )
 
+-- | A type's type variables, then its effect variables, each in order of
+-- appearance.
 typeVarsInOrder :: Ord s => Type s -> [s]
-typeVarsInOrder = nubOrd . go
+typeVarsInOrder t = varsInOrder [t]
+
+varsInOrder :: Ord s => [Type s] -> [s]
+varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
     where
-    go = \case
-        TyVar v    -> [v]
-        TyCon _    -> []
-        TyArr ps r -> concatMap go ps <> go r
-        TyApp f x  -> go f <> go x
+    typeVars = \case
+        TyVar v      -> [v]
+        TyCon _      -> []
+        TyArr ps _ r -> concatMap typeVars ps <> typeVars r
+        TyApp f x    -> typeVars f <> typeVars x
+
+    effects = \case
+        TyArr ps e r -> concatMap effects ps <> S.toList (effectVars e) <> effects r
+        TyApp f x    -> effects f <> effects x
+        _            -> []
 
 canonicalNames :: (IsString s, Ord s) => [s] -> Map s s
 canonicalNames vs = M.fromList (zip vs (map numToVar [0 ..]))
@@ -144,7 +172,7 @@ matchInstantiation qs generalised concrete = go generalised concrete
         b <- go x x'
         merge a b
 
-    go (TyArr ps r) (TyArr ps' r')
+    go (TyArr ps _ r) (TyArr ps' _ r')
         | length ps == length ps' =
             foldM merge mempty =<< sequence (go r r' : zipWith go ps ps')
 

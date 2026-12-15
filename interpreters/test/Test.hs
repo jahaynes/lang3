@@ -90,6 +90,23 @@ main = defaultMain $ testGroup "interpreters"
             , "main = digits (map Just (Cons 1 (Cons 2 Nil)))"
             ]) "21"
 
+    , testCase "map at a pure function and an IO one" $
+        runsTo (C8.unlines
+            [ "List a = Nil | Cons a (List a)"
+            , "put : Int ->{IO} Int"
+            , "put n = n"
+            , "map : (a ->{e} b, List a) ->{e} List b"
+            , "map f xs = case xs of"
+            , "  Nil -> Nil"
+            , "  Cons y ys -> Cons (f y) (map f ys)"
+            , "puts : List Int ->IO List Int"
+            , "puts xs = map put xs"
+            , "sum xs = case xs of"
+            , "  Nil -> 0"
+            , "  Cons y ys -> y + sum ys"
+            , "main = sum (puts (map (\\x. x * 2) (Cons 1 (Cons 2 Nil))))"
+            ]) "6"
+
     , testCase "map with a partially applied constructor" $
         runsTo (C8.unlines
             [ "List a = Nil | Cons a (List a)"

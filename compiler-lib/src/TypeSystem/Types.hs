@@ -2,6 +2,7 @@
 
 module TypeSystem.Types ( DataDefn (..)
                         , DCon (..)
+                        , Effect (..)
                         , MType (..)
                         , Polytype (..)
                         , Pred (..)
@@ -9,8 +10,11 @@ module TypeSystem.Types ( DataDefn (..)
                         , TypeLike (..)
                         , TypeView (..)
                         , arity
+                        , eraseEffects
                         , layoutType
                         , layoutTypeAt
+                        , mapEffects
+                        , renderEffect
                         , renderName
                         , renderType
                         , splitTyCon
@@ -23,8 +27,10 @@ module TypeSystem.Types ( DataDefn (..)
 import Pretty.Common    (parensIf)
 import TypeSystem.Class (LitTypes (..))
 
-import Data.List   (intercalate, intersperse)
-import Data.String (IsString)
+import           Data.List   (intercalate, intersperse)
+import           Data.Set    (Set)
+import qualified Data.Set as S
+import           Data.String (IsString)
 
 -- | Type application is curried: @Either a b@ is
 -- @TyApp (TyApp (TyCon "Either") a) b@, and 'TyCon' is always nullary.
@@ -34,12 +40,39 @@ import Data.String (IsString)
 -- @TyArr [a] (TyArr [b] c)@ (takes one, returning a function that takes
 -- one) are different types, and don't unify. A 'TyArr' never has an empty
 -- parameter list: build arrows with 'tyArr', which keeps that invariant.
+--
+-- An arrow has the effect of calling it with all its arguments.
 data Type s = TyVar s
             | TyCon s
-            | TyArr ![Type s] !(Type s)
+            | TyArr ![Type s] !(Effect s) !(Type s)
             | TyApp !(Type s) !(Type s)
-                deriving (Eq, Ord, Functor)
+                deriving (Eq, Ord)
 
+-- | What a call may do: named effects, and effect variables. A pure call
+-- has none. Type and effect variables share one namespace.
+data Effect s =
+    Effect { effectNames :: !(Set s)
+           , effectVars  :: !(Set s)
+           } deriving (Eq, Ord, Show)
+
+instance Ord s => Semigroup (Effect s) where
+    Effect ns vs <> Effect ns' vs' = Effect (ns <> ns') (vs <> vs')
+
+instance Ord s => Monoid (Effect s) where
+    mempty = Effect mempty mempty
+
+mapEffects :: (Effect s -> Effect s) -> Type s -> Type s
+mapEffects f = go
+    where
+    go = \case
+        TyArr ps e r -> TyArr (map go ps) (f e) (go r)
+        TyApp g x    -> TyApp (go g) (go x)
+        t            -> t
+
+eraseEffects :: Ord s => Type s -> Type s
+eraseEffects = mapEffects (const mempty)
+
+-- | Effects only matter to the type checker, so a monomorphic type has none.
 data MType s = MTyCon s
              | MTyArr ![MType s] !(MType s)
              | MTyApp !(MType s) !(MType s)
@@ -47,31 +80,31 @@ data MType s = MTyCon s
 
 data TypeView s t = VarView s
                   | ConView s
-                  | ArrView [t] t
+                  | ArrView [t] (Effect s) t
                   | AppView t t
 
 class TypeLike t where
     viewType :: t s -> TypeView s (t s)
-    arrow    :: [t s] -> t s -> t s
+    arrow    :: Ord s => [t s] -> t s -> t s
 
 instance TypeLike Type where
     viewType = \case
-        TyVar v    -> VarView v
-        TyCon c    -> ConView c
-        TyArr ps r -> ArrView ps r
-        TyApp f x  -> AppView f x
-    arrow = TyArr
+        TyVar v      -> VarView v
+        TyCon c      -> ConView c
+        TyArr ps e r -> ArrView ps e r
+        TyApp f x    -> AppView f x
+    arrow ps = TyArr ps mempty
 
 instance TypeLike MType where
     viewType = \case
         MTyCon c    -> ConView c
-        MTyArr ps r -> ArrView ps r
+        MTyArr ps r -> ArrView ps (Effect S.empty S.empty) r
         MTyApp f x  -> AppView f x
     arrow = MTyArr
 
--- | An arrow from the given parameters. With none, it's just the result
+-- | A pure arrow from the given parameters. With none, it's just the result
 -- type: @\\ -> e@ and @e []@ have @e@'s type.
-tyArr :: TypeLike t => [t s] -> t s -> t s
+tyArr :: (TypeLike t, Ord s) => [t s] -> t s -> t s
 tyArr [] r = r
 tyArr ps r = arrow ps r
 
@@ -79,8 +112,8 @@ tyArr ps r = arrow ps r
 -- but an arrow.
 arity :: TypeLike t => t s -> Int
 arity t = case viewType t of
-    ArrView ps _ -> length ps
-    _            -> 0
+    ArrView ps _ _ -> length ps
+    _              -> 0
 
 instance Show s => Show (Type s) where
     show = showType
@@ -90,10 +123,10 @@ instance Show s => Show (MType s) where
 
 showType :: (TypeLike t, Show s) => t s -> String
 showType t = case viewType t of
-    VarView v    -> show v
-    ConView c    -> show c
-    ArrView ps r -> "(" ++ showParams (map showType ps) ++ " -> " ++ showType r ++ ")"
-    AppView f x  -> "(" ++ showType f ++ " " ++ showType x ++ ")"
+    VarView v      -> show v
+    ConView c      -> show c
+    ArrView ps e r -> "(" ++ showParams (map showType ps) ++ layoutArrow show e ++ showType r ++ ")"
+    AppView f x    -> "(" ++ showType f ++ " " ++ showType x ++ ")"
     where
     showParams [p] = p
     showParams ps  = "(" ++ intercalate ", " ps ++ ")"
@@ -109,17 +142,24 @@ layoutTypeAt :: (TypeLike t, IsString b, Monoid b) => Int -> (s -> b) -> t s -> 
 layoutTypeAt p0 name = go p0
     where
     go p t = case viewType t of
-        VarView v    -> name v
-        ConView c    -> name c
-        AppView f x  -> parensIf (p > (1 :: Int)) (go 1 f <> " " <> go 2 x)
-        ArrView ps r -> parensIf (p > 0) (arrowParts ps r)
-
-    arrowParts ps r = params ps <> " -> " <> go 0 r
+        VarView v      -> name v
+        ConView c      -> name c
+        AppView f x    -> parensIf (p > (1 :: Int)) (go 1 f <> " " <> go 2 x)
+        ArrView ps e r -> parensIf (p > 0) (params ps <> layoutArrow name e <> go 0 r)
 
     params [q] = go 1 q
     params ps  = "(" <> commas (map (go 0) ps) <> ")"
 
-    commas = mconcat . intersperse ", "
+layoutArrow :: (IsString b, Monoid b) => (s -> b) -> Effect s -> b
+layoutArrow name (Effect ns vs)
+    | null ns && null vs = " -> "
+    | otherwise          = " ->{" <> commas (map name (S.toList ns <> S.toList vs)) <> "} "
+
+commas :: (IsString b, Monoid b) => [b] -> b
+commas = mconcat . intersperse ", "
+
+renderEffect :: Show s => Effect s -> String
+renderEffect (Effect ns vs) = commas (map renderName (S.toList ns <> S.toList vs))
 
 -- | A type as it reads in an error message: @(Int, Int) -> List a@.
 -- Names are shown without the quotes 'show' gives a String.

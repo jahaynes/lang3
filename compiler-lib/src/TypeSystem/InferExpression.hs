@@ -1,12 +1,15 @@
 module TypeSystem.InferExpression ( Env
                                   , inferExpr
+                                  , openEffects
                                   , seedType
                                   ) where
 
 import Core.Expression
+import Core.FreeVars               (freeVars)
 import TypeSystem.Class
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver (Constraint (..))
+import TypeSystem.Effects
 import TypeSystem.Types
 
 import           Control.Monad                    (foldM, mapAndUnzipM, replicateM)
@@ -14,72 +17,88 @@ import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (StateT)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import           Data.String                      (IsString, fromString)
 import           Data.String.Interpolate          (iii)
 
 -- | What's in scope: variables, top-level functions and data constructors.
 type Env s = Map s (Polytype s)
 
-inferExpr :: (IsString s, Ord s, Show s) => Env s
+-- | Infer an expression's type, given the effects allowed where it is.
+inferExpr :: (IsString s, Ord s, Show s) => Effect s
+          -> Env s
           -> Expr () s
           -> Infer s ( [Constraint s]
                      , Expr (Type s) s )
-inferExpr env expr =
+inferExpr allowed env expr =
 
     case expr of
 
         Term t ->
             fmap Term <$> inferTerm env t
 
+        -- \ -> e has e's type, and is evaluated where it is.
+        Lam () [] e -> do
+            (cs, e') <- inferExpr allowed env e
+            pure (cs, Lam (typeOf e') [] e')
+
+        -- The body's effects are those of calling the lambda.
         Lam () vs e -> do
-            tvs <- replicateM (length vs) freshTVar
+            tvs  <- replicateM (length vs) freshTVar
+            body <- freshEffect
             let env' = M.fromList (zip vs (Forall [] [] <$> tvs)) `M.union` env
-            (cs, e') <- inferExpr env' e
+            (cs, e') <- inferExpr body env' e
             pure ( cs
-                 , Lam (tyArr tvs (typeOf e')) vs e' )
+                 , Lam (TyArr tvs body (typeOf e')) vs e' )
 
         -- e [] has e's type.
         App () f [] -> do
-            (cs, f') <- inferExpr env f
+            (cs, f') <- inferExpr allowed env f
             pure (cs, App (typeOf f') f' [])
 
         -- The head's arity may not be known yet, so the call is typed by
         -- the solver, once it is (see 'solveGroup'). It's never assumed
         -- from how many arguments the call happens to pass.
         App () f xs -> do
-            (c1, f')  <-               inferExpr env  f
-            (cs, xs') <- mapAndUnzipM (inferExpr env) xs
+            (c1, f')  <-               inferExpr allowed env  f
+            (cs, xs') <- mapAndUnzipM (inferExpr allowed env) xs
             tv        <- freshTVar
-            pure ( c1 ++ concat cs ++ [AppC (describeHead f) (typeOf f') (map typeOf xs') tv]
+            pure ( c1 ++ concat cs ++ [AppC (describeHead f) (typeOf f') (map typeOf xs') allowed tv]
                  , App tv f' xs' )
 
         -- A let group is recursive: every name in it is in scope in every
         -- right-hand side, and in the body. Let-bound names are monomorphic.
+        -- A group that uses its own names isn't evaluated in the order it's
+        -- written, so that has to be pure.
         Let bs body -> do
             seeds <- traverse (\(_, _, e) -> seedType e) bs
             let env' = M.fromList [ (n, Forall [] [] ty) | ((_, n, _), ty) <- zip bs seeds ]
                            `M.union` env
+                names     = S.fromList [ n | (_, n, _) <- bs ]
+                recursive = any (\(_, _, e) -> not (S.disjoint names (freeVars e))) bs
+                why       = [iii|in the definition of #{unwords (map renderName (S.toList names))}, which refers to itself|]
+            inside     <- if recursive then freshEffect else pure allowed
             (css, bs') <- mapAndUnzipM (\((_, n, e), ty) -> do
-                              (cs, e') <- inferExpr env' e
+                              (cs, e') <- inferExpr inside env' e
                               pure (Equal ty (typeOf e') : cs, (ty, n, e')))
                           (zip bs seeds)
-            (csBody, body') <- inferExpr env' body
-            pure ( concat css ++ csBody
+            (csBody, body') <- inferExpr allowed env' body
+            pure ( [ Allow (Within why inside mempty) | recursive ] ++ concat css ++ csBody
                  , Let bs' body' )
 
         DataCon () c xs -> do
-            (cs, xs')        <- mapAndUnzipM (inferExpr env) xs
-            ct               <- instantiate =<< lookupCon env c
+            (cs, xs')        <- mapAndUnzipM (inferExpr allowed env) xs
+            (openCs, ct)     <- instantiateCon Covariant c =<< lookupCon env c
             (fieldCs, resTy) <- constructorExpr c ct (map typeOf xs')
-            pure ( concat cs ++ fieldCs
+            pure ( openCs ++ concat cs ++ fieldCs
                  , DataCon resTy c xs' )
 
         Case () scrut alts -> do
-            (csScrut, scrut') <- inferExpr env scrut
+            (csScrut, scrut') <- inferExpr allowed env scrut
             tv                <- freshTVar
             (altCs, alts') <- mapAndUnzipM (\(pat, e) -> do
                 (csPat, patTy, bindings) <- inferPattern env pat
-                (csE, e') <- inferExpr (bindings `M.union` env) e
+                (csE, e') <- inferExpr allowed (bindings `M.union` env) e
                 pure ( csPat ++ csE ++ [ Equal patTy (typeOf scrut')
                                        , Equal (typeOf e') tv ]
                      , (pat, e') )) alts
@@ -89,8 +108,8 @@ inferExpr env expr =
         -- Arithmetic is on Ints and logic on Bools. Equality needs both
         -- operands to have the same type, and gives a Bool.
         BinOp () op a b -> do
-            (csA, a') <- inferExpr env a
-            (csB, b') <- inferExpr env b
+            (csA, a') <- inferExpr allowed env a
+            (csB, b') <- inferExpr allowed env b
             let (opCs, resTy) = binOpConstraints op (typeOf a') (typeOf b')
             pure ( csA ++ csB ++ opCs
                  , BinOp resTy op a' b' )
@@ -121,8 +140,10 @@ binOpConstraints op ta tb =
 inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term () s -> Infer s ([Constraint s], Term (Type s) s)
 inferTerm env = \case
     Var () x    -> do
-        (ps, t) <- instantiateQual =<< lookupVar env x
-        pure (map (Has x) ps, Var t x)
+        scheme@(Forall _ _ general) <- lookupVar env x
+        (ps, t)  <- instantiateQual scheme
+        (cs, t') <- openEffects Covariant [iii|by the type of #{renderName x}, #{renderType general}|] t
+        pure (cs ++ map (Has x) ps, Var t' x)
     LitInt n    -> pure ([], LitInt n)
     LitString s -> pure ([], LitString s)
 
@@ -148,10 +169,10 @@ inferPattern _ PWild = do
 inferPattern env (PDataCon c ps) = do
     subs <- mapM (inferPattern env) ps
     let (css, ts, bindingss) = unzip3 subs
-    ct               <- instantiate =<< lookupCon env c
+    (openCs, ct)     <- instantiateCon Contravariant c =<< lookupCon env c
     (fieldCs, resTy) <- constructorApp c ct ts
     bindings         <- mergeBindings bindingss
-    pure ( concat css ++ fieldCs
+    pure ( openCs ++ concat css ++ fieldCs
          , resTy
          , bindings )
 
@@ -176,9 +197,9 @@ mergeBindings = foldM step mempty
 constructorExpr :: (IsString s, Show s) => s -> Type s -> [Type s] -> Infer s ([Constraint s], Type s)
 constructorExpr c ct ts =
     case ct of
-        TyArr fields r | length ts <= length fields ->
+        TyArr fields e r | length ts <= length fields ->
             pure ( zipWith Equal fields ts
-                 , tyArr (drop (length ts) fields) r )
+                 , if length ts == length fields then r else TyArr (drop (length ts) fields) e r )
         _ ->
             constructorApp c ct ts
 
@@ -188,24 +209,52 @@ constructorExpr c ct ts =
 constructorApp :: (IsString s, Show s) => s -> Type s -> [Type s] -> Infer s ([Constraint s], Type s)
 constructorApp c ct ts =
     case ct of
-        TyArr fields r | length fields == length ts -> pure (zipWith Equal fields ts, r)
-        TyArr fields _                              -> wrongCount (length fields)
-        r | null ts                                 -> pure ([], r)
-          | otherwise                               -> wrongCount 0
+        TyArr fields _ r | length fields == length ts -> pure (zipWith Equal fields ts, r)
+        TyArr fields _ _                              -> wrongCount (length fields)
+        r | null ts                                   -> pure ([], r)
+          | otherwise                                 -> wrongCount 0
     where
     wrongCount n = failWith [iii|
         constructor #{renderName c} expects #{n :: Int} field(s),
         but is given #{length ts}
     |]
 
+instantiateCon :: (IsString s, Ord s, Show s) => Polarity -> s -> Polytype s -> Infer s ([Constraint s], Type s)
+instantiateCon p c scheme = openEffects p [iii|by constructor #{renderName c}|] =<< instantiate scheme
+
+-- | Give each arrow an effect variable, constrained by the effect it has:
+-- a use of a function can be given a type with more effects than it has,
+-- and with parameters with fewer than it allows. Constructor fields are the
+-- other way round in a pattern, as is a declared type a definition is
+-- checked against.
+openEffects :: (IsString s, Ord s) => Polarity -> String -> Type s -> Infer s ([Constraint s], Type s)
+openEffects polarity why = go polarity
+    where
+    go p = \case
+        TyArr ps e r -> do
+            v         <- freshEffect
+            (cs, ps') <- mapAndUnzipM (go (opposite p)) ps
+            (cs', r') <- go p r
+            pure (within p e v ++ concat cs ++ cs', TyArr ps' v r')
+        TyApp f x -> do
+            (cs, f')  <- go p f
+            (cs', x') <- go Invariant x
+            pure (cs ++ cs', TyApp f' x')
+        t -> pure ([], t)
+
+    within p e v = map Allow $ case p of
+        Covariant     -> [Within why e v]
+        Contravariant -> [Within why v e]
+        Invariant     -> [Within why e v, Within why v e]
+
 -- | The type to give a name before inferring the definition bound to it.
 -- A lambda's arity is known from its binders, so its name starts out as an
 -- arrow of that arity: a recursive call to it can then be resolved as soon
 -- as it's seen, rather than only once the definition has been unified with
 -- the name. (Either way gives the same result; this isn't a guess.)
-seedType :: (Monad m, IsString s) => Expr t s -> StateT GroupState m (Type s)
+seedType :: (Monad m, IsString s, Ord s) => Expr t s -> StateT GroupState m (Type s)
 seedType = \case
-    Lam _ vs@(_:_) _ -> TyArr <$> traverse (const freshTVar) vs <*> freshTVar
+    Lam _ vs@(_:_) _ -> TyArr <$> traverse (const freshTVar) vs <*> freshEffect <*> freshTVar
     _                -> freshTVar
 
 -- | What a call's head is, for an error message about the call.

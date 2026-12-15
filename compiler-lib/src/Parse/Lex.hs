@@ -84,6 +84,8 @@ parseToken = keyword
            <|> positioned TDot      (string ".")
            <|> positioned TLParen   (string "(")
            <|> positioned TRParen   (string ")")
+           <|> positioned TLBrace   (string "{")
+           <|> positioned TRBrace   (string "}")
            <|> positioned TAnd      (string "&&")
            <|> positioned TOr       (string "||")
            <|> positioned TPipe     (string "|")
@@ -169,6 +171,8 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TColon          = TAmbiguous
         f TAmbiguous      = TAmbiguous
         f TPlusPlus       = TAmbiguous
+        f TLBrace         = TAmbiguous
+        f TRBrace         = TAmbiguous
         f TDollar         = TAmbiguous -- check
         f TCase           = TAmbiguous -- check
         f TWild           = TAmbiguous

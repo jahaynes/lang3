@@ -14,6 +14,7 @@ import qualified Transform.MonomorphiseProgramTest
 import qualified Transform.MonomorphiseTest
 import qualified Transform.NamesTest
 import qualified TypeSystem.CheckProgramTest
+import qualified TypeSystem.EffectsTest
 import qualified TypeSystem.InferTest
 
 import Test.Tasty (defaultMain, testGroup)
@@ -24,6 +25,7 @@ main = defaultMain $ testGroup "compiler-lib"
     , Parse.ModuleTest.tests
     , LoaderTest.tests
     , TypeSystem.InferTest.tests
+    , TypeSystem.EffectsTest.tests
     , TypeSystem.CheckProgramTest.tests
     , Transform.MonomorphiseTest.tests
     , Transform.MonomorphiseProgramTest.tests

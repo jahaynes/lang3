@@ -85,7 +85,7 @@ tests = testGroup "Infer"
 
     , testCase "every node is annotated" $
         annotatesTo [("id", "\\x. x"), ("it", "id 1")] "it" $
-            App typeInt (Term (Var (TyArr [typeInt] typeInt) "id")) [Term (LitInt 1)]
+            App typeInt (Term (Var (tyArr [typeInt] typeInt) "id")) [Term (LitInt 1)]
 
     , testCase "over-application is rejected" $
         failsWith [("k", "\\x y. x"), ("it", "k 1 2 3")] "over-application"
@@ -178,12 +178,12 @@ tests = testGroup "Infer"
 
     , testCase "< is a use of Ord's" $
         annotatesTo [("it", "1 < 2")] "it" $
-            App typeBool (Term (Var (TyArr [typeInt, typeInt] typeBool) "Core.lessThan"))
+            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.lessThan"))
                 [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "== is a use of Eq's method" $
         annotatesTo [("it", "1 == 2")] "it" $
-            App typeBool (Term (Var (TyArr [typeInt, typeInt] typeBool) "Core.equals"))
+            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.equals"))
                 [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "a function called in a binop is found in the call graph" $
@@ -196,7 +196,7 @@ tests = testGroup "Infer"
 
     , testCase "a signature's annotations reach every node" $
         annotatesSignedTo [("id", "Int -> Int")] [("id", "\\x. x")] "id" $
-            Lam (TyArr [typeInt] typeInt) ["x"] (Term (Var typeInt "x"))
+            Lam (tyArr [typeInt] typeInt) ["x"] (Term (Var typeInt "x"))
 
     , testCase "a definition that contradicts its signature is rejected" $
         failsSignedWith [("f", "Int -> Bool")] [("f", "\\x. x + 1")] "Unification fail"

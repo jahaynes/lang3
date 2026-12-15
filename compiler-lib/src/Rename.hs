@@ -202,10 +202,10 @@ renameType :: Env -> Type ByteString -> Either ByteString (Type ByteString)
 renameType env = go
     where
     go = \case
-        TyVar v    -> pure (TyVar v)
-        TyCon c    -> TyCon <$> resolve env Types c
-        TyArr ps r -> TyArr <$> traverse go ps <*> go r
-        TyApp f x  -> TyApp <$> go f <*> go x
+        TyVar v      -> pure (TyVar v)
+        TyCon c      -> TyCon <$> resolve env Types c
+        TyArr ps e r -> (`TyArr` e) <$> traverse go ps <*> go r
+        TyApp f x    -> TyApp <$> go f <*> go x
 
 renamePred :: Env -> Pred ByteString -> Either ByteString (Pred ByteString)
 renamePred env (Pred c t) = Pred <$> resolve env Types c <*> renameType env t

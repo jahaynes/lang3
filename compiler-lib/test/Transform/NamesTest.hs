@@ -3,7 +3,7 @@ module Transform.NamesTest ( tests ) where
 import Parse.Lex        (runLexer)
 import Parse.Token      (Token (..))
 import Transform.Names
-import TypeSystem.Types (Type (..), typeBool, typeInt)
+import TypeSystem.Types (Type (..), tyArr, typeBool, typeInt)
 
 import           Data.ByteString (ByteString)
 import           Data.List       (nub, tails)
@@ -69,9 +69,9 @@ typeArgs =
     , [list (list typeInt)]
     , [TyCon "Pair" `TyApp` typeInt `TyApp` typeBool]
     , [TyCon "Pair" `TyApp` typeInt, typeBool]
-    , [TyArr [typeInt] typeInt]
-    , [TyArr [typeInt, typeInt] typeBool]
-    , [TyArr [TyArr [typeInt] typeInt] typeInt]
+    , [tyArr [typeInt] typeInt]
+    , [tyArr [typeInt, typeInt] typeBool]
+    , [tyArr [tyArr [typeInt] typeInt] typeInt]
     ]
     where
     list = TyApp (TyCon "List")

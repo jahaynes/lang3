@@ -9,7 +9,7 @@ import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, matchIns
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.Interface        (isGeneric)
 import Transform.Names             (specialisationName)
-import TypeSystem.Types            (MType (..), Type (..), renderName, typeInt)
+import TypeSystem.Types            (MType (..), Type (..), eraseEffects, renderName, typeInt)
 
 import           Control.Monad.Trans.Class    (lift)
 import           Control.Monad.Trans.RWS.CPS  (RWST, ask, asks, evalRWST, get, put, tell)
@@ -31,9 +31,11 @@ specialiseFrom :: (IsString s, Ord s, Show s)
                -> Either s (Module (Expr (MType s) s) s)
 specialiseFrom ce importedGenerics isRoot md = do
 
-    let funs     = getFunDefns md
+    let erase    = mapExprType eraseEffects
 
-        generics = M.fromList [ (n, e) | Fun n e <- funs, isGeneric e ] `M.union` importedGenerics
+        funs     = [ Fun n (erase e) | Fun n e <- getFunDefns md ]
+
+        generics = M.fromList [ (n, e) | Fun n e <- funs, isGeneric e ] `M.union` M.map erase importedGenerics
 
         funMap   = M.map (\e -> (quantified e, e)) generics
 
@@ -57,11 +59,11 @@ monoExpr :: (IsString s, Show s) => Expr (Type s) s -> Either s (Expr (MType s) 
 monoExpr = traverseExprType monoType
 
 monoType :: (IsString s, Show s) => Type s -> Either s (MType s)
-monoType (TyVar v)    = Left $ fromString
+monoType (TyVar v)      = Left $ fromString
                             [iii|Monomorphise: unresolved type variable #{renderName v}|]
-monoType (TyCon c)    = pure (MTyCon c)
-monoType (TyArr ps r) = MTyArr <$> traverse monoType ps <*> monoType r
-monoType (TyApp f x)  = MTyApp <$> monoType f <*> monoType x
+monoType (TyCon c)      = pure (MTyCon c)
+monoType (TyArr ps _ r) = MTyArr <$> traverse monoType ps <*> monoType r
+monoType (TyApp f x)    = MTyApp <$> monoType f <*> monoType x
 
 type Mono s = RWST -- Reader: the classes and instances, and the generic
                    -- functions by name, with their quantified type variables.

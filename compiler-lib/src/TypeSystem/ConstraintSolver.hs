@@ -5,7 +5,8 @@ module TypeSystem.ConstraintSolver ( Constraint (..)
                                    , unifies
                                    ) where
 
-import TypeSystem.Common (Subst (..), substituteType)
+import TypeSystem.Common  (Subst (..), substituteEffect, substituteType)
+import TypeSystem.Effects (Within (..))
 import TypeSystem.Types
 
 import qualified Data.Map as M
@@ -17,9 +18,11 @@ import           Data.String.Interpolate (iii)
 data Constraint s
     = Equal (Type s) (Type s)
       -- | A call whose head's arity may not be known yet: a description of
-      -- the head (for errors), the head's type, the arguments' types, and
-      -- the call's own type. See 'solveGroup'.
-    | AppC String (Type s) [Type s] (Type s)
+      -- the head (for errors), the head's type, the arguments' types, the
+      -- effects allowed where the call is, and the call's own type. See
+      -- 'solveGroup'.
+    | AppC String (Type s) [Type s] (Effect s) (Type s)
+    | Allow (Within s)
       -- | A class constraint, and the variable whose use needs it, solved
       -- after the group's types are: see 'TypeSystem.InferModule'.
     | Has s (Pred s)
@@ -40,44 +43,56 @@ data Constraint s
 --
 -- Resolving a call only removes it and never adds one, so this terminates,
 -- and the answer doesn't depend on the order of the calls.
-solveGroup :: (IsString s, Show s, Ord s) => [Constraint s] -> Either s (Subst s)
+--
+-- Every arrow here has one effect variable for its effect, so unifying two
+-- arrows only makes their variables the same. What the variables stand for
+-- is left to 'TypeSystem.Effects.solveEffects', which needs the constraints
+-- returned: a full call's effect must be allowed where the call is.
+solveGroup :: (IsString s, Show s, Ord s) => [Constraint s] -> Either s (Subst s, [Within s])
 solveGroup cs = do
     su <- unifyAll (Subst mempty) [ (a, b) | Equal a b <- cs ]
-    loop su [ (o, h, as, r) | AppC o h as r <- cs ]
+    (su', calls) <- loop su [] [ (o, h, as, e, r) | AppC o h as e r <- cs ]
+    pure ( su'
+         , [ Within why (substituteEffect su' e) (substituteEffect su' limit)
+           | Within why e limit <- [ w | Allow w <- cs ] <> calls ] )
 
     where
-    loop su pending = do
-        (su', stuck) <- resolveAll su pending
+    loop su done pending = do
+        (su', stuck, calls) <- resolveAll su pending
+        let done' = calls <> done
         case stuck of
-            [] -> pure su'
-            _ | length stuck < length pending -> loop su' stuck
-            (o, _, as, _) : _ -> Left $ fromString [iii|
+            [] -> pure (su', done')
+            _ | length stuck < length pending -> loop su' done' stuck
+            (o, _, as, _, _) : _ -> Left $ fromString [iii|
                 ambiguous arity: cannot determine how many parameters #{o :: String}
                 takes (it is applied to #{plural (length as) "argument"},
                 but nothing fixes it to a function type)
             |]
 
     -- One pass over the pending calls, resolving all it can, in order.
-    resolveAll su [] = pure (su, [])
-    resolveAll su (c@(o, h, as, r) : rest) =
+    resolveAll su [] = pure (su, [], [])
+    resolveAll su (c@(o, h, as, allowed, r) : rest) =
         case substituteType su h of
             TyVar _ -> do
-                (su', stuck) <- resolveAll su rest
-                pure (su', c : stuck)
-            TyArr ps res
+                (su', stuck, calls) <- resolveAll su rest
+                pure (su', c : stuck, calls)
+            TyArr ps e res
                 | n > m -> Left $ fromString [iii|
-                      over-application: #{o :: String} has type #{renderType (TyArr ps res)},
+                      over-application: #{o :: String} has type #{renderShape (TyArr ps e res)},
                       so takes #{plural m "parameter"}, but is given
                       #{plural n "argument"}; to call the function it returns,
                       nest the applications
                   |]
                 | otherwise -> do
-                      su' <- unifyAll su ((r, tyArr (drop n ps) res) : zip ps as)
-                      resolveAll su' rest
+                      let (result, call) | n < m     = (TyArr (drop n ps) e res, [])
+                                         | otherwise = (res, [Within "" e allowed])
+                      su'                 <- unifyAll su ((r, result) : zip ps as)
+                      (su'', stuck, calls) <- resolveAll su' rest
+                      pure (su'', stuck, call <> calls)
                 where n = length as
                       m = length ps
             other -> Left $ fromString [iii|
-                not a function: #{o :: String} has type #{renderType other},
+                not a function: #{o :: String} has type #{renderShape other},
                 but is applied to #{plural (length as) "argument"}
             |]
 
@@ -106,32 +121,39 @@ unifies :: (IsString s, Ord s, Show s) => Type s -> Type s -> Either s (Subst s)
 unifies t1 t2 | t1 == t2 = pure (Subst mempty)
 unifies (TyVar v) t = v `bind` t
 unifies t (TyVar v) = v `bind` t
-unifies t1@(TyArr ps r) t2@(TyArr qs t)
+unifies t1@(TyArr ps e r) t2@(TyArr qs e' t)
     | length ps /= length qs =
         Left $ fromString [iii|
-            arity mismatch: #{renderType t1} (#{plural (length ps) "parameter"})
-            vs #{renderType t2} (#{plural (length qs) "parameter"})
+            arity mismatch: #{renderShape t1} (#{plural (length ps) "parameter"})
+            vs #{renderShape t2} (#{plural (length qs) "parameter"})
         |]
     | otherwise =
-        unifyMany (r : ps) (t : qs)
+        unifyMany (effectVar e <> (r : ps)) (effectVar e' <> (t : qs))
+    where
+    effectVar = map TyVar . S.toList . effectVars
 
 unifies (TyApp f1 x1) (TyApp f2 x2) = unifyMany [f1, x1] [f2, x2]
 
-unifies t1 t2 = Left $ fromString [iii|Unification fail: #{renderType t1} <-> #{renderType t2}|]
+unifies t1 t2 = Left $ fromString [iii|Unification fail: #{renderShape t1} <-> #{renderShape t2}|]
 
 bind :: (IsString s, Ord s, Show s) => s -> Type s -> Either s (Subst s)
 bind a t | t == TyVar a    = pure (Subst mempty)
-         | occursCheck a t = Left $ fromString [iii|Infinite type: #{renderType (TyVar a)} ~ #{renderType t}|]
+         | occursCheck a t = Left $ fromString [iii|Infinite type: #{renderShape (TyVar a)} ~ #{renderShape t}|]
          | otherwise       = pure (Subst $ M.singleton a t)
 
 occursCheck :: Ord a => a -> Type a -> Bool
 occursCheck a t = a `S.member` freeInType t
 
+-- | A type's type variables, without its effect variables.
 freeInType :: Ord s => Type s -> Set s
 freeInType TyCon{}         = S.empty
 freeInType (TyVar a)       = S.singleton a
-freeInType (TyArr ps r)    = foldMap freeInType ps `S.union` freeInType r
+freeInType (TyArr ps _ r)  = foldMap freeInType ps `S.union` freeInType r
 freeInType (t1 `TyApp` t2) = freeInType t1 `S.union` freeInType t2
+
+-- | While solving, an arrow's effect variable doesn't yet say anything.
+renderShape :: (Ord s, Show s) => Type s -> String
+renderShape = renderType . eraseEffects
 
 plural :: Int -> String -> String
 plural 1 noun = [iii|1 #{noun}|]

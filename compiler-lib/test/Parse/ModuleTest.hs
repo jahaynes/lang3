@@ -8,6 +8,7 @@ import TypeSystem.Types
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.Set as S
 import           Data.String.Interpolate (i)
 
 import Test.Tasty       (TestTree, testGroup)
@@ -38,7 +39,7 @@ tests = testGroup "Parse.Module"
 
     , testCase "a signature can name a qualified type" $
         typeSigsAre "f : M.Maybe Int -> Data.List.List a"
-            [TypeSig "f" [] (TyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")]
+            [TypeSig "f" [] (tyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")]
                                 (TyApp (TyCon "Data.List.List") (TyVar "a")))]
 
     , testCase "spaces around the dot don't make a qualified name" $
@@ -85,56 +86,78 @@ tests = testGroup "Parse.Module"
 
     , testCase "bracketed parameters are taken at once" $
         typeSigsAre "f : (Int, List a) -> Bool"
-            [TypeSig "f" [] (TyArr [TyCon "Int", TyApp (TyCon "List") (TyVar "a")] (TyCon "Bool"))]
+            [TypeSig "f" [] (tyArr [TyCon "Int", TyApp (TyCon "List") (TyVar "a")] (TyCon "Bool"))]
 
     , testCase "arrows associate to the right" $
         typeSigsAre "f : a -> b -> c\ng : a -> (b -> c)\nh : (a -> b) -> c"
-            [ TypeSig "f" [] (TyArr [TyVar "a"] (TyArr [TyVar "b"] (TyVar "c")))
-            , TypeSig "g" [] (TyArr [TyVar "a"] (TyArr [TyVar "b"] (TyVar "c")))
-            , TypeSig "h" [] (TyArr [TyArr [TyVar "a"] (TyVar "b")] (TyVar "c"))
+            [ TypeSig "f" [] (tyArr [TyVar "a"] (tyArr [TyVar "b"] (TyVar "c")))
+            , TypeSig "g" [] (tyArr [TyVar "a"] (tyArr [TyVar "b"] (TyVar "c")))
+            , TypeSig "h" [] (tyArr [tyArr [TyVar "a"] (TyVar "b")] (TyVar "c"))
             ]
 
     , testCase "a function parameter needs no brackets of its own" $
         typeSigsAre "f : (a -> b, (a, b) -> c) -> (a, b) -> c"
-            [TypeSig "f" [] (TyArr [ TyArr [TyVar "a"] (TyVar "b")
-                                   , TyArr [TyVar "a", TyVar "b"] (TyVar "c") ]
-                                (TyArr [TyVar "a", TyVar "b"] (TyVar "c")))]
+            [TypeSig "f" [] (tyArr [ tyArr [TyVar "a"] (TyVar "b")
+                                   , tyArr [TyVar "a", TyVar "b"] (TyVar "c") ]
+                                (tyArr [TyVar "a", TyVar "b"] (TyVar "c")))]
 
     , testCase "a signature's context before bracketed parameters" $
         typeSigsAre "f : (Show a, Eq b) => (a, b) -> a"
-            [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (TyArr [TyVar "a", TyVar "b"] (TyVar "a"))]
+            [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (tyArr [TyVar "a", TyVar "b"] (TyVar "a"))]
 
     , testCase "bracketed types are only parameters" $
         case runModule "f : (a, b)\nf = 1" of
             Left _  -> pure ()
             Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
+    , testCase "effects follow the arrow" $
+        typeSigsAre "f : (a ->{e} b, a) ->{IO, e} b\ng : a ->{IO} b -> c\nh : a ->{} b"
+            [ TypeSig "f" [] (TyArr [TyArr [TyVar "a"] (Effect mempty (S.singleton "e")) (TyVar "b"), TyVar "a"] (Effect (S.singleton "IO") (S.singleton "e")) (TyVar "b"))
+            , TypeSig "g" [] (TyArr [TyVar "a"] (Effect (S.singleton "IO") mempty) (tyArr [TyVar "b"] (TyVar "c")))
+            , TypeSig "h" [] (tyArr [TyVar "a"] (TyVar "b"))
+            ]
+
+    , testCase "a single effect needs no braces" $
+        typeSigsAre "f : (a ->e b, a) ->e b\ng : a ->IO b -> c\nh : a -> b ->IO List c"
+            [ TypeSig "f" [] (TyArr [TyArr [TyVar "a"] (Effect mempty (S.singleton "e")) (TyVar "b"), TyVar "a"] (Effect mempty (S.singleton "e")) (TyVar "b"))
+            , TypeSig "g" [] (TyArr [TyVar "a"] (Effect (S.singleton "IO") mempty) (tyArr [TyVar "b"] (TyVar "c")))
+            , TypeSig "h" [] (tyArr [TyVar "a"] (TyArr [TyVar "b"] (Effect (S.singleton "IO") mempty) (TyApp (TyCon "List") (TyVar "c"))))
+            ]
+
+    , testCase "but has to touch the arrow" $
+        typeSigsAre "f : a -> List b"
+            [TypeSig "f" [] (tyArr [TyVar "a"] (TyApp (TyCon "List") (TyVar "b")))]
+
+    , testCase "a lone type touching the arrow is the result" $
+        typeSigsAre "f : a->b->c"
+            [TypeSig "f" [] (tyArr [TyVar "a"] (tyArr [TyVar "b"] (TyVar "c")))]
+
     , testCase "a signature's context" $
         typeSigsAre "f : Show a => a -> String"
-            [TypeSig "f" [Pred "Show" (TyVar "a")] (TyArr [TyVar "a"] (TyCon "String"))]
+            [TypeSig "f" [Pred "Show" (TyVar "a")] (tyArr [TyVar "a"] (TyCon "String"))]
 
     , testCase "a signature's context of several constraints" $
         typeSigsAre "f : (Show a, Eq b) => a -> b"
-            [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (TyArr [TyVar "a"] (TyVar "b"))]
+            [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (tyArr [TyVar "a"] (TyVar "b"))]
 
     , testCase "a class, its methods' types ending at the next method" $
         parsed "class Show a\n    show : a -> String\n    showList : List a -> String\nmain = 1" $ \pm -> do
             getClasses pm @?=
-                [ClassDefn [] "Show" "a" [ ("show", TyArr [TyVar "a"] (TyCon "String"))
-                                      , ("showList", TyArr [TyApp (TyCon "List") (TyVar "a")] (TyCon "String")) ]]
+                [ClassDefn [] "Show" "a" [ ("show", tyArr [TyVar "a"] (TyCon "String"))
+                                      , ("showList", tyArr [TyApp (TyCon "List") (TyVar "a")] (TyCon "String")) ]]
             getFunDefns pm @?= [Fun "main" (int 1)]
 
     , testCase "a class's superclass" $
         parsed "class Eq a => Ord a\n    lessEquals : (a, a) -> Bool\nmain = 1" $ \pm ->
             getClasses pm @?=
                 [ClassDefn [Pred "Eq" (TyVar "a")] "Ord" "a"
-                    [("lessEquals", TyArr [TyVar "a", TyVar "a"] (TyCon "Bool"))]]
+                    [("lessEquals", tyArr [TyVar "a", TyVar "a"] (TyCon "Bool"))]]
 
     , testCase "a class's superclasses" $
         parsed "class (Eq a, Show a) => Key a\n    key : a -> Int\nmain = 1" $ \pm ->
             getClasses pm @?=
                 [ClassDefn [Pred "Eq" (TyVar "a"), Pred "Show" (TyVar "a")] "Key" "a"
-                    [("key", TyArr [TyVar "a"] (TyCon "Int"))]]
+                    [("key", tyArr [TyVar "a"] (TyCon "Int"))]]
 
     , testCase "an instance's methods are functions named for it" $
         parsed "instance Show a => Show (List a)\n    show xs = 1\n    other = 2\nmain = 1" $ \pm -> do
@@ -151,7 +174,7 @@ tests = testGroup "Parse.Module"
             Left err -> assertFailure $ "parse error: " <> C8.unpack err
             Right pm -> do
                 getDataDefns pm @?= [DataDefn "Maybe" ["a"] [DCon "Nothing" [], DCon "Just" [TyVar "a"]]]
-                getTypeSigs  pm @?= [TypeSig "id" [] (TyArr [TyVar "a"] (TyVar "a"))]
+                getTypeSigs  pm @?= [TypeSig "id" [] (tyArr [TyVar "a"] (TyVar "a"))]
                 getFunDefns pm @?=
                     [ Fun "id"   (Lam () ["x"] (var "x"))
                     , Fun "main" (App () (var "id") [int 1])
@@ -200,6 +223,7 @@ tests = testGroup "Parse.Module"
                    \                                     -1 -> 0\n\
                    \                                     n -> n\n\
                    \                       _ -> -2 in h + 1\n\
+                   \act : (Int ->{e} Int, List (Int ->{IO} Int)) ->{IO, e} Int -> Int\n\
                    \orphan : Pair Int (List Bool)"
     ]
 

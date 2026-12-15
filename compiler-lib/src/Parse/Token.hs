@@ -22,6 +22,9 @@ data Token = TImport
            | TLParen
            | TRParen
 
+           | TLBrace
+           | TRBrace
+
            | TLitInt Integer
            | TLitString ByteString
 

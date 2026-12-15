@@ -17,7 +17,9 @@ import TypeSystem.Types
 
 import           Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.Foldable   (fold)
 import qualified Data.IntSet as IS
+import qualified Data.Set as S
 import qualified Data.Vector as V
 import           Data.Vector     ((!?))
 
@@ -135,15 +137,33 @@ parseTypeSig = do
     TypeSig name <$> (parseContext <|> pure []) <*> parseType
 
 parseType :: Parser ParseState (Type ByteString)
-parseType = (TyArr <$> parseParams <*> parseResult)
-        <|> (parseAppliedType >>= \t -> (TyArr [t] <$> parseResult) <|> pure t)
+parseType = (parseParams >>= parseArrow)
+        <|> (parseAppliedType >>= \t -> parseArrow [t] <|> pure t)
 
     where
-    parseResult = notAtLineStart (token TArr) *> parseType
     parseParams = notAtLineStart (token TLParen) *> (several <$> parseType <*> another <*> many another) <* token TRParen
     another     = token TComma *> parseType
 
     several t u ts = t : u : V.toList ts
+
+-- | An arrow from some parameters, and its result. A single effect can go
+-- without braces if it touches the arrow: a ->IO b, but a -> List b.
+parseArrow :: [Type ByteString] -> Parser ParseState (Type ByteString)
+parseArrow ps = notAtLineStart (token TArr) *> (to (touchingArrow effect) <|> to braced <|> to (pure mempty))
+
+    where
+    to e    = TyArr ps <$> e <*> parseType
+    braced  = token TLBrace *> (effects <|> pure mempty) <* token TRBrace
+    effects = (\e es -> e <> fold es) <$> effect <*> many (token TComma *> effect)
+    effect  = ((\n -> Effect (S.singleton n) mempty) <$> parseUpperStart)
+          <|> ((\v -> Effect mempty (S.singleton v)) <$> parseLowerStart)
+
+touchingArrow :: Parser ParseState a -> Parser ParseState a
+touchingArrow p = Parser $ \ps ->
+    let position n = ps_positions ps !? n
+    in if position (ps_pos ps) == fmap (+ C8.length "->") (position (ps_pos ps - 1))
+        then runParser p ps
+        else Left "Not touching the arrow"
 
 parseAppliedType :: Parser ParseState (Type ByteString)
 parseAppliedType = uncurry (foldl TyApp) <$> parseWhileColumns1 MoreRight parseAtomicType

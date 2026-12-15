@@ -34,11 +34,11 @@ specialisationName origName args =
              | otherwise = intercalate "_" (map mangle args)
 
     mangle = \case
-        TyVar v    -> renderName v
-        TyCon c    -> renderName c
-        t@TyApp {} -> let (f, xs) = spine t []
-                      in mangle f ++ "(" ++ intercalate "_" (map mangle xs) ++ ")"
-        TyArr ps r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
+        TyVar v      -> renderName v
+        TyCon c      -> renderName c
+        t@TyApp {}   -> let (f, xs) = spine t []
+                        in mangle f ++ "(" ++ intercalate "_" (map mangle xs) ++ ")"
+        TyArr ps _ r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
 
     spine (TyApp f x) acc = spine f (x : acc)
     spine t           acc = (t, acc)
