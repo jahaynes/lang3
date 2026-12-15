@@ -1,0 +1,11 @@
+List a = Nil | Cons a (List a)
+
+map : (a -> b) -> List a -> List b
+map f xs = case xs of
+    Nil -> Nil
+    Cons y ys -> Cons (f y) (map f ys)
+
+sum : List Int -> Int
+sum xs = case xs of
+    Nil -> 0
+    Cons y ys -> y + sum ys

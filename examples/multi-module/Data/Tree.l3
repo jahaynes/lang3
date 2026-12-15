@@ -1,0 +1,36 @@
+import Data.List
+
+export Tree(..) insert fromList toList size depth
+
+Tree a = Leaf | Node (Tree a) a (Tree a)
+
+insert : Ord a => a -> Tree a -> Tree a
+insert x t = case t of
+    Leaf -> Node Leaf x Leaf
+    Node l y r -> case compare x y of
+        LT -> Node (insert x l) y r
+        GT -> Node l y (insert x r)
+        EQ -> t
+
+fromList : Ord a => List a -> Tree a
+fromList xs = case xs of
+    Nil -> Leaf
+    Cons y ys -> insert y (fromList ys)
+
+toList : Tree a -> List a
+toList t = onto t Nil
+
+onto : Tree a -> List a -> List a
+onto t acc = case t of
+    Leaf -> acc
+    Node l x r -> onto l (Cons x (onto r acc))
+
+size : Tree a -> Int
+size t = case t of
+    Leaf -> 0
+    Node l _ r -> size l + 1 + size r
+
+depth : Tree a -> Int
+depth t = case t of
+    Leaf -> 0
+    Node l _ r -> 1 + max (depth l) (depth r)
