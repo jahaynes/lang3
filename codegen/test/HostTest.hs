@@ -1,19 +1,20 @@
 module HostTest ( tests ) where
 
 import CodeGen                    (codegen)
+import CodeGen.Platform           (Platform (..), buildExecutable)
+import CodeGen.Platforms          (linuxX86_64, thisPlatform)
 import CodeGen.RegisterMachine    (registerMachine)
-import CodeGen.X86_64.Target      (x86_64)
 import Loader                     (loadSource)
 import TypeSystem.CheckProgram    (checkProgram)
 
 import CodeGen.PortableHostInterface             (HostFunction (..), HostType (..), hostSymbol)
-import CodeGen.PortableHostInterface.LinuxX86_64 (buildExecutable)
 import CodeGen.RegisterMachine.InstructionSet    (Program, Reg)
 
 import           Control.Exception       (bracket)
 import           Control.Monad           (zipWithM_)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.Maybe              (fromMaybe)
 import           Data.String.Interpolate (i)
 import           System.Directory        (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import           System.Exit             (ExitCode (..))
@@ -32,7 +33,7 @@ tests = testGroup "PortableHostInterface"
 
     , testCase "but not used" $
         run [] "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0" ""
-            >>= (@?= Left "foreign function Main.beep has no implementation for Linux x86-64: nothing defines l3_host_Main_beep")
+            >>= (@?= Left [i|foreign function Main.beep has no implementation for #{platformName platform}: nothing defines l3_host_Main_beep|])
 
     , testCase "nor if only an unused function uses it" $
         runsTo [] "foreign beep : Int ->IO ()\nf : () ->IO ()\nf () = beep 1\nmain = 0" "" "0\n"
@@ -89,7 +90,7 @@ tests = testGroup "PortableHostInterface"
             >>= (@?= Right (ExitFailure 1, "7\n"))
 
     , testCase "more arguments than the target can pass is an error" $
-        (() <$) <$> native "foreign f : (Int, Int, Int, Int, Int, Int, Int) ->IO ()\nmain () = let u = f 1 2 3 4 5 6 7 in 0"
+        (() <$) <$> native linuxX86_64 "foreign f : (Int, Int, Int, Int, Int, Int, Int) ->IO ()\nmain () = let u = f 1 2 3 4 5 6 7 in 0"
             >>= (@?= Left "foreign function Main.f takes 7 arguments, but at most 6 can be passed")
 
     , testCase "a symbol includes its module, so two modules can use one name" $
@@ -97,8 +98,12 @@ tests = testGroup "PortableHostInterface"
             @?= ["l3_host_Main_f", "l3_host_List_f", "l3_host_Data_List_f"]
     ]
 
-native :: ByteString -> IO (Either ByteString (Program Reg))
-native src = (\mods -> mods >>= checkProgram >>= codegen >>= registerMachine x86_64) <$> loadSource [] src
+-- | These run on whichever platform the tests do.
+platform :: Platform
+platform = fromMaybe linuxX86_64 thisPlatform
+
+native :: Platform -> ByteString -> IO (Either ByteString (Program Reg))
+native p src = (\mods -> mods >>= checkProgram >>= codegen >>= registerMachine (platformTarget p)) <$> loadSource [] src
 
 runsTo :: [ByteString] -> ByteString -> ByteString -> ByteString -> Assertion
 runsTo cs src input output = run cs src input >>= (@?= Right output) . fmap snd
@@ -110,7 +115,7 @@ run cs src input =
         let files = [ dir </> [i|c#{n}.c|] | (n, _) <- zip [1 :: Int ..] cs ]
             out   = dir </> "out"
         zipWithM_ (\f c -> C8.writeFile f ("#include \"lang3.h\"\n" <> c)) files cs
-        native src >>= either (pure . Left) (buildExecutable files [] out) >>= \case
+        native platform src >>= either (pure . Left) (buildExecutable platform files [] out) >>= \case
             Left err -> pure (Left err)
             Right () -> do
                 (code, printed, _) <- readProcessWithExitCode out [] (C8.unpack input)

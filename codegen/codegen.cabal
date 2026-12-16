@@ -29,11 +29,15 @@ library
                       CodeGen.AbstractMachine.InstructionSet
                       CodeGen.AbstractMachine.Link
                       CodeGen.AbstractMachine.Pretty
+                      CodeGen.Arm64.Emit
+                      CodeGen.Arm64.Target
+                      CodeGen.Assembly
                       CodeGen.Colouring
                       CodeGen.Colouring.Internal
                       CodeGen.Colouring.Types
+                      CodeGen.Platform
+                      CodeGen.Platforms
                       CodeGen.PortableHostInterface
-                      CodeGen.PortableHostInterface.LinuxX86_64
                       CodeGen.RegisterMachine
                       CodeGen.RegisterMachine.Allocate
                       CodeGen.RegisterMachine.InstructionSet

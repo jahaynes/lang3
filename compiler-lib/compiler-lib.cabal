@@ -8,6 +8,7 @@ data-dir:           lib
 data-files:         **/*.l3
                     **/*.s
                     **/*.h
+                    **/*.c
 
 common common
     ghc-options: -Wall -O2

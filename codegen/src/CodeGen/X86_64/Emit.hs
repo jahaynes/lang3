@@ -2,6 +2,7 @@ module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Static (..))
+import CodeGen.Assembly                       (argArea, ins, mangle, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
 import CodeGen.X86_64.Runtime                 (runtime, runtimeMessages)
@@ -9,12 +10,10 @@ import CodeGen.X86_64.Target                  (regName, scratch)
 import Core.Expression                        (Op (..))
 
 import           Data.ByteString         (ByteString)
-import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C8
-import           Data.ByteString.Builder (Builder, byteString, intDec, string7, toLazyByteString, word8HexFixed)
+import           Data.ByteString.Builder (Builder, intDec, string7, toLazyByteString)
 import qualified Data.ByteString.Lazy as BL
-import           Data.Char               (isAlphaNum, chr)
-import           Data.List               (nub, partition)
+import           Data.List               (partition)
 import qualified Data.Map.Strict as M
 import           Data.Maybe              (fromMaybe)
 import           Data.String.Interpolate (i)
@@ -43,9 +42,8 @@ emitAssembly prog = do
         , ".section .note.GNU-stack, \"\", @progbits\n"
         ]
     where
-    blocks = concatMap funBlocks (M.elems (programFunctions prog))
-    traps  = nub [ msg | Block _ _ (Trap msg) <- blocks ]
-    ctx    = Ctx (M.fromList (zip traps [0 ..]))
+    traps = trapMessages prog
+    ctx   = Ctx (M.fromList (zip traps [0 ..]))
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
 function ctx (Function lbl bs slots) = do
@@ -199,9 +197,6 @@ rdi = Reg 7
 op2 :: Builder -> Builder -> Builder -> Builder
 op2 o x y = ins [i|#{o} #{x}, #{y}|]
 
-ins :: Builder -> Builder
-ins x = [i|    #{x}\n|]
-
 fitsImm32 :: Int -> Bool
 fitsImm32 n = n >= -2147483648 && n <= 2147483647
 
@@ -212,36 +207,10 @@ sym = \case
     Fun n      -> [i|f_#{mangle n}|]
     Local n ix -> [i|.L#{ix}_#{mangle n}|]
 
-mangle :: ByteString -> Builder
-mangle = B.foldr (\w acc -> char w <> acc) mempty
-    where
-    char w
-        | isAlphaNum (chr (fromIntegral w)) && w < 128 = byteString (B.singleton w)
-        | otherwise = "_" <> word8HexFixed w
-
-stringData :: Builder -> ByteString -> Builder
-stringData name s =
-    [i|.balign 8\n#{name}:\n|] <> ins [i|.quad #{B.length s}|] <> bytes s
-
-bytes :: ByteString -> Builder
-bytes s
-    | B.null s  = mempty
-    | otherwise = ins [i|.byte #{mconcat (commas (map (intDec . fromIntegral) (B.unpack s)))}|]
-    where
-    commas = foldr (\x acc -> if null acc then [x] else x : ", " : acc) []
-
 static :: Int -> Static Label -> Builder
 static ix s = [i|.balign 8\nl3_static_#{ix}:\n|] <> case s of
     StaticClosure l -> ins [i|.quad #{sym l}, 0|]
     StaticData tag  -> ins [i|.quad #{tag}|]
-
-argArea :: Program Reg -> Int
-argArea prog = maximum (0 : [ k + 1 | f <- M.elems (programFunctions prog), b <- funBlocks f, x <- blockBody b, k <- slotOf x ])
-    where
-    slotOf = \case
-        ArgOut k _ -> [k]
-        ArgIn _ k  -> [k]
-        _          -> []
 
 failWith :: String -> Either ByteString a
 failWith = Left . C8.pack

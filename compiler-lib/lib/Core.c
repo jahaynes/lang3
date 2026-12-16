@@ -1,0 +1,42 @@
+/* Core's foreign functions, on a host that always has libc. They're weak, so
+   a program linked with its own definition of one uses that instead. */
+
+#include "lang3.h"
+
+#include <stdio.h>
+
+#define WEAK __attribute__((weak))
+
+WEAK void l3_host_Core_putStrLn(const l3_string *s)
+{
+    fwrite(s->bytes, 1, (size_t)s->length, stdout);
+    putchar('\n');
+    fflush(stdout);
+}
+
+WEAK int64_t l3_host_Core_isEOF(int64_t unit)
+{
+    (void)unit;
+    int c = getchar();
+    if (c == EOF)
+        return 1;
+    ungetc(c, stdin);
+    return 0;
+}
+
+/* The String is built at the top of the heap, as nothing else allocates while
+   it's read. A last line doesn't need a newline. */
+WEAK l3_string *l3_host_Core_readLine(int64_t unit)
+{
+    static const l3_string end_of_input = { 12, "end of input" };
+    if (l3_host_Core_isEOF(unit))
+        l3_fail(&end_of_input);
+
+    int64_t    room   = l3_heap_end - l3_hp - 16;
+    l3_string *s      = (l3_string *)l3_hp;
+    int64_t    length = 0;
+    for (int c; (c = getchar_unlocked()) != EOF && c != '\n'; s->bytes[length++] = (char)c)
+        if (length >= room)
+            l3_out_of_memory();
+    return l3_new_string(length);
+}
