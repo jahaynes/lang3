@@ -7,7 +7,10 @@
        l3_string *l3_host_Main_greet(const l3_string *name, int64_t n)
 
    An Int is an int64_t. A () argument is passed, as an int64_t, and a ()
-   result is void. libc isn't linked. */
+   result is void.
+
+   libc can be used. Its output keeps its order with lang3's, but a program
+   should read its input either in C or with getLine, as each reads ahead. */
 
 #ifndef LANG3_H
 #define LANG3_H

@@ -22,10 +22,11 @@ import           System.FilePath            ((</>), takeExtension)
 import           System.Process             (rawSystem, readProcessWithExitCode)
 
 -- | Foreign functions are implemented by C, assembly, objects or archives:
--- these, and Core's own. The temporary files are numbered so as not to
+-- these, and Core's own. Given any, or libraries, cc links them with libc;
+-- otherwise a program needs nothing but itself. The temporary files are numbered so as not to
 -- overwrite these: one.l3's could well be in one.s.
-buildExecutable :: [FilePath] -> FilePath -> Program Reg -> IO (Either ByteString ())
-buildExecutable files out prog = do
+buildExecutable :: [FilePath] -> [String] -> FilePath -> Program Reg -> IO (Either ByteString ())
+buildExecutable files libraries out prog = do
     lib <- libraryDir
     let sources     = (lib </> "Core.linux-x86_64.s") : files
         numbered    = zip [ [i|#{out}.#{n}.o|] | n <- [1 :: Int ..] ] sources
@@ -42,13 +43,17 @@ buildExecutable files out prog = do
         objects <- traverse (object lib) numbered
         defined <- S.unions <$> traverse definedSymbols objects
         case [ f | f <- hostFunctions prog, hostSymbol f `S.notMember` defined ] of
-            []    -> tool "ld" (["-o", out, objFile] <> objects)
+            []    -> link (["-o", out, objFile] <> objects)
             f : _ -> throwE [i|foreign function #{hostName f} has no implementation for Linux x86-64: nothing defines #{hostSymbol f}|]
+
+    link args
+        | null files && null libraries = tool "ld" args
+        | otherwise                    = tool "cc" ("-no-pie" : args <> libraries)
 
     object lib (o, f)
         | linkable f               = pure f
         | takeExtension f == ".s"  = o <$ tool "as" ["-o", o, f]
-        | otherwise                = o <$ tool "cc" ["-c", "-O2", "-ffreestanding", "-fno-stack-protector", "-I", lib, "-o", o, f]
+        | otherwise                = o <$ tool "cc" ["-c", "-O2", "-I", lib, "-o", o, f]
 
     linkable f = takeExtension f `elem` [".o", ".a"]
 

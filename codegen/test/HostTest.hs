@@ -67,6 +67,20 @@ tests = testGroup "PortableHostInterface"
         runsTo [ "int64_t l3_host_Main_f(int64_t unit) { return 1; }", "int64_t l3_host_Main_g(int64_t unit) { return 2; }" ]
             "foreign f : () -> Int\nforeign g : () -> Int\nmain = f () + g ()" "" "3\n"
 
+    , testCase "C can use libc, and its output keeps its place" $
+        runsTo [C8.unlines
+            [ "#include <stdio.h>"
+            , "#include <stdlib.h>"
+            , "void l3_host_Main_half(int64_t n) { char *s = malloc(64); snprintf(s, 64, \"%.2f\", n / 2.0); printf(\"%s\\n\", s); free(s); }"
+            ]]
+            "foreign half : Int ->IO ()\nmain () = let a = putStrLn \"a\" in let b = half 3 in let c = putStrLn \"c\" in let d = half 5 in 0"
+            "" "a\n1.50\nc\n2.50\n0\n"
+
+    , testCase "C's output isn't lost when a program fails" $
+        run ["#include <stdio.h>\nvoid l3_host_Main_say(int64_t n) { printf(\"%d\\n\", (int)n); }"]
+            "foreign say : Int ->IO ()\nmain () = let u = say 7 in 1 / 0" ""
+            >>= (@?= Right (ExitFailure 1, "7\n"))
+
     , testCase "more arguments than the target can pass is an error" $
         (() <$) <$> native "foreign f : (Int, Int, Int, Int, Int, Int, Int) ->IO ()\nmain () = let u = f 1 2 3 4 5 6 7 in 0"
             >>= (@?= Left "foreign function Main.f takes 7 arguments, but at most 6 can be passed")
@@ -89,7 +103,7 @@ run cs src input =
         let files = [ dir </> [i|c#{n}.c|] | (n, _) <- zip [1 :: Int ..] cs ]
             out   = dir </> "out"
         zipWithM_ (\f c -> C8.writeFile f ("#include \"lang3.h\"\n" <> c)) files cs
-        native src >>= either (pure . Left) (buildExecutable files out) >>= \case
+        native src >>= either (pure . Left) (buildExecutable files [] out) >>= \case
             Left err -> pure (Left err)
             Right () -> do
                 (code, printed, _) <- readProcessWithExitCode out [] (C8.unpack input)

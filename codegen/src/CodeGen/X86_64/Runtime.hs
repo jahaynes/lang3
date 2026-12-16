@@ -13,11 +13,14 @@ runtimeMessages =
     ]
 
 -- | The globals are for the host's functions: lang3.h declares them for C.
+-- Linked with libc, its _start replaces this one, and calls main. Its exit and
+-- fflush are used if they're there, so C's output isn't lost or out of order.
 runtime :: Builder -> Builder
 runtime entry = [i|
-.globl _start
-.globl l3_hp, l3_heap_end, l3_out_of_memory, l3_fail, l3_write_line
+.weak _start, exit, fflush
+.globl main, l3_hp, l3_heap_end, l3_out_of_memory, l3_fail, l3_write_line
 _start:
+main:
     mov eax, 9
     xor edi, edi
     mov rsi, #{heapBytes}
@@ -52,6 +55,7 @@ _start:
 
 l3_halt:
     mov rbx, rdi
+    call l3_flush
     lea rsi, [rip + l3_numbuf + 31]
     mov byte ptr [rsi], 10
     mov rax, rdi
@@ -79,8 +83,7 @@ l3_halt:
     mov eax, 1
     syscall
     mov edi, ebx
-    mov eax, 60
-    syscall
+    jmp l3_exit
 
 l3_division_by_zero:
     lea rsi, [rip + l3_msg_division_by_zero]
@@ -97,10 +100,36 @@ l3_trap:
     mov edi, 2
     call l3_write_line
     mov edi, 1
+
+l3_exit:
+    and rsp, -16
+    mov rax, qword ptr [rip + exit@GOTPCREL]
+    test rax, rax
+    jz 1f
+    call rax
+1:
     mov eax, 60
     syscall
 
+l3_flush:
+    mov rax, qword ptr [rip + fflush@GOTPCREL]
+    test rax, rax
+    jz 1f
+    push rbp
+    mov rbp, rsp
+    and rsp, -16
+    push rdi
+    push rsi
+    xor edi, edi
+    call rax
+    pop rsi
+    pop rdi
+    leave
+1:
+    ret
+
 l3_write_line:
+    call l3_flush
     mov rdx, qword ptr [rsi]
     add rsi, 8
     call l3_write
