@@ -10,6 +10,7 @@ runtimeMessages :: [(Builder, ByteString)]
 runtimeMessages =
     [ ("l3_msg_division_by_zero", "division by zero")
     , ("l3_msg_out_of_memory", "out of memory")
+    , ("l3_msg_end_of_input", "end of input")
     ]
 
 runtime :: Builder -> Builder -> Builder

@@ -37,7 +37,7 @@ data Instr l
     | Alloc !R !Int
     | WriteHeap !R !Int !R
     | ReadHeap !R !R !Int
-    | Host !HostFunction ![R]
+    | Host !(Maybe R) !HostFunction ![R]
         deriving (Eq, Show, Functor, Foldable, Traversable)
 
 data Callee l

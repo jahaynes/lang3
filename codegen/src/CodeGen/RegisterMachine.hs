@@ -17,7 +17,7 @@ import Data.String.Interpolate (i)
 registerMachine :: Target -> A.Program Label -> Either ByteString (Program Reg)
 registerMachine t prog =
     case [ f | fun <- toList (A.programFunctions prog), b <- A.funBlocks fun
-             , A.Host f _ <- A.blockBody b, length (hostParams f) > most ] of
+             , A.Host _ f _ <- A.blockBody b, length (hostParams f) > most ] of
         []    -> allocate t (lower t prog)
         f : _ -> Left [i|foreign function #{hostName f} takes #{length (hostParams f)} arguments, but at most #{most} can be passed|]
     where

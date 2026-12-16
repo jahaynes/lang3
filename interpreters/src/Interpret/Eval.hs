@@ -10,6 +10,7 @@ data Eval s a
     = Done a
     | Failed !s
     | Output !s (Eval s a)
+    | Input (Maybe s -> Eval s a)
 
 instance Functor (Eval s) where
     fmap = liftM
@@ -23,10 +24,15 @@ instance Monad (Eval s) where
         Done x     -> k x
         Failed e   -> Failed e
         Output s r -> Output s (r >>= k)
+        Input f    -> Input (\l -> f l >>= k)
 
--- | The lines a program outputs, available as it runs, and its result.
-collect :: Eval s a -> ([s], Either s a)
-collect = \case
+-- | The lines a program outputs, available as it runs, and its result, given
+-- its lines of input.
+collect :: [s] -> Eval s a -> ([s], Either s a)
+collect input = \case
     Done x     -> ([], Right x)
     Failed e   -> ([], Left e)
-    Output s r -> let (ls, result) = collect r in (s : ls, result)
+    Output s r -> let (ls, result) = collect input r in (s : ls, result)
+    Input f    -> case input of
+                      []       -> collect [] (f Nothing)
+                      l : rest -> collect rest (f (Just l))

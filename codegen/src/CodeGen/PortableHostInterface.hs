@@ -17,6 +17,7 @@ import           Data.String.Interpolate (i)
 data HostFunction =
     HostFunction { hostName   :: !ByteString
                  , hostParams :: ![HostType]
+                 , hostResult :: !HostType
                  } deriving (Eq, Ord, Show)
 
 data HostType
@@ -25,15 +26,14 @@ data HostType
     | HostUnit
         deriving (Eq, Ord, Show)
 
--- TODO results other than ()
 hostFunction :: TypeSig ByteString -> Either ByteString HostFunction
 hostFunction (TypeSig n _ t) =
     case t of
-        TyArr ps _ r | r == typeUnit -> HostFunction n <$> traverse hostType ps
-        _ -> Left [i|foreign function #{renderName n} can only return () for now, but has type #{renderType t}|]
+        TyArr ps _ r -> HostFunction n <$> traverse hostType ps <*> hostType r
+        _            -> Left [i|foreign function #{renderName n} isn't a function: #{renderType t}|]
     where
     hostType :: Type ByteString -> Either ByteString HostType
-    hostType p = maybe (Left [i|foreign function #{renderName n} can't take a #{renderType p}|]) Right $
+    hostType p = maybe (Left [i|foreign function #{renderName n} can't take or return a #{renderType p}|]) Right $
         lookup p [(typeInt, HostInt), (typeString, HostString), (typeUnit, HostUnit)]
 
 -- | What native code links against: l3_host_Data_List_f for Data.List.f.

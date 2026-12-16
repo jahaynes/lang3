@@ -8,7 +8,7 @@ import Core.Module                (Module (..))
 import Loader                     (LoadedModule (..), fromDisk, libraryDir, loadPrelude, loadSource)
 import TypeSystem.CheckProgram    (checkProgram)
 
-import CodeGen.PortableHostInterface             (HostFunction (..), hostFunction, hostSymbol)
+import CodeGen.PortableHostInterface             (HostFunction (..), HostType (..), hostFunction, hostSymbol)
 import CodeGen.PortableHostInterface.LinuxX86_64 (linuxX86_64)
 
 import           Data.ByteString         (ByteString)
@@ -36,16 +36,17 @@ tests = testGroup "PortableHostInterface"
         native "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0"
             >>= (@?= Left "foreign function Main.beep has no implementation for Linux x86-64")
 
-    , testCase "a result other than () is an error" $
+    , testCase "each type of result reaches the target" $ do
         native "foreign ask : () ->IO Int\nmain () = ask ()"
-            >>= (@?= Left "foreign function Main.ask can only return () for now, but has type () ->{IO} Int")
+            >>= (@?= Left "foreign function Main.ask has no implementation for Linux x86-64")
+        native "main () = let l = getLine () in let u = putStrLn l in 0" >>= (@?= Right ())
 
     , testCase "more arguments than the target can pass is an error" $
         native "foreign f : (Int, Int, Int, Int, Int, Int, Int) ->IO ()\nmain () = let u = f 1 2 3 4 5 6 7 in 0"
             >>= (@?= Left "foreign function Main.f takes 7 arguments, but at most 6 can be passed")
 
     , testCase "a symbol includes its module, so two modules can use one name" $
-        map (hostSymbol . flip HostFunction []) ["Main.f", "List.f", "Data.List.f"]
+        map (\n -> hostSymbol (HostFunction n [] HostUnit)) ["Main.f", "List.f", "Data.List.f"]
             @?= ["l3_host_Main_f", "l3_host_List_f", "l3_host_Data_List_f"]
     ]
 

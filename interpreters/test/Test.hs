@@ -279,6 +279,34 @@ main = defaultMain $ testGroup "interpreters"
             rejected "main () = let u = putStrLn 1 in 0"
         ]
 
+    , testGroup "getLine"
+
+        [ testCase "gives each line in turn" $
+            given ["one", "two"]
+                "main () = let a = getLine () in let b = getLine () in let u = putStrLn b in let v = putStrLn a in 0"
+                ["two", "one"] "0"
+
+        , testCase "gives a String like any other" $
+            given ["yes"] "main () = let a = getLine () in if a == \"yes\" && a < \"z\" then 1 else 0" [] "1"
+
+        , testCase "in a loop, among output" $
+            given ["a", "", "b", "end", "unread"] (C8.unlines
+                [ "echo n ="
+                , "    let l = getLine () in"
+                , "    if l == \"end\" then n else let u = putStrLn l in echo (n + 1)"
+                , "main () = echo 0"
+                ]) ["a", "", "b"] "3"
+
+        , testCase "passed to a function" $
+            given ["x"] "run : (() ->e a) ->e a\nrun f = f ()\nmain () = let u = putStrLn (run getLine) in 0" ["x"] "0"
+
+        , testCase "fails at the end of the input" $
+            failsWith "end of input" "main () = let a = getLine () in 0"
+
+        , testCase "from a pure function is rejected" $
+            rejected "f : Int -> String\nf n = getLine ()\nmain = 1"
+        ]
+
     , testGroup "foreign functions"
 
         [ testCase "every one in the prelude is implemented" $ do
@@ -618,17 +646,20 @@ runsTo :: ByteString -> String -> Assertion
 runsTo src = prints src []
 
 prints :: ByteString -> [ByteString] -> String -> Assertion
-prints src output expected =
+prints = given []
+
+given :: [ByteString] -> ByteString -> [ByteString] -> String -> Assertion
+given input src output expected =
     loadSource [] src >>= \case
         Left err -> assertFailure [i|load error: #{err}|]
-        Right md -> runsModulePrinting md output expected
+        Right md -> runsModulePrinting md input output expected
 
 runsModuleTo :: [LoadedModule] -> String -> Assertion
-runsModuleTo mods = runsModulePrinting mods []
+runsModuleTo mods = runsModulePrinting mods [] []
 
--- | Every interpreter outputs these lines, and gives this result.
-runsModulePrinting :: [LoadedModule] -> [ByteString] -> String -> Assertion
-runsModulePrinting mods output expected = do
+-- | Given these lines, every interpreter outputs these, and gives this result.
+runsModulePrinting :: [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Assertion
+runsModulePrinting mods input output expected = do
     check "core"               (bothCore both)
     check "anf"                (bothAnf both)
     machine "machine"                 (bothAbstractMachine both)
@@ -649,7 +680,7 @@ runsModulePrinting mods output expected = do
     gives :: (a -> String) -> String -> Either ByteString (Eval ByteString a) -> Assertion
     gives render stage = \case
         Left err  -> assertFailure [i|#{stage}: #{err}|]
-        Right run -> case collect run of
+        Right run -> case collect input run of
             (_, Left err)       -> assertFailure [i|#{stage}: #{err}|]
             (printed, Right v)  -> (stage, printed, render v) @?= (stage, output, expected)
 
@@ -657,7 +688,10 @@ host :: M.Map ByteString ([Value ByteString] -> Eval ByteString (Value ByteStrin
 host = implementations
 
 failsCalling :: ByteString -> ByteString -> Assertion
-failsCalling f src =
+failsCalling f = failsWith [i|foreign function #{f} has no implementation in the interpreters|]
+
+failsWith :: ByteString -> ByteString -> Assertion
+failsWith expected src =
     loadSource [] src >>= \case
         Left err   -> assertFailure [i|load error: #{err}|]
         Right mods -> do
@@ -668,8 +702,8 @@ failsCalling f src =
             fails (bothRegisterMachine both x86_64)
     where
     fails :: Either ByteString (Eval ByteString a) -> Assertion
-    fails run = either Left (either Left (const (Right ())) . snd . collect) run
-                    @?= Left [i|foreign function #{f} has no implementation in the interpreters|]
+    fails run = either Left (either Left (const (Right ())) . snd . collect []) run
+                    @?= Left expected
 
 rejected :: ByteString -> Assertion
 rejected src = loadSource [] src >>= rejectedLoaded

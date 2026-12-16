@@ -34,6 +34,7 @@ x86_64 =
            , targetResult       = rax
            , targetCallClobbers = allocatable
            , targetHostArgs     = [rdi, rsi, rdx, rcx, r8, r9]
+           , targetHostResult   = rax
            , targetHostClobbers = [rax, rcx, rdx, rsi, rdi, r8, r9, r10]
            , targetBin          = \case
                                      Div -> Fixed [Just rax] (Just rax) [rdx]

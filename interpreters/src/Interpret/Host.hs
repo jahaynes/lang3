@@ -1,6 +1,7 @@
 module Interpret.Host ( hostEnv
                       , hostMachine
                       , implementations
+                      , lookupString
                       ) where
 
 import CodeGen.PortableHostInterface (HostFunction (..), HostType (..))
@@ -9,8 +10,10 @@ import Interpret.Common              (Env, Value (..), failWith, renderValue)
 import Interpret.Eval                (Eval (..))
 import TypeSystem.Types              (arity, renderName)
 
-import           Control.Monad           (void, zipWithM)
+import           Control.Monad           (zipWithM)
 import           Data.ByteString         (ByteString)
+import           Data.IntMap.Strict      (IntMap)
+import qualified Data.IntMap.Strict as IM
 import           Data.Map.Lazy           (Map)
 import qualified Data.Map.Lazy as M
 import           Data.String             (IsString)
@@ -21,19 +24,30 @@ implementations = M.fromList
     [ ("Core.putStrLn", \case
           [VString s] -> Output s (pure unit)
           args        -> failWith [i|bad arguments for putStrLn: #{unwords (map renderValue args)}|])
+    , ("Core.getLine", const (Input (maybe (failWith "end of input") (pure . VString))))
     ]
 
 hostEnv :: (Ord s, IsString s, Show s) => [TypeSig s] -> Env s
 hostEnv foreigns = M.fromList [ (n, VFun (arity t) (hostCall n)) | TypeSig n _ t <- foreigns ]
 
--- | For the machines, whose values are Ints, given how to read a String.
-hostMachine :: (Int -> Eval ByteString ByteString) -> HostFunction -> [Int] -> Eval ByteString ()
-hostMachine str f args = zipWithM value (hostParams f) args >>= void . hostCall (hostName f)
+-- | For the machines, whose values are Ints: a String is its index among the
+-- strings so far, which a result can add to. There's no result for ().
+hostMachine :: IntMap ByteString -> HostFunction -> [Int] -> Eval ByteString (IntMap ByteString, Maybe Int)
+hostMachine strs f args = zipWithM value (hostParams f) args >>= hostCall (hostName f) >>= result
     where
     value = \case
         HostInt    -> pure . VInt
-        HostString -> fmap VString . str
+        HostString -> fmap VString . lookupString strs
         HostUnit   -> const (pure unit)
+
+    result v = case (hostResult f, v) of
+        (HostInt,    VInt n)    -> pure (strs, Just n)
+        (HostString, VString s) -> let ix = IM.size strs in pure (IM.insert ix s strs, Just ix)
+        (HostUnit,   VData _ _) -> pure (strs, Nothing)
+        _                       -> failWith [i|bad result from #{renderName (hostName f)}: #{renderValue v}|]
+
+lookupString :: IntMap ByteString -> Int -> Eval ByteString ByteString
+lookupString strs ix = maybe (failWith [i|no string #{ix}|]) pure (IM.lookup ix strs)
 
 hostCall :: (Ord s, IsString s, Show s) => s -> [Value s] -> Eval s (Value s)
 hostCall n args =

@@ -7,7 +7,7 @@ import CodeGen.RegisterMachine.InstructionSet
 import CodeGen.RegisterMachine.Target         (Fixed (..), Target (..))
 import Interpret.Arithmetic                   (binOp, strOp)
 import Interpret.Eval                         (Eval (..))
-import Interpret.Host                         (hostMachine)
+import Interpret.Host                         (hostMachine, lookupString)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -29,17 +29,19 @@ data Machine =
             , calls   :: ![Frame]
             , heap    :: !(IntMap Int)
             , heapTop :: !Int
+            , strs    :: !(IntMap ByteString)
             }
 
 type Run a = Eval ByteString a
 
 runRegisterMachine :: Target -> Program Reg -> Run Int
 runRegisterMachine t prog = do
-    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) IM.empty IM.empty IM.empty [] IM.empty 1, [])) (programStatics prog)
+    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) IM.empty IM.empty IM.empty [] IM.empty 1 strings, [])) (programStatics prog)
     let (m0, addrs) = start
         statics     = V.fromList (reverse addrs)
     enter statics m0 (programEntry prog)
     where
+    strings = IM.fromList (zip [0 ..] (programStrings prog))
     blocks  = M.fromList [ (blockLabel b, b) | f <- M.elems (programFunctions prog), b <- funBlocks f ]
     funs    = V.fromList (M.keys (programFunctions prog))
     address = M.fromList (zip (M.keys (programFunctions prog)) [0 ..])
@@ -93,8 +95,8 @@ runRegisterMachine t prog = do
             y <- reg m b
             binOp op x y >>= fixed (targetBin t op) m d a b
         StrBin d op a b _ -> do
-            x <- reg m a >>= str
-            y <- reg m b >>= str
+            x <- reg m a >>= lookupString (strs m)
+            y <- reg m b >>= lookupString (strs m)
             strOp op x y >>= fixed (targetStrBin t) m d a b
         LoadStr d ix     -> pure (set m d ix)
         LoadStatic d ix  ->
@@ -120,7 +122,10 @@ runRegisterMachine t prog = do
         Host f us cs
             | us /= take (length us) (targetHostArgs t) || cs /= targetHostClobbers t ->
                 failWith [i|#{renderLabel (fun m)}: a host call's registers are not the target's|]
-            | otherwise  -> m { regs = destroy cs (regs m) } <$ (traverse (reg m) us >>= hostMachine str f)
+            | otherwise  -> do
+                (strs', result) <- traverse (reg m) us >>= hostMachine (strs m) f
+                let m' = m { strs = strs', regs = destroy cs (regs m) }
+                pure (maybe m' (set m' (targetHostResult t)) result)
         ArgOut k s       -> (\v -> m { args = IM.insert k v (args m) }) <$> reg m s
         ArgIn d k        -> maybe (failWith [i|argument #{k} was not passed|]) (pure . set m d) (IM.lookup k (args m))
         Spill k s        -> (\v -> m { slots = IM.insert k v (slots m) }) <$> reg m s
@@ -143,8 +148,6 @@ runRegisterMachine t prog = do
 
     reg m u@(Reg r) =
         maybe (failWith [i|#{renderLabel (fun m)}: read of clobbered or unset register #{targetRegName t u}|]) pure (IM.lookup r (regs m))
-
-    str ix = maybe (failWith [i|no string #{ix}|]) pure (V.fromList (programStrings prog) V.!? ix)
 
 alloc :: Machine -> Int -> (Machine, Int)
 alloc m n =

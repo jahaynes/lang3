@@ -64,7 +64,7 @@ instr = \case
     Alloc d n        -> [i|alloc #{reg d} #{n}|]
     WriteHeap d o s  -> [i|write #{reg d}[#{o}] #{reg s}|]
     ReadHeap d s o   -> [i|read #{reg d} #{reg s}[#{o}]|]
-    Host f xs        -> [i|host #{hostName f}(#{intercalate ", " (map reg xs)})|]
+    Host d f xs      -> [i|host #{foldMap ((<> " ") . reg) d}#{hostName f}(#{intercalate ", " (map reg xs)})|]
 
 terminator :: Terminator Label -> String
 terminator = \case

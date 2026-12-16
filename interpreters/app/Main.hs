@@ -8,6 +8,8 @@ import Loader                    (loadFile)
 import           Control.Monad           (when)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.ByteString.Lazy as BL
+import qualified Data.ByteString.Lazy.Char8 as BLC
 import           Data.String.Interpolate (i)
 import           System.Environment      (getArgs)
 import           System.Exit             (ExitCode (..), exitFailure, exitWith)
@@ -18,10 +20,11 @@ main = getArgs >>= parseArgs [] >>= \case
 
     Just (roots, path) -> do
         mods <- orDie "load" =<< loadFile roots path
+        input <- map BL.toStrict . BLC.lines <$> BLC.getContents
         let both = runBoth mods
-        (output, core) <- collect <$> orDie "type" (bothCore both)
-        let (anfOutput, anf)         = collect (either Failed id (bothAnf both))
-            (machineOutput, machine) = collect (either Failed id (bothAbstractMachine both))
+        (output, core) <- collect input <$> orDie "type" (bothCore both)
+        let (anfOutput, anf)         = collect input (either Failed id (bothAnf both))
+            (machineOutput, machine) = collect input (either Failed id (bothAbstractMachine both))
 
         mapM_ C8.putStrLn output
 

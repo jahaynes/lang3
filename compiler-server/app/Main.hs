@@ -152,7 +152,7 @@ interpret render result = do
         Right (Just (Left e)) -> Crashed e
         Right (Just (Right v))-> Ran v
   where
-    (output, end) = collect result
+    (output, end) = collect [] result -- TODO a way for the page to give input
     after         = (T.unlines (map decode output) <>)
     forced r = either T.length T.length r `seq` r
 

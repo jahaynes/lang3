@@ -56,3 +56,5 @@ max : Ord a => (a, a) -> a
 max x y = if lessEquals x y then y else x
 
 foreign putStrLn : String ->IO ()
+
+foreign getLine : () ->IO String

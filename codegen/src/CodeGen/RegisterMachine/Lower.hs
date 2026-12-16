@@ -51,9 +51,11 @@ instr t = \case
     A.Alloc d n        -> [Alloc (v d) n]
     A.WriteHeap d o s  -> [WriteHeap (v d) o (v s)]
     A.ReadHeap d s o   -> [ReadHeap (v d) (v s) o]
-    A.Host f xs        ->
+    A.Host d f xs      ->
         let args = zip (map Physical (targetHostArgs t)) (map v xs)
-        in map (uncurry Move) args <> [Host f (map fst args) (map Physical (targetHostClobbers t))]
+        in map (uncurry Move) args
+        <> [Host f (map fst args) (map Physical (targetHostClobbers t))]
+        <> [ Move (v r) (Physical (targetHostResult t)) | Just r <- [d] ]
     A.Call d f xs      ->
         let (pre, uses) = passing t xs
             result      = Physical (targetResult t)

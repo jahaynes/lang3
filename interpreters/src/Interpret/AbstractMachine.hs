@@ -3,9 +3,10 @@ module Interpret.AbstractMachine ( runAbstractMachine
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Instr (..), R (..), Static (..), Terminator (..))
 import CodeGen.AbstractMachine.Link           (LinkedProgram (..))
+import CodeGen.PortableHostInterface          (HostFunction (..))
 import Interpret.Arithmetic                   (binOp, strOp)
 import Interpret.Eval                         (Eval (..))
-import Interpret.Host                         (hostMachine)
+import Interpret.Host                         (hostMachine, lookupString)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -22,6 +23,7 @@ data Machine =
             , calls   :: ![Frame]
             , heap    :: !(IntMap Int)
             , heapTop :: !Int
+            , strs    :: !(IntMap ByteString)
             }
 
 type Run a = Eval ByteString a
@@ -29,7 +31,8 @@ type Run a = Eval ByteString a
 runAbstractMachine :: LinkedProgram -> Run Int
 runAbstractMachine prog = enter start (entryAddr prog)
     where
-    (start, staticAddrs) = foldl' allocStatic (Machine IM.empty [] IM.empty 1, []) (V.toList (statics prog))
+    (start, staticAddrs) = foldl' allocStatic (Machine IM.empty [] IM.empty 1 strings, []) (V.toList (statics prog))
+    strings     = IM.fromList (zip [0 ..] (V.toList (strTable prog)))
     staticTable = V.fromList (reverse staticAddrs)
 
     allocStatic (m, addrs) s =
@@ -76,8 +79,8 @@ runAbstractMachine prog = enter start (entryAddr prog)
             y <- reg m b
             set m d <$> binOp op x y
         StrBin d op a b  -> do
-            x <- reg m a >>= str
-            y <- reg m b >>= str
+            x <- reg m a >>= lookupString (strs m)
+            y <- reg m b >>= lookupString (strs m)
             set m d <$> strOp op x y
         LoadStr d ix     -> pure (set m d ix)
         LoadStatic d ix  ->
@@ -100,7 +103,13 @@ runAbstractMachine prog = enter start (entryAddr prog)
             case IM.lookup addr (heap m) of
                 Nothing -> failWith [i|read from unallocated address #{addr}|]
                 Just v  -> pure (set m d v)
-        Host f xs        -> m <$ (traverse (reg m) xs >>= hostMachine str f)
+        Host d f xs      -> do
+            (strs', result) <- traverse (reg m) xs >>= hostMachine (strs m) f
+            let m' = m { strs = strs' }
+            case (d, result) of
+                (Just r, Just v)   -> pure (set m' r v)
+                (Nothing, Nothing) -> pure m'
+                _                  -> failWith [i|#{hostName f}'s result doesn't match its destination|]
 
     invoke m f args = do
         addr <- case f of
@@ -112,8 +121,6 @@ runAbstractMachine prog = enter start (entryAddr prog)
             Just ps
                 | length vs < length ps -> failWith [i|call to #{addr} with #{length vs} arguments, expected #{length ps}|]
                 | otherwise -> pure (addr, IM.fromList (zip [ r | R r <- ps ] vs))
-
-    str ix = maybe (failWith [i|no string #{ix}|]) pure (strTable prog V.!? ix)
 
 alloc :: Machine -> Int -> (Machine, Int)
 alloc m n =

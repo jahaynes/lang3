@@ -2,7 +2,7 @@ module CodeGen.AbstractMachine.Compile ( compileModule
                                        ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
-import CodeGen.PortableHostInterface          (HostFunction (..))
+import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
 import Core.Expression                        (Op (Equals), Pattern (..), Term (..))
 import Core.Module                            (startPoint, unitConstructor)
 import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
@@ -119,8 +119,14 @@ compileHost f =
     function (Fun (hostName f)) (hostName f) $ do
         er <- freshReg
         xs <- traverse (const freshReg) (hostParams f)
-        emit (Host f xs)
-        atom (ACon (MTyCon "()") unitConstructor) >>= finish . Return
+        case hostResult f of
+            HostUnit -> do
+                emit (Host Nothing f xs)
+                atom (ACon (MTyCon "()") unitConstructor) >>= finish . Return
+            _ -> do
+                d <- freshReg
+                emit (Host (Just d) f xs)
+                finish (Return d)
         pure (er : xs)
 
 compileFun :: NFun Ty Name -> Compile ()
