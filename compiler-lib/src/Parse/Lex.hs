@@ -33,7 +33,7 @@ runLexer' p s =
 lexer :: Parser LexState (Vector Int, Vector Token)
 lexer = do
     (positions, tokens) <- V.unzip <$> many nextPositionedToken
-    pDropWhile isSpace
+    whitespace
     pure (positions, disambiguateNegation tokens)
 
 parseToken :: Parser LexState Token
@@ -107,10 +107,17 @@ parseToken = keyword
 
 nextPositionedToken :: Parser LexState (Int, Token)
 nextPositionedToken = do
-    pDropWhile isSpace
+    whitespace
     pos <- getPosition
     t   <- parseToken
     pure (pos, t)
+
+whitespace :: Parser LexState ()
+whitespace = spaces <* many (comment *> spaces)
+
+    where
+    spaces  = pDropWhile isSpace
+    comment = string "--" *> pDropWhile (`notElem` ("\r\n" :: String))
 
 getPosition :: Parser LexState Int
 getPosition = Parser $ \ps -> Right (ps, ls_pos ps)

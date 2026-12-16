@@ -37,6 +37,37 @@ tests = testGroup "Parse.Module"
             , Fun "h" (int 1)
             ]
 
+    , testGroup "comments"
+
+        [ testCase "run to the end of the line" $
+            funsAre "x = 5 -- five\ny = 6--six" [Fun "x" (int 5), Fun "y" (int 6)]
+
+        , testCase "can be lines of their own, at any indentation" $
+            funsAre "-- a\n  -- b\n\nf x =\n-- c\n  g\n        -- d\n    x\n--\nh = 1\n-- e"
+                [ Fun "f" (Lam () ["x"] (App () (var "g") [var "x"]))
+                , Fun "h" (int 1)
+                ]
+
+        , testCase "don't split a block" $
+            getFunDefns <$> runModule "f =\n    a\n-- c\n    -- d\n    b"
+                @?= getFunDefns <$> runModule "f =\n    a\n    b"
+
+        , testCase "end at any line ending" $
+            funsAre "x = 5 -- a\r\ny = 6 -- b\rz = 7" [Fun "x" (int 5), Fun "y" (int 6), Fun "z" (int 7)]
+
+        , testCase "aren't found in strings" $
+            funsAre "x = \"a -- b\"" [Fun "x" (Term (LitString "a -- b"))]
+
+        , testCase "can contain anything" $
+            funsAre "x = 5 -- \" -- let ( \\ #\ny = 6" [Fun "x" (int 5), Fun "y" (int 6)]
+
+        , testCase "aren't two separate minuses" $
+            funsAre "f = \\x. x - -1" [Fun "f" (Lam () ["x"] (BinOp () Minus (var "x") (int (-1))))]
+
+        , testCase "can be all there is" $
+            funsAre "-- nothing" []
+        ]
+
     , testCase "a signature can name a qualified type" $
         typeSigsAre "f : M.Maybe Int -> Data.List.List a"
             [TypeSig "f" [] (tyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")]
