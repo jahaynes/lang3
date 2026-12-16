@@ -9,6 +9,7 @@ import TypeSystem.Common  (Subst (..), substituteEffect, substituteType)
 import TypeSystem.Effects (Within (..))
 import TypeSystem.Types
 
+import           Data.Map                (Map)
 import qualified Data.Map as M
 import           Data.Set                (Set)
 import qualified Data.Set as S
@@ -26,6 +27,9 @@ data Constraint s
       -- | A class constraint, and the variable whose use needs it, solved
       -- after the group's types are: see 'TypeSystem.InferModule'.
     | Has s (Pred s)
+      -- | A hole, and what's in scope there, reported once the group's types
+      -- are solved.
+    | Hole (Map s (Polytype s)) (Type s)
         deriving (Eq, Show)
 
 -- | Solve a binding group's constraints.

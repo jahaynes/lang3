@@ -4,7 +4,7 @@ module TypeSystem.InferModule ( Imported (..)
                               , inferModuleWith
                               ) where
 
-import Core.Expression             (Expr, operatorFunction)
+import Core.Expression             (Expr (..), Term (..), hole, operatorFunction)
 import Core.FreeVars               (freeVars)
 import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), entryPoint)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
@@ -23,6 +23,7 @@ import           Control.Monad                    (foldM, forM_, mapAndUnzipM, u
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (evalStateT)
 import qualified Data.ByteString.Char8 as C8
+import           Data.Char                        (isAlphaNum)
 import           Data.Containers.ListUtils        (nubOrd)
 import           Data.List                        (group, intercalate, sort)
 import           Data.Map.Strict                  (Map)
@@ -466,11 +467,12 @@ effectVarsOf = \case
 
 -- | Solve a binding group's constraints, giving how to fill in its types.
 -- The effects of the functions its members are passed are left as
--- variables: see 'solveEffects'.
+-- variables: see 'solveEffects'. So are those of a function a hole needs,
+-- which is passed in just the same.
 solve :: (IsString s, Ord s, Show s) => String -> Map s s -> [Type s] -> [Constraint s] -> Either s (Type s -> Type s)
 solve who rigid members cs = do
     (su, within) <- solveGroup cs
-    effects      <- solveEffects who rigid (foldMap (inputEffects . substituteType su) members) within
+    effects      <- solveEffects who rigid (foldMap (inputEffects . substituteType su) (members <> [ tyArr [t] t | Hole _ t <- cs ])) within
     pure (mapEffects effects . substituteType su)
 
 -- | Check a function's definition against its declared type. The declared
@@ -516,9 +518,11 @@ checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
             #{describe t}
         |]
 
-    wanted <- lift (reduceUses ce who [ (x, Pred c (solved t)) | Has x (Pred c t) <- cs ])
-
     let fromRigid = Subst (M.fromList [ (u, TyVar v) | (v, TyVar u) <- zip vs images ])
+
+    lift (reportHoles ce who (substituteType fromRigid . solved) vs env cs)
+
+    wanted <- lift (reduceUses ce who [ (x, Pred c (solved t)) | Has x (Pred c t) <- cs ])
 
     case filter (`notElem` withSupers ce given) (map (substitutePred fromRigid) wanted) of
         [] -> pure ()
@@ -570,10 +574,12 @@ inferGroup ce describeDefn atTopLevel prevEnv grp = do
     (css, typed) <- mapAndUnzipM (\((n, e), seed) -> do
                         allowed  <- freshEffect
                         (cs, e') <- inferExpr allowed env e
-                        pure (Equal seed (typeOf e') : atTopLevel n allowed : cs, (n, e')))
+                        pure (Equal seed (typeOf e') : atTopLevel n allowed : entryPointIs n e' cs <> cs, (n, e')))
                     (zip grp seeds)
 
     solved <- lift (solve (intercalate ", " (map (describeDefn . fst) grp)) mempty seeds (concat css))
+
+    lift $ sequence_ [ reportHoles ce (describeDefn n) solved [] env cs | ((n, _), cs) <- zip grp css ]
 
     wanted <- lift $ nubOrd . concat <$> sequence
                   [ reduceUses ce (describeDefn n) [ (x, Pred c (solved t)) | Has x (Pred c t) <- cs ]
@@ -597,6 +603,45 @@ inferGroup ce describeDefn atTopLevel prevEnv grp = do
 
     where
     renamePred rename (Pred c t) = Pred c (rename t)
+
+    -- What an unsigned entry point must be, for a hole there.
+    entryPointIs n e cs
+        | n /= entryPoint || not (any isHole cs) = []
+        | otherwise = case e of
+            Lam (TyArr _ effect r) (_:_) _ ->
+                [Equal r typeInt, Allow (Within "in the program's entry point" effect (Effect knownEffects mempty))]
+            Term (Var t x) | x == hole -> [Equal t typeInt]
+            _                          -> []
+
+    isHole = \case
+        Hole{} -> True
+        _      -> False
+
+-- | Stop at a definition's holes, with the type each needs, and the local
+-- variables there.
+reportHoles :: (IsString s, Ord s, Show s) => ClassEnv s
+                                           -> String
+                                           -> (Type s -> Type s)
+                                           -> [s]
+                                           -> Env s
+                                           -> [Constraint s]
+                                           -> Either s ()
+reportHoles ce who solved declared topLevel cs =
+    case [ (solved t, M.map (\(Forall _ _ lt) -> solved lt) (M.filterWithKey isLocal env)) | Hole env t <- cs ] of
+        []    -> pure ()
+        holes -> failS (intercalate "\n" (map report holes))
+    where
+    report (t, locals) =
+        let vs     = filter (`notElem` declared) (varsInOrder (t : M.elems locals))
+            rename = renameTypeVars (canonicalNames vs)
+            needs  = [ Pred c (rename ct) | Pred c ct@(TyVar v) <- dropImplied ce wanted, v `S.member` freeInType t ]
+        in intercalate "\n" $ [iii|#{who} has a hole _ : #{renderQualType needs (rename t)}|]
+                          : [ "    " ++ renderName x ++ " : " ++ renderType (rename lt) | (x, lt) <- M.toList locals ]
+
+    wanted = nubOrd (concat [ ps | Has _ (Pred c t) <- cs, Right ps <- [reduceOrMissing ce (Pred c (solved t))] ])
+
+    -- Generated names, like a () parameter's, aren't alphanumeric.
+    isLocal x _ = x `M.notMember` topLevel && all isAlphaNum (renderName x)
 
 -- | Reduce the class constraints a definition's uses need. With no
 -- instance, say which definition and which use needed it.

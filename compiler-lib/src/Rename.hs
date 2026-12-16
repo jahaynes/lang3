@@ -5,7 +5,7 @@ module Rename ( Exports (..)
               , renameModule
               ) where
 
-import Core.Expression  (Expr (..), Term (..), operatorFunction, traverseScoped)
+import Core.Expression  (Expr (..), Term (..), hole, operatorFunction, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), InstanceDefn (..), Module (..), ModuleName (..),
                          TypeSig (..), instanceFunName, preludeName, qualify, qualifyFunction, renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
@@ -238,5 +238,5 @@ renameExpr :: Env -> Set ByteString -> Expr t ByteString -> Either ByteString (E
 renameExpr env = traverseScoped var (resolve env Constructors)
     where
     var locals = \case
-        Var t v | v `S.notMember` locals -> Var t <$> resolve env Functions v
+        Var t v | v /= hole, v `S.notMember` locals -> Var t <$> resolve env Functions v
         tm                               -> pure tm

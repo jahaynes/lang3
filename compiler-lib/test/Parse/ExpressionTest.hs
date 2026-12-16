@@ -154,6 +154,26 @@ tests = testGroup "Parse.Expression"
         parsesTo "f Nil 1"
             (App () (var "f") [DataCon () "Nil" [], int 1])
 
+    , testGroup "holes"
+
+        [ testCase "are values" $ do
+            parsesTo "_" (var "_")
+            parsesTo "f _ x" (App () (var "f") [var "_", var "x"])
+            parsesTo "_ + 1" (BinOp () Plus (var "_") (int 1))
+
+        , testCase "aren't patterns" $
+            parsesTo "case a of\n  0 -> _\n  _ -> _"
+                (Case () (var "a") [(PLitInt 0, var "_"), (PWild, var "_")])
+
+        , testCase "nor the next alternative's, on one line" $
+            parsesTo "case a of 0 -> 1 _ -> 2"
+                (Case () (var "a") [(PLitInt 0, int 1), (PWild, int 2)])
+
+        , testCase "nor a discarded value's name" $
+            parsesTo "let _ = _ in 1"
+                (Case () (var "_") [(PWild, int 1)])
+        ]
+
     , testGroup "qualified names"
 
         [ testCase "a qualified function" $

@@ -207,7 +207,7 @@ parameters ps body = Lam () (zipWith name [0 ..] ps) (foldr match body (zip [0 .
     match (n, Unit)    e = Case () (Term (Var () (unitParam n))) [(PDataCon "Core.()" [], e)]
 
 parseTerm :: Parser ParseState (Expr () ByteString)
-parseTerm = parseLiteral <|> parseVariable <|> parseConstructor
+parseTerm = parseLiteral <|> parseVariable <|> parseConstructor <|> parseHole
 
 parseLiteral :: Parser ParseState (Expr () ByteString)
 parseLiteral = Term <$> parseLitString
@@ -241,6 +241,10 @@ parseLiteral = Term <$> parseLitString
 
 parseVariable :: Parser ParseState (Expr () ByteString)
 parseVariable = Term . Var () <$> parseVarName
+
+-- | Before an arrow it's the next alternative's pattern.
+parseHole :: Parser ParseState (Expr () ByteString)
+parseHole = Term (Var () hole) <$ token TWild <* satisfying (\ps -> ps_tokens ps !? ps_pos ps /= Just TArr)
 
 parseConstructor :: Parser ParseState (Expr () ByteString)
 parseConstructor = (\c -> DataCon () c []) <$> (parseConName <|> ("Core.()" <$ parseUnit))

@@ -2,6 +2,7 @@ module Core.Expression ( Expr (..)
                        , Op (..)
                        , Pattern (..)
                        , Term (..)
+                       , hole
                        , lambdaParams
                        , operatorFunction
                        , patternVars
@@ -65,6 +66,11 @@ data Term t s
     | LitInt !Int
     | LitString !s
         deriving (Eq, Show)
+
+-- | A variable no definition can bind: the type checker stops at one, to say
+-- what's needed there.
+hole :: IsString s => s
+hole = "_"
 
 data Pattern s
     = PLitInt !Int

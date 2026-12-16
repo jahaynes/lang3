@@ -37,6 +37,15 @@ inferExpr allowed env expr =
         Term t ->
             fmap Term <$> inferTerm env t
 
+        -- A hole that's called takes the arguments it's given.
+        App () (Term (Var () x)) xs@(_:_) | x == hole -> do
+            (cs, xs') <- mapAndUnzipM (inferExpr allowed env) xs
+            e         <- freshEffect
+            tv        <- freshTVar
+            let t = TyArr (map typeOf xs') e tv
+            pure ( Hole env t : Allow (Within "" e allowed) : concat cs
+                 , App tv (Term (Var t x)) xs' )
+
         -- \ -> e has e's type, and is evaluated where it is.
         Lam () [] e -> do
             (cs, e') <- inferExpr allowed env e
@@ -139,6 +148,9 @@ binOpConstraints op ta tb =
 -- | A variable's use needs its type scheme's context, at the type it's used at.
 inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term () s -> Infer s ([Constraint s], Term (Type s) s)
 inferTerm env = \case
+    Var () x | x == hole -> do
+        t <- freshTVar
+        pure ([Hole env t], Var t x)
     Var () x    -> do
         scheme@(Forall _ _ general) <- lookupVar env x
         (ps, t)  <- instantiateQual scheme

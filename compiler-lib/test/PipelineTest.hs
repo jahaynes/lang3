@@ -78,6 +78,45 @@ tests = testGroup "Pipeline"
             rejectsWith "main x = 1" "In <main>: main must have type Int or () ->{IO} Int, but has type a0 -> Int"
         ]
 
+    , testGroup "a hole is reported with what it needs"
+
+        [ testCase "and the local variables" $
+            rejectsWith (list <> "map : (a -> b, List a) -> List b\nmap f xs = case xs of\n    Nil -> Nil\n    Cons y ys -> Cons (f y) _\nmain = 1")
+                "In <main>: map has a hole _ : List b\n    f : a -> b\n    xs : List a\n    y : a\n    ys : List a"
+
+        , testCase "without a signature" $
+            rejectsWith "f x = x + _\nmain = 1" "In <main>: f has a hole _ : Int\n    x : Int"
+
+        , testCase "when nothing says" $
+            rejectsWith "f x = _\nmain = 1" "In <main>: f has a hole _ : a0\n    x : b0"
+
+        , testCase "with its class's constraint" $
+            rejectsWith "f x = x < _\nmain = 1" "In <main>: f has a hole _ : Ord a0 => a0\n    x : a0"
+
+        , testCase "each of them" $
+            rejectsWith "f : Bool -> Int\nf b = if _ then _ else 0\nmain = 1"
+                "In <main>: f has a hole _ : Bool\n    b : Bool\nf has a hole _ : Int\n    b : Bool"
+
+        , testCase "when it's called" $
+            rejectsWith "f : Int -> String\nf x = _ x True\nmain = 1" "In <main>: f has a hole _ : (Int, Bool) -> String\n    x : Int"
+
+        , testCase "with the effects it's allowed" $ do
+            let each = list <> "each : (a ->e (), List a) ->e ()\neach f xs = ()\n"
+            rejectsWith (each <> "main () =\n    each _ (Cons \"a\" Nil)\n    0") "In <main>: main has a hole _ : String ->{IO} ()"
+            rejectsWith (each <> "f : Int -> ()\nf n = each _ (Cons n Nil)\nmain = 1") "In <main>: f has a hole _ : Int -> ()\n    n : Int"
+
+        , testCase "as main's result" $ do
+            rejectsWith "main = _" "In <main>: main has a hole _ : Int"
+            rejectsWith "main () =\n    putStrLn \"a\"\n    _" "In <main>: main has a hole _ : Int"
+
+        , testCase "in an instance" $
+            rejectsWith "Box = Box Int\ninstance Eq Box\n    equals a b = _\nmain = 1"
+                "In <main>: instance Eq Box has a hole _ : Bool\n    a : Box\n    b : Box"
+
+        , testCase "with a let's variables, and not a () parameter" $
+            rejectsWith "f () = let y = 1 in _ + y\nmain = 1" "In <main>: f has a hole _ : Int\n    y : Int"
+        ]
+
     , testGroup "a missing instance"
 
         [ testCase "names the definition and the operator" $
@@ -101,6 +140,9 @@ tests = testGroup "Pipeline"
                 "In <main>: f needs Eq A.T for its use of ==, but there is no such instance"
         ]
     ]
+
+list :: ByteString
+list = "List a = Nil | Cons a (List a)\n"
 
 int, bool :: MType ByteString
 int  = MTyCon "Int"
