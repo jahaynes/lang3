@@ -115,6 +115,31 @@ tests = testGroup "Loader"
             failsWith [("A", "X = C"), ("B", "Y = C")] "import A\nimport B\nmain = C"
                 "Ambiguous constructor C: it could be A.C or B.C"
 
+        , testCase "an import's definition hides the prelude's" $
+            mainIs [("A", "not x = x")] "import A\nmain = not 1" (App () (var "A.not") [int 1])
+
+        , testCase "which can still be written qualified" $
+            mainIs [("A", "not x = x")] "import A\nmain = Core.not True"
+                (App () (var "Core.not") [DataCon () "True" []])
+
+        , testCase "an import's types and constructors hide the prelude's" $
+            load [("M", "Maybe a = Nothing | Just a")]
+                 "import M\nf : Maybe Int -> Int\nf m = case m of\n  Just n -> n\n  Nothing -> 0\nmain = f (Just 1)" >>= \case
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> do
+                    [ t | TypeSig "Main.f" _ t <- getTypeSigs md ]
+                        @?= [tyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int")]
+                    lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ]
+                        @?= Just (App () (var "Main.f") [DataCon () "M.Just" [int 1]])
+
+        , testCase "two imports are still ambiguous where the prelude has the name too" $
+            failsWith [("A", "X = Just"), ("B", "Y = Just")] "import A\nimport B\nmain = Just"
+                "Ambiguous constructor Just: it could be A.Just or B.Just"
+
+        , testCase "an import that doesn't export its definition leaves the prelude's" $
+            mainIs [("A", "export f\nf = 1\nnot x = x")] "import A\nmain = not True"
+                (App () (var "Core.not") [DataCon () "True" []])
+
         , testCase "only direct imports are in scope" $
             failsWith [("A", "import B\na = b"), ("B", "b = 1")] "import A\nmain = b"
                 "Not in scope: function b"

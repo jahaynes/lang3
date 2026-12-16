@@ -13,7 +13,7 @@ import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTy
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.List               (nub)
+import           Data.List               (nub, partition)
 import qualified Data.Map.Strict as M
 import           Data.Set                (Set)
 import qualified Data.Set as S
@@ -171,7 +171,8 @@ splitQualified n =
 resolve :: Env -> Namespace -> ByteString -> Either ByteString ByteString
 resolve env ns name = snd <$> resolveIn env ns name
 
--- | A name's module, and its qualified name.
+-- | A name's module, and its qualified name. A module's own names hide the
+-- ones it imports, and those hide the prelude's.
 resolveIn :: Env -> Namespace -> ByteString -> Either ByteString (ModuleName, ByteString)
 resolveIn env ns name =
     case splitQualified name of
@@ -179,7 +180,7 @@ resolveIn env ns name =
         Nothing
             | name `S.member` inNamespace ns (envOwn env) -> Right (envSelf env, qualifyIn ns (envSelf env) name)
             | otherwise ->
-                case [ m | (m, ex) <- envImports env, name `S.member` inNamespace ns ex ] of
+                case if null imported then prelude else imported of
                     [m] -> Right (m, qualifyIn ns m name)
                     []  -> Left [i|Not in scope: #{label} #{name}|]
                     ms  -> Left $ [i|Ambiguous #{label} #{name}: it could be |]
@@ -187,6 +188,9 @@ resolveIn env ns name =
 
     where
     label = namespaceLabel ns
+
+    (prelude, imported) =
+        partition (== preludeName) [ m | (m, ex) <- envImports env, name `S.member` inNamespace ns ex ]
 
     qualified :: ModuleName -> ByteString -> Either ByteString (ModuleName, ByteString)
     qualified m x
