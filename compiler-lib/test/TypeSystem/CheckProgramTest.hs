@@ -183,11 +183,11 @@ tests = testGroup "CheckProgram"
                 "type A.T takes 1 argument(s), but is given 0"
 
         , testCase "a constructor field missing its type's arguments" $
-            failsWith [] "Maybe a = Nothing | Just a\nW = W Maybe\nmain = 1"
+            failsWith [] "W = W Maybe\nmain = 1"
                 "type Maybe takes 1 argument(s), but is given 0 in constructor W of data type W"
 
         , testCase "a constructor field given too many type arguments" $
-            failsWith [] "Maybe a = Nothing | Just a\nW = W (Maybe Int Int)\nmain = 1"
+            failsWith [] "W = W (Maybe Int Int)\nmain = 1"
                 "type Maybe takes 1 argument(s), but is given 2"
 
         , testCase "a constructor field misusing an imported type, in the importing module" $

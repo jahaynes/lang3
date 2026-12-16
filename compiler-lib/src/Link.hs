@@ -1,5 +1,6 @@
 module Link ( link
             , linkBy
+            , reachable
             , references
             ) where
 
@@ -37,6 +38,18 @@ linkBy name = fmap (reverse . snd) . foldM add (M.empty, []) . concat
                 | x == x'   -> pure (seen, acc)
                 | otherwise -> Left $ fromString
                                    [iii|Internal error: two different definitions of #{renderName (name x)}|]
+
+-- | The functions a program can use, starting from this one.
+reachable :: Ord s => s -> [NFun t s] -> [NFun t s]
+reachable root fs = filter ((`S.member` go S.empty [root]) . funName) fs
+    where
+    uses = M.fromList [ (funName f, references f) | f <- fs ]
+
+    go seen = \case
+        []     -> seen
+        n : ns
+            | n `S.member` seen -> go seen ns
+            | otherwise         -> go (S.insert n seen) (foldMap S.toList (M.lookup n uses) <> ns)
 
 funName :: NFun t s -> s
 funName (NFun n _ _ _ _) = n

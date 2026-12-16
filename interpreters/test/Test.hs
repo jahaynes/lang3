@@ -80,7 +80,6 @@ main = defaultMain $ testGroup "interpreters"
     , testCase "map with a constructor as the function" $
         runsTo (C8.unlines
             [ "List a = Nil | Cons a (List a)"
-            , "Maybe a = Nothing | Just a"
             , "map : (a -> b, List a) -> List b"
             , "map f xs = case xs of"
             , "  Nil -> Nil"
@@ -131,8 +130,7 @@ main = defaultMain $ testGroup "interpreters"
 
     , testCase "nested patterns and literals" $
         runsTo (C8.unlines
-            [ "Maybe a = Nothing | Just a"
-            , "f m = case m of"
+            [ "f m = case m of"
             , "  Just 0 -> 100"
             , "  Just n -> n"
             , "  Nothing -> 0"
@@ -347,7 +345,7 @@ main = defaultMain $ testGroup "interpreters"
             runsTo "main = let f () = 8 in f ()" "8"
 
         , testCase "in data, matched" $
-            runsTo "Maybe a = Nothing | Just a\nf m = case m of\n  Nothing -> 1\n  Just () -> 2\nmain = 10 * f Nothing + f (Just ())" "12"
+            runsTo "f m = case m of\n  Nothing -> 1\n  Just () -> 2\nmain = 10 * f Nothing + f (Just ())" "12"
 
         , testCase "isn't a user's Unit" $
             runsTo "Unit = Unit\nf : Unit -> () -> Int\nf u = \\(). 9\nmain = (f Unit) ()" "9"
@@ -365,7 +363,7 @@ main = defaultMain $ testGroup "interpreters"
             rejected "g : Int -> Int -> Int\ng x = \\y. x + y\nmain = g 1 2"
 
         , testCase "to a constructor" $
-            rejected "Maybe a = Nothing | Just a\nmain = Just 1 2"
+            rejected "main = Just 1 2"
 
         , testCase "to a partially applied constructor" $
             rejected "Pair a b = Pair a b\nmain = (Pair 1) 2 3"

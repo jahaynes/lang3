@@ -1,7 +1,7 @@
 module LinkTest ( tests ) where
 
 import Core.Expression (Pattern (..), Term (..))
-import Link            (link, references)
+import Link            (link, reachable, references)
 import Transform.Anf   (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 
 import           Data.ByteString         (ByteString)
@@ -39,6 +39,12 @@ tests = testGroup "Link"
 
     , testCase "the entry point must be defined" $
         failsWith [[fun "A.f" [] (int 1)]] "Main.main is not defined"
+
+    , testCase "only what the root uses, directly or not, is reachable" $
+        [ n | NFun n _ _ _ _ <- reachable "Main.main"
+                [ fun "A.unused" [] (call "A.f"), main_ (call "A.f"), fun "A.f" [] (call "A.g")
+                , fun "A.g" [] (CExpr (CMkClo () M.empty "A.g$0")), fun "A.g$0" [] (call "A.f"), fun "A.h" [] (call "A.h") ] ]
+            @?= ["Main.main", "A.f", "A.g", "A.g$0"]
 
     , testCase "parameters, captures, lets and pattern variables aren't references" $
         references (NFun "f" () (S.fromList ["c"]) ["p"]

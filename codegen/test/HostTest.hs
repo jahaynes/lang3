@@ -34,6 +34,9 @@ tests = testGroup "PortableHostInterface"
         run [] "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0" ""
             >>= (@?= Left "foreign function Main.beep has no implementation for Linux x86-64: nothing defines l3_host_Main_beep")
 
+    , testCase "nor if only an unused function uses it" $
+        runsTo [] "foreign beep : Int ->IO ()\nf : () ->IO ()\nf () = beep 1\nmain = 0" "" "0\n"
+
     , testCase "Core's are implemented" $
         runsTo [] (C8.unlines
             [ "echo n = case getLine () of"

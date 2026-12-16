@@ -415,7 +415,6 @@ tests = testGroup "Infer"
         , testCase "recursion at the same type is accepted" $
             compiles (C8.unlines
                 [ "List a = Nil | Cons a (List a)"
-                , "Maybe a = Nothing | Just a"
                 , "map : (a -> b, List a) -> List b"
                 , "map f xs = case xs of"
                 , "  Nil -> Nil"
