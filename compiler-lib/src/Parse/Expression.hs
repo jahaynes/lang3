@@ -14,7 +14,7 @@ module Parse.Expression ( parseBlock
 import Core.Expression
 import Parse.Parser
 import Parse.Token
-import Transform.Names (unitParam)
+import Transform.Names (ignoredParam, unitParam)
 
 import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -183,15 +183,19 @@ parseLambda = do
 
 data Param = Named ByteString
            | Unit
+           | Ignored
 
 parseParam :: Parser ParseState Param
-parseParam = (Named <$> parseLowerStart) <|> (Unit <$ parseUnit)
+parseParam = (Named <$> parseLowerStart)
+         <|> (Unit <$ parseUnit)
+         <|> (Ignored <$ token TWild)
 
 -- | A name being defined, and its parameters.
 parseNamed :: Parser ParseState (ByteString, [Param])
 parseNamed = parseWhileColumns1 MoreRight parseParam >>= \case
     (Named f, ps) -> pure (f, ps)
     (Unit, _)     -> Parser (const (Left "() can't be defined"))
+    (Ignored, _)  -> Parser (const (Left "_ can't be defined"))
 
 -- | A () parameter is matched against (), so that's its type.
 parameters :: [Param] -> Expr () ByteString -> Expr () ByteString
@@ -202,9 +206,10 @@ parameters ps body = Lam () (zipWith name [0 ..] ps) (foldr match body (zip [0 .
     name n = \case
         Named v -> v
         Unit    -> unitParam n
+        Ignored -> ignoredParam n
 
-    match (_, Named _) e = e
-    match (n, Unit)    e = Case () (Term (Var () (unitParam n))) [(PDataCon "Core.()" [], e)]
+    match (n, Unit) e = Case () (Term (Var () (unitParam n))) [(PDataCon "Core.()" [], e)]
+    match _         e = e
 
 parseTerm :: Parser ParseState (Expr () ByteString)
 parseTerm = parseLiteral <|> parseVariable <|> parseConstructor <|> parseHole

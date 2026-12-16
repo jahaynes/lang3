@@ -130,6 +130,26 @@ tests = testGroup "Parse.Module"
             Left _  -> pure ()
             Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
+    , testCase "a _ parameter is ignored" $ do
+        funsAre "f _ = 1"
+            [Fun "f" (Lam () ["ignored_0"] (int 1))]
+        funsAre "f _ x _ () = x"
+            [Fun "f" (Lam () ["ignored_0", "x", "ignored_2", "unit_3"]
+                         (Case () (var "unit_3") [(unitP, var "x")]))]
+        funsAre "f = \\_ x. x"
+            [Fun "f" (Lam () ["ignored_0", "x"] (var "x"))]
+        funsAre "f = let g _ = 1 in g"
+            [Fun "f" (Let [((), "g", Lam () ["ignored_0"] (int 1))] (var "g"))]
+
+    , testCase "and is still a hole in the body" $
+        funsAre "f _ = _"
+            [Fun "f" (Lam () ["ignored_0"] (var "_"))]
+
+    , testCase "_ can't be defined as a function" $
+        case runModule "_ x = 1" of
+            Left _  -> pure ()
+            Right r -> assertFailure [i|expected a parse error, got #{r}|]
+
     , testCase "type signature" $
         typeSigsAre "f : Int"
             [TypeSig "f" [] (TyCon "Int")]

@@ -185,6 +185,12 @@ main = defaultMain $ testGroup "interpreters"
             runsWith "import Gen\nimport UsesGen\nmain = apply (\\x. x) 1 + b" "21"
         ]
 
+    , testCase "ignored parameters" $ do
+        runsTo "const x _ = x\nmain = const 1 True + const 2 \"a\"" "3"
+        runsTo "f _ x _ = x\nmain = f 1 2 3" "2"
+        runsTo "apply : (a -> b, a) -> b\napply f x = f x\nmain = let g _ = 4 in apply (\\_. g 1) True" "4"
+        runsTo "f _ = \\_. \\x. x\nmain = ((f 1) 2) 3" "3"
+
     , testGroup "main as a function of ()"
 
         [ testCase "pure" $

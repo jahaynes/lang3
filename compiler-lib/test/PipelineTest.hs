@@ -113,8 +113,9 @@ tests = testGroup "Pipeline"
             rejectsWith "Box = Box Int\ninstance Eq Box\n    equals a b = _\nmain = 1"
                 "In <main>: instance Eq Box has a hole _ : Bool\n    a : Box\n    b : Box"
 
-        , testCase "with a let's variables, and not a () parameter" $
+        , testCase "with a let's variables, and not a () or _ parameter" $ do
             rejectsWith "f () = let y = 1 in _ + y\nmain = 1" "In <main>: f has a hole _ : Int\n    y : Int"
+            rejectsWith "f _ = let y = 1 in _ + y\nmain = 1" "In <main>: f has a hole _ : Int\n    y : Int"
         ]
 
     , testGroup "a missing instance"

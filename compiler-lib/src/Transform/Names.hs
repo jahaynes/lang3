@@ -1,5 +1,6 @@
 module Transform.Names ( anfTemp
                        , etaParam
+                       , ignoredParam
                        , instanceFunName
                        , lifted
                        , renamed
@@ -59,6 +60,9 @@ startPoint = "$start"
 
 unitParam :: IsString s => Int -> s
 unitParam = numbered "unit_"
+
+ignoredParam :: IsString s => Int -> s
+ignoredParam = numbered "ignored_"
 
 numbered :: IsString s => String -> Int -> s
 numbered prefix n = fromString (prefix ++ show n)

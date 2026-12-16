@@ -49,6 +49,7 @@ generated =
     , ("lifted",         [ lifted top n | top <- sources <> instances <> specialisations, n <- [0 .. 20] ])
     , ("anf",            map anfTemp [0 .. 20])
     , ("unit",           map unitParam [0 .. 20])
+    , ("ignored",        map ignoredParam [0 .. 20])
     , ("start",          [startPoint])
     ]
 
