@@ -2,13 +2,13 @@ module CodeGen.AbstractMachine.Compile ( compileModule
                                        ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
-import CodeGen.PortableHostInterface          (HostFunction, hostArity, hostFunctions, hostGlobal)
+import CodeGen.PortableHostInterface          (HostFunction (..))
 import Core.Expression                        (Op (Equals), Pattern (..), Term (..))
 import Core.Module                            (startPoint, unitConstructor)
 import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), renderName)
 
-import           Control.Monad              (foldM, forM_, replicateM, unless, when)
+import           Control.Monad              (foldM, forM_, unless, when)
 import           Control.Monad.Trans.Class  (lift)
 import           Control.Monad.Trans.Reader (ReaderT, asks, runReaderT)
 import           Control.Monad.Trans.State  (StateT, execStateT, get, gets, modify', put)
@@ -66,13 +66,13 @@ data Shell
     | DataShell !R ![(Name, NExpr Ty Name)] ![Atom Ty Name]
     | CopyShell !R !(NExpr Ty Name)
 
-compileModule :: [DataDefn Name] -> NModule Ty Name -> Either ByteString (Program Label)
-compileModule dds (NModule fs) = do
+compileModule :: [DataDefn Name] -> [HostFunction] -> NModule Ty Name -> Either ByteString (Program Label)
+compileModule dds hosts (NModule fs) = do
     unless (M.member startPoint globals) $
         Left [i|#{renderName (startPoint :: Name)} is not defined|]
     (cons, sharedTags) <- constructors (length closureNames) dds
     let env = Env cons globals (M.fromList (zip closureNames [0 ..]))
-    st <- execStateT (runReaderT (compileEntry >> mapM_ compileHost hostFunctions >> mapM_ compileFun fs) env) initial
+    st <- execStateT (runReaderT (compileEntry >> mapM_ compileHost hosts >> mapM_ compileFun fs) env) initial
     pure Program { programFunctions = functions st
                  , programEntry     = Entry
                  , programStatics   = map (StaticClosure . Fun) closureNames <> map StaticData sharedTags
@@ -80,7 +80,7 @@ compileModule dds (NModule fs) = do
                  }
     where
     globals      = M.fromList [ (n, Global fvs (length ps)) | NFun n _ fvs ps _ <- fs ]
-                <> M.fromList [ (hostGlobal f, Global S.empty (hostArity f)) | f <- hostFunctions ]
+                <> M.fromList [ (hostName f, Global S.empty (length (hostParams f))) | f <- hosts ]
     closureNames = [ n | (n, Global fvs arity) <- M.toList globals, S.null fvs, arity > 0 ]
     initial      = CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty
 
@@ -116,9 +116,9 @@ compileEntry = do
 -- passed around, like any other.
 compileHost :: HostFunction -> Compile ()
 compileHost f =
-    function (Fun (hostGlobal f)) (hostGlobal f) $ do
+    function (Fun (hostName f)) (hostName f) $ do
         er <- freshReg
-        xs <- replicateM (hostArity f) freshReg
+        xs <- traverse (const freshReg) (hostParams f)
         emit (Host f xs)
         atom (ACon (MTyCon "()") unitConstructor) >>= finish . Return
         pure (er : xs)

@@ -7,6 +7,7 @@ import CodeGen.AbstractMachine.InstructionSet (Label, Program)
 import CodeGen.AbstractMachine.Link           (link)
 import CodeGen.RegisterMachine                (registerMachine)
 import CodeGen.RegisterMachine.Target         (Target)
+import Core.Module                            (Module (..))
 import Interpret.AbstractMachine              (runAbstractMachine)
 import Interpret.Anf                          (runAnf)
 import Interpret.Common                       (Value)
@@ -17,7 +18,7 @@ import Loader                                 (LoadedModule)
 import Pipeline                               (compileChecked)
 import Transform.Anf                          (NModule)
 import Transform.Monomorphise.Program         (monomorphiseProgram)
-import TypeSystem.CheckProgram                (checkProgram)
+import TypeSystem.CheckProgram                (CheckedModule (..), checkProgram)
 import TypeSystem.Types                       (MType)
 
 import Data.ByteString (ByteString)
@@ -35,10 +36,11 @@ runBoth :: [LoadedModule] -> Both
 runBoth mods = Both compiled
                     generated
                     (runCore <$> (checked >>= monomorphiseProgram))
-                    (runAnf <$> compiled)
+                    (runAnf <$> foreigns <*> compiled)
                     (runAbstractMachine <$> (generated >>= link))
                     (\t -> runRegisterMachine t <$> (generated >>= registerMachine t))
     where
     checked   = checkProgram mods
+    foreigns  = concatMap (getForeigns . cmTyped) <$> checked
     compiled  = checked >>= compileChecked
     generated = checked >>= codegen

@@ -6,7 +6,7 @@ module Pipeline ( compile
                 ) where
 
 import Core.Expression                (Expr, Term (..))
-import Core.Module                    (Module (..), entryPoint, startPoint, unitConstructor)
+import Core.Module                    (Module (..), TypeSig (..), entryPoint, startPoint, unitConstructor)
 import Link                           (link)
 import Loader                         (LoadedModule)
 import Transform.Anf                  (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..), anf)
@@ -35,8 +35,10 @@ compileProgram = checkProgram >=> compileChecked
 compileChecked :: [CheckedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
 compileChecked checked = do
     checkInstanceOrigins (map cmInterface checked)
-    withStart <$> (traverse compileOne checked >>= link)
+    withStart <$> (traverse compileOne checked >>= link foreigns)
     where
+    foreigns = S.fromList [ f | c <- checked, TypeSig f _ _ <- getForeigns (cmTyped c) ]
+
     compileOne c = monomorphiseChecked c >>= compileModule (nullaryFunctions (cmImported c))
 
 compileModule :: Set ByteString

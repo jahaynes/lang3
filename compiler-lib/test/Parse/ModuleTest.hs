@@ -129,6 +129,15 @@ tests = testGroup "Parse.Module"
             Left _  -> pure ()
             Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
+    , testCase "a foreign function has only a type" $
+        parsed "foreign put : String ->IO ()\nf = 1" $ \pm -> do
+            getForeigns pm @?= [TypeSig "put" [] (TyArr [TyCon "String"] (Effect (S.singleton "IO") mempty) (TyCon "Core.()"))]
+            getTypeSigs pm @?= []
+            getFunDefns pm @?= [Fun "f" (int 1)]
+
+    , testCase "and prints as it's written" $
+        printsAs "foreign put : (Int, Int) -> Int" ["foreign put : (Int, Int) -> Int"]
+
     , testCase "effects follow the arrow" $
         typeSigsAre "f : (a ->{e} b, a) ->{IO, e} b\ng : a ->{IO} b -> c\nh : a ->{} b"
             [ TypeSig "f" [] (TyArr [TyArr [TyVar "a"] (Effect mempty (S.singleton "e")) (TyVar "b"), TyVar "a"] (Effect (S.singleton "IO") (S.singleton "e")) (TyVar "b"))

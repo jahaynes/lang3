@@ -4,6 +4,7 @@ import Data.ByteString (ByteString)
 
 data Token = TImport
            | TExport
+           | TForeign
 
            | TClass
            | TInstance

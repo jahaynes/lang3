@@ -5,7 +5,6 @@ module Link ( link
 
 import Core.Expression  (Term (..), patternVars)
 import Core.Module      (entryPoint)
-import Core.Primitives  (primitiveFunctions)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (renderName)
 
@@ -16,11 +15,12 @@ import qualified Data.Set as S
 import           Data.String             (IsString, fromString)
 import           Data.String.Interpolate (iii)
 
-link :: (Eq t, Ord s, Show s, IsString s) => [NModule t s] -> Either s (NModule t s)
-link ms = do
+-- | Given the foreign functions, which the host defines.
+link :: (Eq t, Ord s, Show s, IsString s) => Set s -> [NModule t s] -> Either s (NModule t s)
+link foreigns ms = do
     funs <- linkBy funName [ fs | NModule fs <- ms ]
     let defined = S.fromList (map funName funs)
-        known   = defined <> S.fromList (map fst primitiveFunctions)
+        known   = defined <> foreigns
     case [ (f, r) | f <- funs, r <- S.toList (references f), r `S.notMember` known ] of
         (f, r) : _ -> Left $ fromString [iii|#{renderName r}, used by #{renderName (funName f)}, is not defined|]
         []

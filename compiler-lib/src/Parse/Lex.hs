@@ -50,6 +50,7 @@ parseToken = keyword
     keyword :: Parser LexState Token
     keyword = positioned TImport   (string "import"   <* notFollowedBy isAlphaNum)
           <|> positioned TExport   (string "export"   <* notFollowedBy isAlphaNum)
+          <|> positioned TForeign  (string "foreign"  <* notFollowedBy isAlphaNum)
           <|> positioned TClass    (string "class"    <* notFollowedBy isAlphaNum)
           <|> positioned TInstance (string "instance" <* notFollowedBy isAlphaNum)
           <|> positioned TLet      (string "let"      <* notFollowedBy isAlphaNum)
@@ -158,6 +159,7 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
 
         f TImport         = TAmbiguous
         f TExport         = TAmbiguous
+        f TForeign        = TAmbiguous
         f TClass          = TAmbiguous
         f TInstance       = TAmbiguous
         f TFatArr         = TAmbiguous

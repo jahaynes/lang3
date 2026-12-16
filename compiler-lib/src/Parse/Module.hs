@@ -1,6 +1,7 @@
 module Parse.Module ( parseClassDefn
                     , parseDataDefn
                     , parseDefns
+                    , parseForeign
                     , parseFunDefn
                     , parseHeader
                     , parseImports
@@ -24,6 +25,7 @@ import qualified Data.Vector as V
 import           Data.Vector     ((!?))
 
 data ModuleElement s = ModuleDataDefn (DataDefn s)
+                     | ModuleForeign (TypeSig s)
                      | ModuleTypeSig (TypeSig s)
                      | ModuleFunDefn (Fun (Expr () s) s)
                      | ModuleClass (ClassDefn s)
@@ -35,6 +37,7 @@ parseDefns = foldMap element . V.toList <$> many parseDefn
     where
     element = \case
         ModuleDataDefn dd    -> mempty { getDataDefns = [dd] }
+        ModuleForeign ts     -> mempty { getForeigns = [ts] }
         ModuleTypeSig ts     -> mempty { getTypeSigs = [ts] }
         ModuleFunDefn fd     -> mempty { getFunDefns = [fd] }
         ModuleClass cd       -> mempty { getClasses = [cd] }
@@ -70,6 +73,7 @@ parseHeader = do
 parseDefn :: Parser ParseState (ModuleElement ByteString)
 parseDefn = atLineStart $ (ModuleClass    <$> parseClassDefn)
                       <|> (uncurry ModuleInstance <$> parseInstanceDefn)
+                      <|> (ModuleForeign  <$> parseForeign)
                       <|> (ModuleDataDefn <$> parseDataDefn)
                       <|> (ModuleTypeSig  <$> parseTypeSig)
                       <|> (ModuleFunDefn  <$> parseFunDefn)
@@ -130,9 +134,15 @@ parseDataDefn = do
     -- () = (), in the prelude
     parseDefinedName = parseUpperStart <|> ("()" <$ parseUnit)
 
+parseForeign :: Parser ParseState (TypeSig ByteString)
+parseForeign = token TForeign *> notAtLineStart parseSignature
+
 parseTypeSig :: Parser ParseState (TypeSig ByteString)
-parseTypeSig = do
-    name <- atLineStart parseLowerStart
+parseTypeSig = atLineStart parseSignature
+
+parseSignature :: Parser ParseState (TypeSig ByteString)
+parseSignature = do
+    name <- parseLowerStart
     _    <- notAtLineStart (token TColon)
     TypeSig name <$> (parseContext <|> pure []) <*> parseType
 

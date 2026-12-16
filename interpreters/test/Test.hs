@@ -7,8 +7,9 @@ import Interpret.Both                 (Both (..), runBoth)
 import Interpret.Common               (Value, renderValue)
 import Interpret.Core                 (runCore)
 import Interpret.Eval                 (Eval, collect)
-import Core.Module                    (ModuleName (..))
-import Loader                         (LoadedModule (..), fromDisk, libraryDir, loadSource, loadWith)
+import Interpret.Host                 (implementations)
+import Core.Module                    (Module (..), ModuleName (..), TypeSig (..))
+import Loader                         (LoadedModule (..), fromDisk, libraryDir, loadPrelude, loadSource, loadWith)
 import Pipeline                       (compile, compileProgram)
 import Transform.Monomorphise.Module  (monomorphise)
 import TypeSystem.CheckProgram        (inferProgram)
@@ -16,6 +17,7 @@ import TypeSystem.InferModule         (inferModule)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.Map.Lazy as M
 import           Data.String.Interpolate (i)
 
 import Test.Tasty       (defaultMain, testGroup)
@@ -275,6 +277,21 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "of an Int is rejected" $
             rejected "main () = let u = putStrLn 1 in 0"
+        ]
+
+    , testGroup "foreign functions"
+
+        [ testCase "every one in the prelude is implemented" $ do
+            lib <- libraryDir
+            loadPrelude (fromDisk [lib]) >>= \case
+                Left err   -> assertFailure [i|load error: #{err}|]
+                Right core -> [ f | TypeSig f _ _ <- getForeigns (lmModule core), f `M.notMember` host ] @?= []
+
+        , testCase "can be declared, without an implementation, if they aren't called" $
+            runsTo "foreign beep : (Int, String, ()) ->IO ()\nmain = 3" "3"
+
+        , testCase "fail when called without one" $
+            failsCalling "Main.beep" "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0"
         ]
 
     , testGroup "()"
@@ -618,7 +635,7 @@ runsModulePrinting mods output expected = do
     machine "register machine, x86-64" (bothRegisterMachine both x86_64)
     machine "register machine, 3 regs" (bothRegisterMachine both (smallTarget 3))
     check "core, whole program" (inferModule md >>= monomorphise >>= pure . runCore)
-    check "anf, whole program"  (runAnf <$> compile md)
+    check "anf, whole program"  (runAnf (getForeigns md) <$> compile md)
     where
     md   = foldMap lmModule mods
     both = runBoth mods
@@ -635,6 +652,24 @@ runsModulePrinting mods output expected = do
         Right run -> case collect run of
             (_, Left err)       -> assertFailure [i|#{stage}: #{err}|]
             (printed, Right v)  -> (stage, printed, render v) @?= (stage, output, expected)
+
+host :: M.Map ByteString ([Value ByteString] -> Eval ByteString (Value ByteString))
+host = implementations
+
+failsCalling :: ByteString -> ByteString -> Assertion
+failsCalling f src =
+    loadSource [] src >>= \case
+        Left err   -> assertFailure [i|load error: #{err}|]
+        Right mods -> do
+            let both = runBoth mods
+            fails (bothCore both)
+            fails (bothAnf both)
+            fails (bothAbstractMachine both)
+            fails (bothRegisterMachine both x86_64)
+    where
+    fails :: Either ByteString (Eval ByteString a) -> Assertion
+    fails run = either Left (either Left (const (Right ())) . snd . collect) run
+                    @?= Left [i|foreign function #{f} has no implementation in the interpreters|]
 
 rejected :: ByteString -> Assertion
 rejected src = loadSource [] src >>= rejectedLoaded

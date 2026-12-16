@@ -22,7 +22,7 @@ runCore md = do
 
 evalCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Env s)
 evalCore md =
-    bindRec hostEnv [ (n, \g -> eval arities g e) | Fun n e <- getFunDefns md ]
+    bindRec (hostEnv (getForeigns md)) [ (n, \g -> eval arities g e) | Fun n e <- getFunDefns md ]
     where
     arities = M.fromList [ (c, length ts)
                          | DataDefn _ _ cs <- getDataDefns md

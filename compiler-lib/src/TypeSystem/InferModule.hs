@@ -7,7 +7,6 @@ module TypeSystem.InferModule ( Imported (..)
 import Core.Expression             (Expr, operatorFunction)
 import Core.FreeVars               (freeVars)
 import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), entryPoint)
-import Core.Primitives             (primitiveFunctions)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
 import Pretty.Expression           (opBS)
@@ -80,7 +79,9 @@ inferModuleWith imported md = do
 
     mapM_ (checkFieldKinds tyArities) dataDefns
 
-    ctorEnv <- foldM dataDefnToType (importedEnv imported `M.union` primitiveEnv) dataDefns
+    foreignEnv <- M.fromList <$> traverse (checkForeign tyArities) (getForeigns md)
+
+    ctorEnv <- foldM dataDefnToType (importedEnv imported `M.union` foreignEnv) dataDefns
 
     let knownClasses = S.fromList [ c | ClassDefn _ c _ _ <- getClasses md ]
                        <> M.keysSet (ceClasses (importedClasses imported))
@@ -97,6 +98,7 @@ inferModuleWith imported md = do
     mapM_ (checkSuperInstances ce) (getInstances md)
 
     checkDuplicates $ [ n | Fun n _ <- funDefns ]
+                   <> [ n | TypeSig n _ _ <- getForeigns md ]
                    <> [ c | DataDefn _ _ cs <- dataDefns, DCon c _ <- cs ]
                    <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
 
@@ -144,8 +146,17 @@ inferModuleWith imported md = do
 
     typedMd <$ checkRecursion ce env typedMd
 
-primitiveEnv :: (IsString s, Ord s) => Env s
-primitiveEnv = M.fromList [ (n, Forall [] [] t) | (n, t) <- primitiveFunctions ]
+-- | A foreign function's type is only over what every host can represent.
+checkForeign :: (IsString s, Ord s, Show s) => Map s Int -> TypeSig s -> Either s (s, Polytype s)
+checkForeign tyArities (TypeSig n ctx t) = do
+    checkKinds tyArities [iii|the type of foreign function #{renderName n}|] t
+    case t of
+        TyArr ps e r | null ctx, S.null (effectVars e), all (`elem` [typeInt, typeString, typeUnit]) (r : ps) ->
+            pure (n, Forall [] [] t)
+        _ -> failS [iii|
+                 foreign function #{renderName n} must be a function from Int, String
+                 and () to one of them, but has type #{renderQualType ctx t}
+             |]
 
 -- | The entry point is the program's exit code, or a function of () that
 -- returns it, which can do IO.

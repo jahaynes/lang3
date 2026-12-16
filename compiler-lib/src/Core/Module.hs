@@ -37,6 +37,8 @@ import           Data.String.Interpolate (i)
 
 data Module a s =
     Module { getDataDefns :: ![DataDefn s]
+           , getForeigns  :: ![TypeSig s]
+             -- ^ functions the host implements, which have only a type here
            , getTypeSigs  :: ![TypeSig s]
            , getFunDefns  :: ![Fun a s]
            , getClasses   :: ![ClassDefn s]
@@ -46,11 +48,11 @@ data Module a s =
            } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Module a s) where
-    Module dds tss fds cls ins ctx <> Module dds' tss' fds' cls' ins' ctx' =
-        Module (dds <> dds') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx')
+    Module dds fos tss fds cls ins ctx <> Module dds' fos' tss' fds' cls' ins' ctx' =
+        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx')
 
 instance Ord s => Monoid (Module a s) where
-    mempty = Module [] [] [] [] [] mempty
+    mempty = Module [] [] [] [] [] [] mempty
 
 -- | A class: its superclasses, its name, its type variable, and its
 -- methods' types.

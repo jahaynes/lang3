@@ -3,7 +3,7 @@ module CodeGen.RegisterMachine.Pretty ( renderProgram
 
 import CodeGen.AbstractMachine.InstructionSet (Label)
 import CodeGen.AbstractMachine.Pretty         (renderLabel)
-import CodeGen.PortableHostInterface          (hostName)
+import CodeGen.PortableHostInterface          (HostFunction (..))
 import CodeGen.RegisterMachine.InstructionSet
 
 import Data.List               (intercalate)
@@ -32,7 +32,7 @@ instr reg = \case
     Alloc d n          -> [i|alloc #{reg d} #{n}|]
     WriteHeap d o s    -> [i|write #{reg d}[#{o}] #{reg s}|]
     ReadHeap d s o     -> [i|read #{reg d} #{reg s}[#{o}]|]
-    Host f us cs       -> [i|host #{hostName f :: String} #{regs reg us}#{clobbers reg cs}|]
+    Host f us cs       -> [i|host #{hostName f} #{regs reg us}#{clobbers reg cs}|]
     ArgOut k s         -> [i|argout #{k} #{reg s}|]
     ArgIn d k          -> [i|argin #{reg d} #{k}|]
     Spill k s          -> [i|spill slot#{k} #{reg s}|]

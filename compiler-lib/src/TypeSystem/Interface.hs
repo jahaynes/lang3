@@ -9,7 +9,7 @@ module TypeSystem.Interface ( Interface (..)
 
 import Core.Expression             (Expr, lambdaParams)
 import Core.FreeVars               (freeVars)
-import Core.Module                 (Fun (..), Module (..), ModuleName, renderModuleName)
+import Core.Module                 (Fun (..), Module (..), ModuleName, TypeSig (..), renderModuleName)
 import Rename                      (Exports (..), canonicalExports)
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), classEnvOf, methodScheme)
@@ -99,8 +99,11 @@ interfaceOf name exports deps md = do
                              , m `S.member` funsOut
                              , let Forall _ ps t = methodScheme c ci mt ]
 
+        foreigns = M.fromList [ (n, canonical [] t) | TypeSig n _ t <- getForeigns md, n `S.member` funsOut ]
+
         funs = M.fromList [ (n, canonical (context n) (typeOf e)) | Fun n e <- getFunDefns md, n `S.member` funsOut ]
                `M.union` methods
+               `M.union` foreigns
 
         ctors' = M.map (\(Forall _ _ t) -> canonical [] t) ctors
 

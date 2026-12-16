@@ -27,10 +27,11 @@ newtype Ctx =
 emitAssembly :: Program Reg -> Either ByteString BL.ByteString
 emitAssembly prog = do
     funs <- traverse (function ctx) (M.elems (programFunctions prog))
+    host <- linuxX86_64 (nub [ f | Host f _ _ <- concatMap blockBody blocks ])
     pure . toLazyByteString $ mconcat
         [ ".intel_syntax noprefix\n"
         , ".text\n"
-        , runtime linuxX86_64 (sym (programEntry prog))
+        , runtime host (sym (programEntry prog))
         , mconcat funs
         , ".section .rodata\n"
         , mconcat (zipWith (\ix -> stringData [i|l3_str_#{ix :: Int}|]) [0 ..] (programStrings prog))
@@ -43,8 +44,9 @@ emitAssembly prog = do
         , "l3_args: .zero ", intDec (8 * max 1 (argArea prog)), "\n"
         ]
     where
-    traps = nub [ msg | f <- M.elems (programFunctions prog), Block _ _ (Trap msg) <- funBlocks f ]
-    ctx   = Ctx (M.fromList (zip traps [0 ..]))
+    blocks = concatMap funBlocks (M.elems (programFunctions prog))
+    traps  = nub [ msg | Block _ _ (Trap msg) <- blocks ]
+    ctx    = Ctx (M.fromList (zip traps [0 ..]))
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
 function ctx (Function lbl bs slots) = do
@@ -92,7 +94,7 @@ instr = \case
         ]
     WriteHeap d o s      -> pure (op2 "mov" (field d o) (reg s))
     ReadHeap d s o       -> pure (op2 "mov" (reg d) (field s o))
-    Host f _ _           -> pure (ins [i|call #{hostSymbol f :: Builder}|])
+    Host f _ _           -> pure (ins [i|call #{hostSymbol f}|])
     ArgOut k s           -> pure (op2 "mov" (arg k) (reg s))
     ArgIn d k            -> pure (op2 "mov" (reg d) (arg k))
     Spill k s            -> pure (op2 "mov" (slot k) (reg s))

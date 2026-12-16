@@ -2,7 +2,7 @@ module Interpret.Anf ( runAnf
                      ) where
 
 import Core.Expression  (Term (..))
-import Core.Module      (startPoint)
+import Core.Module      (TypeSig, startPoint)
 import Interpret.Common
 import Interpret.Host   (hostEnv)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
@@ -16,15 +16,18 @@ import           Data.List               (intercalate)
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
-runAnf :: (Ord s, IsString s, Show s) => NModule t s -> Eval s (Value s)
-runAnf (NModule fs) =
-    case M.lookup startPoint funs of
+runAnf :: (Ord s, IsString s, Show s) => [TypeSig s] -> NModule t s -> Eval s (Value s)
+runAnf foreigns (NModule fs) =
+    case M.lookup startPoint (defined funs) of
         Nothing -> failWith "no start"
         Just f  -> call funs f M.empty []
     where
-    funs = M.fromList [ (n, f) | f@(NFun n _ _ _ _) <- fs ]
+    funs = Funs (M.fromList [ (n, f) | f@(NFun n _ _ _ _) <- fs ]) (hostEnv foreigns)
 
-type Funs t s = Map s (NFun t s)
+data Funs t s =
+    Funs { defined :: !(Map s (NFun t s))
+         , hosted  :: !(Env s)
+         }
 
 call :: (Ord s, IsString s, Show s)
      => Funs t s -> NFun t s -> Env s -> [Value s] -> Eval s (Value s)
@@ -77,7 +80,7 @@ evalC funs env = \case
         applyExact f' xs'
 
     CMkClo _ captures f ->
-        case M.lookup f funs of
+        case M.lookup f (defined funs) of
             Nothing  -> failWith [i|mkclo of unknown function #{renderName f}|]
             Just fun -> do
                 captured <- traverse (lookupVar env) captures
@@ -99,7 +102,7 @@ evalC funs env = \case
     where
     global f
         | M.member f env = Nothing
-        | otherwise      = M.lookup f funs
+        | otherwise      = M.lookup f (defined funs)
 
 atom :: (Ord s, IsString s, Show s)
      => Funs t s -> Env s -> Atom t s -> Eval s (Value s)
@@ -118,13 +121,13 @@ term funs env = \case
 
     Var _ v
         | Just x <- M.lookup v env -> pure x
-        | Just fun@(NFun _ _ fvs ps _) <- M.lookup v funs ->
+        | Just fun@(NFun _ _ fvs ps _) <- M.lookup v (defined funs) ->
             case () of
                 _ | not (S.null fvs) ->
                       failWith [i|closure code #{renderName v} referenced without mkclo|]
                   | null ps   -> call funs fun M.empty []
                   | otherwise -> pure (closure funs fun M.empty)
-        | Just x <- M.lookup v hostEnv -> pure x
+        | Just x <- M.lookup v (hosted funs) -> pure x
         | otherwise ->
             failWith [i|unbound variable #{renderName v}|]
 

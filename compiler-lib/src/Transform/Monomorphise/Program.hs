@@ -19,6 +19,7 @@ monomorphiseProgram checked = do
     monos <- traverse monomorphiseChecked checked
     funs  <- linkSpecialisations (map getFunDefns monos)
     pure mempty { getDataDefns = concatMap getDataDefns monos
+                , getForeigns  = concatMap getForeigns monos
                 , getTypeSigs  = concatMap getTypeSigs monos
                 , getFunDefns  = funs }
 

@@ -1,33 +1,42 @@
 module CodeGen.PortableHostInterface ( HostFunction (..)
-                                     , hostArity
-                                     , hostFunctions
-                                     , hostGlobal
-                                     , hostName
+                                     , HostType (..)
+                                     , hostFunction
                                      , hostSymbol
                                      ) where
 
-import Data.String (IsString (..))
+import Core.Module      (TypeSig (..))
+import TypeSystem.Types (Type (..), renderName, renderType, typeInt, typeString, typeUnit)
 
--- | What a program can ask of whatever runs it. The machines only name
--- these; each target, and each interpreter, implements them its own way.
-data HostFunction = PutStrLn
-    deriving (Bounded, Enum, Eq, Ord, Show)
+import           Data.ByteString         (ByteString)
+import qualified Data.ByteString.Char8 as C8
+import           Data.String.Interpolate (i)
 
-hostFunctions :: [HostFunction]
-hostFunctions = [minBound .. maxBound]
+-- | What a program can ask of whatever runs it, from its foreign
+-- declarations. The machines only name these; each target, and each
+-- interpreter, implements them its own way.
+data HostFunction =
+    HostFunction { hostName   :: !ByteString
+                 , hostParams :: ![HostType]
+                 } deriving (Eq, Ord, Show)
 
-hostName :: IsString s => HostFunction -> s
-hostName = \case
-    PutStrLn -> "putStrLn"
+data HostType
+    = HostInt
+    | HostString
+    | HostUnit
+        deriving (Eq, Ord, Show)
 
-hostArity :: HostFunction -> Int
-hostArity = \case
-    PutStrLn -> 1
+-- TODO results other than ()
+hostFunction :: TypeSig ByteString -> Either ByteString HostFunction
+hostFunction (TypeSig n _ t) =
+    case t of
+        TyArr ps _ r | r == typeUnit -> HostFunction n <$> traverse hostType ps
+        _ -> Left [i|foreign function #{renderName n} can only return () for now, but has type #{renderType t}|]
+    where
+    hostType :: Type ByteString -> Either ByteString HostType
+    hostType p = maybe (Left [i|foreign function #{renderName n} can't take a #{renderType p}|]) Right $
+        lookup p [(typeInt, HostInt), (typeString, HostString), (typeUnit, HostUnit)]
 
--- | The prelude function it implements: see 'Core.Primitives'.
-hostGlobal :: IsString s => HostFunction -> s
-hostGlobal f = fromString ("Core." <> hostName f)
-
--- | What native code links against.
-hostSymbol :: IsString s => HostFunction -> s
-hostSymbol f = fromString ("l3_host_" <> hostName f)
+-- | What native code links against: l3_host_Data_List_f for Data.List.f.
+-- Names have no underscores of their own, so no two share a symbol.
+hostSymbol :: HostFunction -> ByteString
+hostSymbol f = "l3_host_" <> C8.map (\c -> if c == '.' then '_' else c) (hostName f)

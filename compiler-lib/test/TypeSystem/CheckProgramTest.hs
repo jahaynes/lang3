@@ -60,6 +60,32 @@ tests = testGroup "CheckProgram"
                 ifaceArities iface @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
         ]
 
+    , testGroup "foreign functions"
+
+        [ testCase "are exported, with their declared types" $
+            ifaceOf [("A", "export f\nforeign f : Int ->IO ()\nforeign g : Int ->IO ()")] "A" >>= \iface ->
+                fmap render (ifaceFunctions iface) @?= M.fromList [("A.f", "Int ->{IO} ()")]
+
+        , testCase "are called from another module like any other" $
+            agrees [("A", "foreign f : Int ->IO ()")] "import A\nmain () = let u = f 1 in 0"
+
+        , testCase "can't be private and used from another module" $
+            load [("A", "export g\nforeign f : Int ->IO ()\ng = 1")] "import A\nmain () = let u = f 1 in 0" >>= \case
+                Left _  -> pure ()
+                Right _ -> assertFailure "expected an error"
+
+        , testCase "can't be defined too" $
+            failsWith [] "foreign f : Int -> Int\nf x = x\nmain = 1" "duplicate definition of f"
+
+        , testCase "can't be polymorphic" $
+            failsWith [] "foreign f : a -> Int\nmain = 1" "foreign function f must be a function from Int, String and ()"
+
+        , testCase "can't be effect-polymorphic, over data, or a plain value" $ do
+            failsWith [] "foreign f : Int ->e Int\nmain = 1"  "foreign function f must be"
+            failsWith [] "foreign f : Bool -> Int\nmain = 1" "foreign function f must be"
+            failsWith [] "foreign f : Int\nmain = 1"         "foreign function f must be"
+        ]
+
     , testGroup "an interface's hash"
 
         [ testCase "doesn't change with a body that keeps its type" $

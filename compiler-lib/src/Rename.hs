@@ -8,7 +8,6 @@ module Rename ( Exports (..)
 import Core.Expression  (Expr (..), Term (..), operatorFunction, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), InstanceDefn (..), Module (..), ModuleName (..),
                          TypeSig (..), instanceFunName, preludeName, qualify, qualifyFunction, renderModuleName)
-import Core.Primitives  (primitiveNames)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
 
 import           Data.ByteString         (ByteString)
@@ -43,7 +42,7 @@ exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =
     Exports { exFunctions    = S.fromList ([ f | Fun f _ <- getFunDefns md, f `S.notMember` instanceFuns ]
                                            <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
-                                           <> primFuns)
+                                           <> [ f | TypeSig f _ _ <- getForeigns md ])
             , exConstructors = S.fromList [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
             , exTypes        = S.fromList ([ t | DataDefn t _ _ <- getDataDefns md ]
                                            <> [ c | ClassDefn _ c _ _ <- getClasses md ] <> prims)
@@ -51,8 +50,8 @@ exportsOf self md =
     where
     instanceFuns = S.fromList [ f | InstanceDefn _ _ _ ms <- getInstances md, (_, f) <- ms ]
 
-    (prims, primFuns) | self == preludeName = (primitiveTypes, primitiveNames)
-                      | otherwise           = ([], [])
+    prims | self == preludeName = primitiveTypes
+          | otherwise           = []
 
 data Namespace = Functions | Constructors | Types
 
@@ -92,12 +91,14 @@ renameModule self imports exportList md = do
     visible <- maybe (pure own) (restrictExports md own) exportList
     dds     <- traverse dataDefn (getDataDefns md)
     sigs    <- traverse typeSig  (getTypeSigs md)
+    fos     <- traverse typeSig  (getForeigns md)
     classes <- traverse classDefn (getClasses md)
     insts   <- traverse instanceDefn (getInstances md)
     let instanceFuns = M.fromList [ (f, f') | (InstanceDefn _ _ _ ms, ms') <- zip (getInstances md) insts
                                             , ((_, f), (_, f')) <- zip ms (instanceMethods ms') ]
     funs    <- traverse (fun instanceFuns) (getFunDefns md)
     pure (visible, md { getDataDefns = dds
+                      , getForeigns  = fos
                       , getTypeSigs  = sigs
                       , getFunDefns  = funs
                       , getClasses   = classes
