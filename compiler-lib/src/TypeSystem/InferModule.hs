@@ -93,6 +93,8 @@ inferModuleWith imported md = do
     let ownTypes = S.fromList [ t | DataDefn t _ _ <- dataDefns ]
         classesOnly = ClassEnv classes mempty <> importedClasses imported
 
+    mapM_ (checkClassArity classesOnly) (M.toList classes)
+
     ce <- foldM (checkInstance tyArities (M.keysSet classes) ownTypes) classesOnly (getInstances md)
 
     mapM_ (checkSuperInstances ce) (getInstances md)
@@ -205,6 +207,25 @@ checkSuperclassCycles classes =
             the superclasses of #{intercalate ", " (map renderName (S.toList grp))} form a cycle
         |]
 
+checkClassArity :: (IsString s, Ord s, Show s) => ClassEnv s -> (s, ClassInfo s) -> Either s ()
+checkClassArity ce (c, ci) = do
+    forM_ (M.toList (ciMethods ci)) $ \(m, t) ->
+        checkArgumentCounts ce [iii|the type of method #{renderName m}|] t (Pred c (TyVar (ciVar ci)))
+    forM_ (ciSupers ci) $ \s ->
+        unless (classArity ce s == classArity ce c) $ failS [iii|
+            class #{renderName c} is of types taking #{classArity ce c} argument(s), but its
+            superclass #{renderName s} is of types taking #{classArity ce s}
+        |]
+
+checkArgumentCounts :: (IsString s, Ord s, Show s) => ClassEnv s -> String -> Type s -> Pred s -> Either s ()
+checkArgumentCounts ce context t (Pred c ct) =
+    case [ n | TyVar v <- [ct], n <- argumentCounts v t, n /= classArity ce c ] of
+        []    -> pure ()
+        n : _ -> failS [iii|
+            #{renderType ct} takes #{classArity ce c} argument(s) in class #{renderName c}, but is
+            given #{n} in #{context}
+        |]
+
 -- | An instance needs an instance of each of its class's superclasses at
 -- its head, whose context follows from its own.
 checkSuperInstances :: (IsString s, Ord s, Show s) => ClassEnv s -> InstanceDefn s -> Either s ()
@@ -225,7 +246,8 @@ checkSuperInstances ce (InstanceDefn ctx c t _) =
     described = renderPred (Pred c t)
 
 -- | Check an instance and add it to the instances. Its head is a type
--- constructor applied to distinct type variables, its context only
+-- constructor applied to distinct type variables, leaving as many arguments
+-- as its class's type variable takes: Functor List. Its context only
 -- constrains those, and it defines each of its class's methods once. It
 -- can only be defined in its class's module or its type's (it can't be an
 -- orphan), so with imports acyclic, a duplicate is always either in this
@@ -248,7 +270,13 @@ checkInstance tyArities ownClasses ownTypes ce (InstanceDefn ctx c t ms) = do
                  applied to distinct type variables
              |]
 
-    checkKinds tyArities [iii|instance #{described}|] t
+    case (classArity ce c, M.lookup k tyArities) of
+        (n, Just total) | n > 0 ->
+            unless (total - length vs == n) $ failS [iii|
+                class #{renderName c} is of types taking #{n} argument(s), but #{renderType t} takes
+                #{max 0 (total - length vs)}, in instance #{described}
+            |]
+        _ -> checkKinds tyArities [iii|instance #{described}|] t
 
     forM_ ctx $ \p@(Pred c' ct) -> do
         unless (c' `M.member` ceClasses ce) $
@@ -372,6 +400,7 @@ checkTypeSigs tyArities ce defined = foldM add mempty
                              the type signature for #{renderName n} can only constrain
                              type variables of its type, not #{renderPred p}
                          |]
+                checkArgumentCounts ce [iii|the type signature for #{renderName n}|] t p
             pure (M.insert n (Forall (typeVarsInOrder t) (nubOrd ctx) t) acc)
 
 checkFieldKinds :: (IsString s, Ord s, Show s) => Map s Int -> DataDefn s -> Either s ()

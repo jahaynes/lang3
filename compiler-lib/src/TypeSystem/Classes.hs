@@ -1,6 +1,8 @@
 module TypeSystem.Classes ( ClassEnv (..)
                           , ClassInfo (..)
                           , InstanceInfo (..)
+                          , argumentCounts
+                          , classArity
                           , classEnvOf
                           , findMethod
                           , methodScheme
@@ -23,7 +25,7 @@ import TypeSystem.Types            (Polytype (..), Pred (..), Type (..), layoutT
 import           Data.Containers.ListUtils (nubOrd)
 import           Data.Map.Strict           (Map)
 import qualified Data.Map.Strict as M
-import           Data.Maybe                (listToMaybe)
+import           Data.Maybe                (fromMaybe, listToMaybe)
 import           Data.String               (IsString, fromString)
 import           Data.String.Interpolate   (iii)
 
@@ -63,6 +65,20 @@ classEnvOf md =
              (M.fromList [ ((c, k), InstanceInfo [ v | TyVar v <- args ] ctx (M.fromList ms))
                          | InstanceDefn ctx c t ms <- getInstances md
                          , Just (k, args) <- [splitTyCon t] ])
+
+classArity :: Ord s => ClassEnv s -> s -> Int
+classArity ce c = fromMaybe 0 $ do
+    ci <- M.lookup c (ceClasses ce)
+    listToMaybe (concatMap (argumentCounts (ciVar ci)) (M.elems (ciMethods ci)) <> map (classArity ce) (ciSupers ci))
+
+argumentCounts :: Eq s => s -> Type s -> [Int]
+argumentCounts v = go 0
+    where
+    go n = \case
+        TyVar u      -> [ n | u == v ]
+        TyCon _      -> []
+        TyArr ps _ r -> concatMap (go 0) (ps <> [r])
+        TyApp f x    -> go (n + 1) f <> go 0 x
 
 methodScheme :: Ord s => s -> ClassInfo s -> Type s -> Polytype s
 methodScheme c ci t = Forall (typeVarsInOrder t) [Pred c (TyVar (ciVar ci))] t

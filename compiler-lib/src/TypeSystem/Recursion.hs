@@ -9,7 +9,7 @@ import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo 
 import TypeSystem.Common           (Subst (..), matchInstantiation)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.InferExpression  (Env)
-import TypeSystem.Types            (Polytype (..), Pred (..), Type (..), renderName, renderType)
+import TypeSystem.Types            (Polytype (..), Pred (..), Type (..), renderName, renderType, splitTyCon)
 
 import           Data.Functor.Const      (Const (..))
 import qualified Data.Map.Strict as M
@@ -35,7 +35,8 @@ data Call s =
 -- variables instantiated by the head's arguments there. A definition only
 -- reaches another module's instances through the constraints on its own
 -- type variables, so a cycle through one, back into this module, shows up
--- here as a constraint reduced through it.
+-- here as a constraint reduced through it. A method's type variables other
+-- than its class's are instantiated by the use itself.
 checkRecursion :: (IsString s, Ord s, Show s) => ClassEnv s -> Env s -> Module (Expr (Type s) s) s -> Either s ()
 checkRecursion ce env md = do
 
@@ -63,7 +64,15 @@ checkRecursion ce env md = do
         case (findMethod ce x, M.lookup x env) of
             (Just (c, ci, mt), _) -> do
                 is <- matchInstantiation (freeInType mt) mt t
-                viaInstances [Pred c (M.findWithDefault (TyVar (ciVar ci)) (ciVar ci) is)]
+                let arg    = M.findWithDefault (TyVar (ciVar ci)) (ciVar ci) is
+                    direct = [ Call f (M.elems (M.delete (ciVar ci) is)) $ \caller -> [iii|
+                                   #{describeFun caller} calls #{renderName x} at type
+                                   #{renderType t}, which is larger than its own
+                               |]
+                             | Just (k, _) <- [splitTyCon arg]
+                             , Just ii     <- [M.lookup (c, k) (ceInstances ce)]
+                             , Just f      <- [M.lookup x (iiMethods ii)] ]
+                (direct <>) <$> viaInstances [Pred c arg]
             (_, Just (Forall vs ps gt)) -> do
                 is <- matchInstantiation (S.fromList vs) gt t
                 let ownType = maybe gt typeOf (M.lookup x funs)

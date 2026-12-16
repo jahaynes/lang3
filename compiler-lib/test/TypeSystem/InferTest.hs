@@ -307,6 +307,54 @@ tests = testGroup "Infer"
             compiles (classC <> nested "        N x -> c x")
         ]
 
+    , testGroup "classes of type constructors"
+
+        [ testCase "a method infers its class's constraint" $
+            contextIs (functor <> "f x = fmap (\\n. n + 1) x\nmain = 1") "Main.f" ["Main.Functor a0"]
+
+        , testCase "a constructor can be given some of its arguments" $
+            compiles (functor <> "Either a b = Left a | Right b\ninstance Functor (Either a)\n    fmap g x = case x of\n        Left l -> Left l\n        Right r -> Right (g r)\nmain = 1")
+
+        , testCase "an instance must leave as many as the class takes" $ do
+            rejectsWith (functor <> "instance Functor Int\n    fmap g x = x\nmain = 1")
+                "class Functor is of types taking 1 argument(s), but Int takes 0, in instance Functor Int"
+            rejectsWith (functor <> "instance Functor (List a)\n    fmap g x = x\nmain = 1")
+                "class Functor is of types taking 1 argument(s), but List a takes 0"
+            rejectsWith (functor <> "Pair a b = Pair a b\ninstance Functor Pair\n    fmap g x = x\nmain = 1")
+                "class Functor is of types taking 1 argument(s), but Pair takes 2"
+
+        , testCase "a class of types can't have one that takes arguments" $
+            rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq List\n    equals x y = True\nmain = 1"
+                "type List takes 1 argument(s), but is given 0 in instance Eq List"
+
+        , testCase "a class's variable always takes the same number" $
+            rejectsWith "class A f\n    a : f b -> f\nmain = 1"
+                "in the type of method a"
+
+        , testCase "a superclass's takes as many" $
+            rejectsWith "class Eq f => A f\n    a : f b -> Int\nmain = 1"
+                "class A is of types taking 1 argument(s), but its superclass Eq is of types taking 0"
+
+        , testCase "a class with no methods takes what its superclass does" $
+            compiles (functor <> "class Functor f => A f\ninstance A List\nmain = 1")
+
+        , testCase "a signature gives a constrained variable as many" $
+            rejectsWith (functor <> "f : Functor a => a -> Int\nf x = 1\nmain = 1")
+                "a takes 1 argument(s) in class Functor, but is given 0 in the type signature for f"
+
+        , testCase "a missing instance is reported" $
+            rejectsWith (functor <> "Box a = Box a\nmain = case fmap (\\x. x) (Box 1) of\n    Box n -> n") "Functor Box"
+
+        , testCase "a method that does its function's effects is pure with a pure one" $ do
+            let sized = functor <> "size xs = case xs of\n    Nil -> 0\n    Cons _ _ -> 1\n"
+            compiles    (sized <> "f : List Int -> List Int\nf xs = fmap (\\x. x + 1) xs\nmain = 1")
+            rejectsWith (sized <> "f : List String -> List ()\nf xs = fmap putStrLn xs\nmain = 1") "effect IO"
+
+        , testCase "polymorphic recursion in a method's own type variables is rejected" $
+            rejectsWith (functor <> "Nested a = Done | N a (Nested (List a))\ninstance Functor Nested\n    fmap g x = case x of\n        Done -> Done\n        N y rest -> N (g y) (fmap (\\ys. fmap g ys) rest)\nmain = 1")
+                "instance Functor Nested calls fmap at type"
+        ]
+
     , testGroup "superclasses"
 
         [ testCase "a superclass's method can be used with only the subclass's constraint" $
@@ -445,6 +493,17 @@ classLe = C8.unlines
     ]
 
 -- | A class C with instances for Int and List.
+functor :: ByteString
+functor = C8.unlines
+    [ "List a = Nil | Cons a (List a)"
+    , "class Functor f"
+    , "    fmap : (a ->e b, f a) ->e f b"
+    , "instance Functor List"
+    , "    fmap g xs = case xs of"
+    , "        Nil -> Nil"
+    , "        Cons y ys -> Cons (g y) (fmap g ys)"
+    ]
+
 classC :: ByteString
 classC = C8.unlines
     [ "List a = Nil | Cons a (List a)"
