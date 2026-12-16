@@ -205,6 +205,31 @@ main = defaultMain $ testGroup "interpreters"
             runsTo (put <> "const x y = x\nmain : () ->{IO} Int\nmain = const (\\(). put 6) 1") "6"
         ]
 
+    , testGroup "blocks"
+
+        [ testCase "print in order" $
+            prints (C8.unlines
+                [ "main () ="
+                , "    putStrLn \"one\""
+                , "    let say s ="
+                , "        putStrLn s"
+                , "        putStrLn \"again\""
+                , "        7"
+                , "    let _ = say \"two\""
+                , "    let n = say \"three\""
+                , "    if n == 7"
+                , "        then"
+                , "            putStrLn \"seven\""
+                , "            putStrLn \"still seven\""
+                , "        else putStrLn \"no\""
+                , "    putStrLn \"end\""
+                , "    -1"
+                ]) ["one", "two", "again", "three", "again", "seven", "still seven", "end"] "-1"
+
+        , testCase "a result that isn't () can't be dropped" $
+            rejected "f x = x\nmain () =\n    f 1\n    0"
+        ]
+
     , testGroup "putStrLn"
 
         [ testCase "prints, in order" $

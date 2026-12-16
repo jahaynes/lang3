@@ -110,7 +110,7 @@ parseFunDefn :: Parser ParseState (Fun (Expr () ByteString) ByteString)
 parseFunDefn = do
     (name, params) <- parseNamed
     token TEq
-    expr <- parseExpr
+    expr <- parseBlock
     pure $ Fun name (parameters params expr)
 
 parseDataDefn :: Parser ParseState (DataDefn ByteString)

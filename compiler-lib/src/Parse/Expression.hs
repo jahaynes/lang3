@@ -1,4 +1,5 @@
-module Parse.Expression ( parseExpr
+module Parse.Expression ( parseBlock
+                        , parseExpr
                         , parseConName
                         , parseLowerStart
                         , parseNamed
@@ -20,6 +21,32 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.Foldable         (toList)
 import           Data.Functor ((<&>))
 import           Data.Vector           ((!?))
+
+data Line = Bare (Expr () ByteString)
+          | Binding (Expr () ByteString -> Expr () ByteString)
+
+parseBlock :: Parser ParseState (Expr () ByteString)
+parseBlock = parseLines1 parseLine >>= \(l, ls) -> block (l:ls)
+
+    where
+    block = \case
+        [Bare e]          -> pure e
+        Bare e       : ls -> andThen (PDataCon "Core.()" []) e <$> block ls
+        Binding bind : ls -> bind <$> block ls
+        []                -> Parser (const (Left "a block must end in an expression"))
+
+parseLine :: Parser ParseState Line
+parseLine = letLine <|> (Bare <$> parseExpr)
+
+    where
+    letLine = do
+        bind <- token TLet *> parseBinding
+        letIn bind <|> pure (Binding bind)
+
+    letIn bind = Bare . bind <$> (token TIn *> parseExpr)
+
+andThen :: Pattern ByteString -> Expr () ByteString -> Expr () ByteString -> Expr () ByteString
+andThen p e rest = Case () e [(p, rest)]
 
 parseExpr :: Parser ParseState (Expr () ByteString)
 parseExpr = parseBoolOr
@@ -51,10 +78,11 @@ parseComp = do
                  _      -> Nothing
 
 parseSum :: Parser ParseState (Expr () ByteString)
-parseSum = leftAssoc parseProduct $ parseSatisfy "sumOp" $ \case
-    TPlus  -> Just Plus
-    TMinus -> Just Minus
-    _      -> Nothing
+parseSum = leftAssoc parseProduct (plus <|> minus)
+
+    where
+    plus  = Plus  <$ token TPlus
+    minus = Minus <$ satisfying (not . startsBlockLine) <* token TMinus
 
 parseProduct :: Parser ParseState (Expr () ByteString)
 parseProduct = leftAssoc parseApply $ parseSatisfy "mulOp" $ \case
@@ -91,7 +119,7 @@ parseCase = do
     where
     parseAlt = do
         p <- parsePattern
-        e <- token TArr *> parseExpr
+        e <- token TArr *> parseBlock
         pure (p, e)
 
 parsePattern :: Parser ParseState (Pattern ByteString)
@@ -126,24 +154,31 @@ parseNonApply = parseLet
             <|> parseParen
 
 parseLet :: Parser ParseState (Expr () ByteString)
-parseLet = do
-    (f,xs) <- token TLet *> parseNamed
-    e1     <- token TEq  *> parseExpr
-    e2     <- token TIn  *> parseExpr
-    pure $ Let [((), f, parameters xs e1)] e2
+parseLet = token TLet *> parseBinding <*> (token TIn *> parseExpr)
+
+parseBinding :: Parser ParseState (Expr () ByteString -> Expr () ByteString)
+parseBinding = discard <|> named
+
+    where
+    discard = andThen PWild <$> (token TWild *> token TEq *> parseBlock)
+
+    named = do
+        (f, xs) <- parseNamed
+        e       <- token TEq *> parseBlock
+        pure $ Let [((), f, parameters xs e)]
 
 parseIf :: Parser ParseState (Expr () ByteString)
 parseIf = do
     c <- token TIf   *> parseExpr
-    a <- token TThen *> parseExpr
-    b <- token TElse *> parseExpr
+    a <- token TThen *> parseBlock
+    b <- token TElse *> parseBlock
     pure $ Case () c [ (PDataCon "Core.True"  [], a)
                      , (PDataCon "Core.False" [], b) ]
 
 parseLambda :: Parser ParseState (Expr () ByteString)
 parseLambda = do
     (p, ps) <- token TLambda *> parseWhileColumns1 NotLeft parseParam
-    body    <- token TDot    *> parseExpr
+    body    <- token TDot    *> parseBlock
     pure $ parameters (p:ps) body
 
 data Param = Named ByteString
@@ -201,10 +236,8 @@ parseLiteral = Term <$> parseLitString
         isInt           _ = Nothing
 
         parseNegate :: Parser ParseState ()
-        parseNegate = parseSatisfy "negate" f
-            where
-            f TNegate = Just ()
-            f       _ = Nothing
+        parseNegate = token TNegate
+                  <|> (satisfying startsBlockLine *> (token TMinus <|> token TAmbiguous))
 
 parseVariable :: Parser ParseState (Expr () ByteString)
 parseVariable = Term . Var () <$> parseVarName
@@ -247,7 +280,7 @@ parseSatisfy :: ByteString
              -> Parser ParseState a
 parseSatisfy n p = Parser f
     where
-    f ps@(ParseState tokens pos _ _)
+    f ps@ParseState { ps_tokens = tokens, ps_pos = pos }
 
         | pos == length tokens =
             Left $ "no more tokens for " <> n

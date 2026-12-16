@@ -60,6 +60,7 @@ lexAndParseWith p source = do
                                       , ps_pos        = 0
                                       , ps_positions  = positions
                                       , ps_lineStarts = lineStarts
+                                      , ps_blocks     = mempty
                                       }
     pure (tokens, pr)
 

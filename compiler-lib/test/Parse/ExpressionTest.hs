@@ -1,6 +1,7 @@
 module Parse.ExpressionTest (tests) where
 
 import Core.Expression
+import Core.Module (Fun (..), Module (..))
 import Parse.LexAndParse
 
 import           Data.ByteString         (ByteString)
@@ -181,7 +182,144 @@ tests = testGroup "Parse.Expression"
             rejects "\\M.x. 1"
             rejects "let M.x = 1 in 2"
         ]
+
+    , testGroup "arguments on their own lines"
+
+        [ testCase "stacked under each other" $
+            bodyIs ["    f 1", "      2", "      3"]
+                (App () (var "f") [int 1, int 2, int 3])
+
+        , testCase "further left than the first, but right of the function" $
+            bodyIs ["    f   1", "      2"]
+                (App () (var "f") [int 1, int 2])
+
+        , testCase "in the function's column, end the call" $
+            bodyIs ["    f 1", "    g 2"]
+                (thenDo (App () (var "f") [int 1]) (App () (var "g") [int 2]))
+        ]
+
+    , testGroup "blocks"
+
+        [ testCase "lines run in order, and the last is the result" $
+            bodyIs ["    f", "    g", "    0"]
+                (thenDo (var "f") (thenDo (var "g") (int 0)))
+
+        , testCase "can start on the definition's line" $
+            parsesBody "main = f\n       0" (thenDo (var "f") (int 0))
+
+        , testCase "a let is in scope for the lines below it" $
+            bodyIs ["    let x = 1", "    let f y = y", "    f x"]
+                (Let [((), "x", int 1)]
+                    (Let [((), "f", Lam () ["y"] (var "y"))]
+                        (App () (var "f") [var "x"])))
+
+        , testCase "let _ discards any result" $ do
+            bodyIs ["    let _ = f 1", "    0"]
+                (Case () (App () (var "f") [int 1]) [(PWild, int 0)])
+            parsesTo "let _ = f 1 in 0"
+                (Case () (App () (var "f") [int 1]) [(PWild, int 0)])
+
+        , testCase "let-in is an expression, on one line or two" $ do
+            let letIn = Let [((), "x", int 1)] (BinOp () Plus (var "x") (int 2))
+            bodyIs ["    let x = 1 in x + 2"] letIn
+            bodyIs ["    let x = 1", "    in x + 2"] letIn
+            bodyIs ["    let x = 1 in x + 2", "    0"] (thenDo letIn (int 0))
+
+        , testCase "can't end in a let" $ do
+            rejectsBody ["    let x = 1"]
+            rejectsBody ["    f", "    let x = 1"]
+            rejectsBody ["    let y =", "        let x = 1", "    y"]
+
+        , testCase "lines further left or right don't start a line" $ do
+            rejectsBody ["    f", "  g"]
+            rejectsBody ["    let x = 1", "      let y = 2", "    x"]
+
+        , testCase "a line further right continues the one above" $
+            bodyIs ["    f", "      x", "    0"]
+                (thenDo (App () (var "f") [var "x"]) (int 0))
+
+        , testCase "a line starting with an operator, then or else continues the one above" $
+            bodyIs ["    a", "    + b", "    == c"]
+                (BinOp () Equals (BinOp () Plus (var "a") (var "b")) (var "c"))
+                >> bodyIs ["    if a", "    then 1", "    else 2"] (ifThenElse (var "a") (int 1) (int 2))
+
+        , testCase "operators left of the block continue it" $
+            parsesBody "main = a\n     + b\n     - c"
+                (BinOp () Minus (BinOp () Plus (var "a") (var "b")) (var "c"))
+
+        , testCase "in a let, nested" $
+            bodyIs ["    let x =", "        let y = 1", "        f y", "        y", "    x"]
+                (Let [((), "x", Let [((), "y", int 1)] (thenDo (App () (var "f") [var "y"]) (var "y")))]
+                    (var "x"))
+
+        , testCase "in case branches" $
+            bodyIs ["    case a of", "        0 ->", "            f", "            1", "        _ -> g", "             2", "    3"]
+                (thenDo (Case () (var "a") [ (PLitInt 0, thenDo (var "f") (int 1))
+                                           , (PWild, thenDo (var "g") (int 2)) ])
+                    (int 3))
+
+        , testCase "in then and else" $
+            bodyIs ["    if a", "        then", "            f", "            1", "        else", "            g", "            2"]
+                (ifThenElse (var "a") (thenDo (var "f") (int 1)) (thenDo (var "g") (int 2)))
+
+        , testCase "in a lambda" $
+            bodyIs ["    each (\\x.", "        f x", "        g x) xs"]
+                (App () (var "each") [ Lam () ["x"] (thenDo (App () (var "f") [var "x"]) (App () (var "g") [var "x"]))
+                                     , var "xs" ])
+
+        , testCase "in an instance's method" $
+            case runModule "instance C Int\n    m x =\n        f x\n        0\n    n x = x" of
+                Left err -> assertFailure (C8.unpack err)
+                Right md -> [ e | Fun _ e <- getFunDefns md ] @?=
+                    [ Lam () ["x"] (thenDo (App () (var "f") [var "x"]) (int 0)), Lam () ["x"] (var "x") ]
+
+        , testCase "parse in linear time" $
+            bodyIs (replicate 200 "    let x = f 1" <> ["    x"])
+                (iterate (\e -> Let [((), "x", App () (var "f") [int 1])] e) (var "x") !! 200)
+        ]
+
+    , testGroup "a minus at the start of a line"
+
+        [ testCase "in the block's column is a negative literal, whatever is above it" $ do
+            bodyIs ["    f", "    -1"] (thenDo (var "f") (int (-1)))
+            bodyIs ["    5", "    -1"] (thenDo (int 5) (int (-1)))
+            bodyIs ["    f \"s\"", "    -1"] (thenDo (App () (var "f") [Term (LitString "s")]) (int (-1)))
+            bodyIs ["    f (x)", "    -1"] (thenDo (App () (var "f") [var "x"]) (int (-1)))
+            bodyIs ["    A", "    -1"] (thenDo (DataCon () "A" []) (int (-1)))
+            bodyIs ["    let x = f 1", "    -1"] (Let [((), "x", App () (var "f") [int 1])] (int (-1)))
+
+        , testCase "further right is a subtraction" $ do
+            bodyIs ["    5", "      - 1"] (BinOp () Minus (int 5) (int 1))
+            bodyIs ["    let x = f", "      -1", "    x"]
+                (Let [((), "x", BinOp () Minus (var "f") (int 1))] (var "x"))
+
+        , testCase "in an outer block's column, inside a block further left, is a subtraction" $
+            parsesBody "main = if a then 1 else\n  x\n       -1"
+                (ifThenElse (var "a") (int 1) (BinOp () Minus (var "x") (int 1)))
+
+        , testCase "in the block's column but not at the start of a line is a subtraction" $
+            parsesBody "main = a\n  * bb - c"
+                (BinOp () Minus (BinOp () Times (var "a") (var "bb")) (var "c"))
+        ]
     ]
+
+bodyIs :: [ByteString] -> Expr () ByteString -> Assertion
+bodyIs ls = parsesBody (C8.intercalate "\n" ("main =" : ls))
+
+parsesBody :: ByteString -> Expr () ByteString -> Assertion
+parsesBody src expected =
+    case runModule src of
+        Left err -> assertFailure $ "parse error: " <> C8.unpack err
+        Right md -> getFunDefns md @?= [Fun "main" expected]
+
+rejectsBody :: [ByteString] -> Assertion
+rejectsBody ls =
+    case runModule (C8.intercalate "\n" ("main =" : ls)) of
+        Left _   -> pure ()
+        Right md -> assertFailure [i|expected a parse error, got #{getFunDefns md}|]
+
+thenDo :: Expr () ByteString -> Expr () ByteString -> Expr () ByteString
+thenDo e rest = Case () e [(PDataCon "Core.()" [], rest)]
 
 rejects :: ByteString -> Assertion
 rejects src =

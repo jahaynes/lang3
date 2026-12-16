@@ -3,12 +3,16 @@ module Parse.Parser ( (<|>)
                     , ParseState (..)
                     , ColumnComparison (..)
                     , many
+                    , parseLines1
                     , parseWhileColumns1
+                    , satisfying
+                    , startsBlockLine
                     ) where
 
 import Parse.Token
 
 import           Data.ByteString       (ByteString)
+import           Data.Foldable         (toList)
 import           Data.IntSet           (IntSet)
 import qualified Data.IntSet as IS
 import           Data.Vector           (Vector, (!?))
@@ -71,6 +75,7 @@ data ParseState =
                , ps_pos        :: !Int
                , ps_positions  :: !(Vector Int)
                , ps_lineStarts :: !IntSet
+               , ps_blocks     :: !IntSet
                } deriving (Eq, Show)
 
 data ColumnComparison = MoreRight
@@ -83,38 +88,50 @@ getColumn ps = do
     prevLineStart <- IS.lookupLE tokenPos (ps_lineStarts ps)
     pure $ tokenPos - prevLineStart
 
--- TODO, if this passes, why are we not guaranteed a column?
-parseWithColumn :: Parser ParseState a -> Parser ParseState (Maybe Int, a)
-parseWithColumn p = Parser $ \ps ->
-    case runParser p ps of
-        Left l -> Left l
-        Right (ps', x) -> Right (ps', (getColumn ps, x))
+parseColumn :: Parser ParseState Int
+parseColumn = Parser $ \ps ->
+    case getColumn ps of
+        Nothing  -> Left "no more tokens for column"
+        Just col -> Right (ps, col)
 
-parseWhileColumns' :: ColumnComparison -> Parser ParseState a -> ParseState -> Either ByteString (ParseState, [a])
-parseWhileColumns' comparison p qs =
-    case runParser (parseWithColumn p) qs of
-        Left _                  -> Right (qs, [])
-        Right (ps', (mCol1, x)) -> Right (parseWhileColumns'' ps' mCol1 [x])
+satisfying :: (ParseState -> Bool) -> Parser ParseState ()
+satisfying p = Parser $ \ps ->
+    if p ps
+        then Right (ps, ())
+        else Left "Not in position"
+
+-- | Items placed relative to the first one's column.
+parseWhileColumns1 :: ColumnComparison -> Parser ParseState a -> Parser ParseState (a, [a])
+parseWhileColumns1 comparison p = do
+    col <- parseColumn
+    (,) <$> p <*> (toList <$> many (satisfying (any (inPlace col) . getColumn) *> p))
 
     where
-    parseWhileColumns'' ps    Nothing acc = (ps, reverse acc)
-    parseWhileColumns'' ps (Just col) acc =
-        case runParser (parseWithColumn p) ps of
-            Left _ -> (ps, reverse acc)
-            Right (ps', (mCol2, y)) ->
-                case mCol2 of
-                    -- impossible case?
-                    Nothing -> (ps, reverse acc)
-                    j@(Just col2)
-                        | comparison == MoreRight && col2 <= col -> (ps, reverse acc)
-                        | comparison == NotLeft   && col2 <  col -> (ps, reverse acc)
-                        | otherwise                              -> parseWhileColumns'' ps' j (y:acc)
+    inPlace col = case comparison of
+        MoreRight -> (> col)
+        NotLeft   -> (>= col)
 
-parseWhileColumns1 :: ColumnComparison -> Parser ParseState a -> Parser ParseState (a, [a])
-parseWhileColumns1 comparison p = Parser $ \ps ->
-    case parseWhileColumns' comparison p ps of
-        Left l -> Left l
-        Right (ps', ys) ->
-            case ys of
-                [] -> Left "No results for parseWhileColumns1"
-                (x:xs) -> Right (ps', (x, xs))
+-- | Lines starting at the same column.
+parseLines1 :: Parser ParseState a -> Parser ParseState (a, [a])
+parseLines1 p = do
+    col <- parseColumn
+    inBlock col $ (,) <$> p <*> (toList <$> many (satisfying (startsLineAt col) *> p))
+
+    where
+    startsLineAt col ps = startsBlockLine ps && getColumn ps == Just col
+
+-- | A line further right than this block continues it, so can't start a line of
+-- an enclosing one.
+inBlock :: Int -> Parser ParseState a -> Parser ParseState a
+inBlock col p = Parser $ \ps ->
+    let enclosing = ps_blocks ps
+        blocks    = IS.insert col (fst (IS.split col enclosing))
+    in (\(ps', x) -> (ps' { ps_blocks = enclosing }, x)) <$> runParser p ps { ps_blocks = blocks }
+
+-- | At the first token of a line, in the column of a block we're in.
+startsBlockLine :: ParseState -> Bool
+startsBlockLine ps = firstOnLine && any (`IS.member` ps_blocks ps) (getColumn ps)
+
+    where
+    firstOnLine = lineStart (ps_pos ps) /= lineStart (ps_pos ps - 1)
+    lineStart n = ps_positions ps !? n >>= \pos -> IS.lookupLE pos (ps_lineStarts ps)

@@ -34,6 +34,7 @@ name day = case day of
 
 main : () ->IO Int
 main () =
-    case putStrLn "The first moon landing, 20 July 1969, was on a" of
-        () -> case putStrLn (name (weekday 1969 7 20)) of
-            () -> 0
+    putStrLn "The first moon landing, 20 July 1969, was on a"
+    let day = weekday 1969 7 20
+    putStrLn (name day)
+    0
