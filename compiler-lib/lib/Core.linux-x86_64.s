@@ -10,29 +10,26 @@ l3_host_Core_putStrLn:
     mov edi, 1
     jmp l3_write_line
 
+.weak l3_host_Core_isEOF
+l3_host_Core_isEOF:
+    call fill
+    test rax, rax
+    setle al
+    movzx eax, al
+    ret
+
 # The String is built at the top of the heap, as nothing else allocates while
 # it's read. A last line doesn't need a newline.
-.weak l3_host_Core_getLine
-l3_host_Core_getLine:
+.weak l3_host_Core_readLine
+l3_host_Core_readLine:
     mov r8, qword ptr [rip + l3_hp]
     lea r9, [r8 + 8]
     cmp r9, qword ptr [rip + l3_heap_end]
     ja l3_out_of_memory
 1:
-    mov rsi, qword ptr [rip + in_next]
-    cmp rsi, qword ptr [rip + in_end]
-    jb 2f
-    xor eax, eax
-    xor edi, edi
-    lea rsi, [rip + in]
-    mov edx, 65536
-    syscall
+    call fill
     test rax, rax
     jle 3f
-    lea rsi, [rip + in]
-    add rax, rsi
-    mov qword ptr [rip + in_end], rax
-2:
     movzx eax, byte ptr [rsi]
     inc rsi
     mov qword ptr [rip + in_next], rsi
@@ -57,6 +54,25 @@ l3_host_Core_getLine:
     sub r9, 8
     mov qword ptr [r8], r9
     mov rax, r8
+    ret
+
+# Makes rsi the next byte of input, and rax positive, unless there's no more.
+fill:
+    mov eax, 1
+    mov rsi, qword ptr [rip + in_next]
+    cmp rsi, qword ptr [rip + in_end]
+    jb 1f
+    xor eax, eax
+    xor edi, edi
+    lea rsi, [rip + in]
+    mov edx, 65536
+    syscall
+    test rax, rax
+    jle 1f
+    lea rdx, [rsi + rax]
+    mov qword ptr [rip + in_next], rsi
+    mov qword ptr [rip + in_end], rdx
+1:
     ret
 
 .section .rodata

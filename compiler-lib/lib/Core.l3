@@ -20,6 +20,8 @@ notEquals x y = equals x y == False
 not : Bool -> Bool
 not b = b == False
 
+Maybe a = Nothing | Just a
+
 Ordering = LT | EQ | GT
 
 instance Eq Ordering
@@ -57,4 +59,9 @@ max x y = if lessEquals x y then y else x
 
 foreign putStrLn : String ->IO ()
 
-foreign getLine : () ->IO String
+foreign isEOF : () ->IO Bool
+
+foreign readLine : () ->IO String
+
+getLine : () ->IO Maybe String
+getLine () = if isEOF () then Nothing else Just (readLine ())

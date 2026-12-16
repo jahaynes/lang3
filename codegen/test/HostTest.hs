@@ -36,18 +36,22 @@ tests = testGroup "PortableHostInterface"
 
     , testCase "Core's are implemented" $
         runsTo [] (C8.unlines
-            [ "echo n ="
-            , "    let l = getLine () in"
-            , "    if l == \"end\" then n else let u = putStrLn l in echo (n + 1)"
+            [ "echo n = case getLine () of"
+            , "    Nothing -> n"
+            , "    Just l -> let u = putStrLn l in echo (n + 1)"
             , "main () = echo 0"
-            ]) "a\n\nb\nend" "a\n\nb\n3\n"
+            ]) "a\n\nb" "a\n\nb\n3\n"
 
-    , testCase "getLine fails at the end of the input" $
-        run [] "main () = let a = getLine () in 0" "" >>= (@?= Right (ExitFailure 1, ""))
+    , testCase "readLine fails at the end of the input" $
+        run [] "main () = let a = readLine () in 0" "" >>= (@?= Right (ExitFailure 1, ""))
 
     , testCase "C can take and return an Int" $
         runsTo ["int64_t l3_host_Main_sub(int64_t a, int64_t b) { return a - b; }"]
             "foreign sub : (Int, Int) -> Int\nmain = let x = 5 in sub 10 3 * x" "" "35\n"
+
+    , testCase "C can take and return a Bool" $
+        runsTo ["int64_t l3_host_Main_flip(int64_t b) { return !b; }"]
+            "foreign flip : Bool -> Bool\nmain = if flip False && flip (1 == 1) == False then 1 else 0" "" "1\n"
 
     , testCase "C can take and return a String" $
         runsTo [C8.unlines

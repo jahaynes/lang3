@@ -5,7 +5,7 @@ module CodeGen.PortableHostInterface ( HostFunction (..)
                                      ) where
 
 import Core.Module      (TypeSig (..))
-import TypeSystem.Types (Type (..), renderName, renderType, typeInt, typeString, typeUnit)
+import TypeSystem.Types (Type (..), renderName, renderType, typeBool, typeInt, typeString, typeUnit)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -21,7 +21,8 @@ data HostFunction =
                  } deriving (Eq, Ord, Show)
 
 data HostType
-    = HostInt
+    = HostBool
+    | HostInt
     | HostString
     | HostUnit
         deriving (Eq, Ord, Show)
@@ -34,7 +35,7 @@ hostFunction (TypeSig n _ t) =
     where
     hostType :: Type ByteString -> Either ByteString HostType
     hostType p = maybe (Left [i|foreign function #{renderName n} can't take or return a #{renderType p}|]) Right $
-        lookup p [(typeInt, HostInt), (typeString, HostString), (typeUnit, HostUnit)]
+        lookup p [(typeBool, HostBool), (typeInt, HostInt), (typeString, HostString), (typeUnit, HostUnit)]
 
 -- | What native code links against: l3_host_Data_List_f for Data.List.f.
 -- Names have no underscores of their own, so no two share a symbol.

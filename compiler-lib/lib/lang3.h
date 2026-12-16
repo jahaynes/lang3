@@ -6,7 +6,7 @@
 
        l3_string *l3_host_Main_greet(const l3_string *name, int64_t n)
 
-   An Int is an int64_t. A () argument is passed, as an int64_t, and a ()
+   An Int is an int64_t, and a Bool is one that's 0 or 1. A () argument is passed, as an int64_t, and a ()
    result is void.
 
    libc can be used. Its output keeps its order with lang3's, but a program

@@ -80,6 +80,7 @@ bindRec env bs = bound <$> sequence results
         Failed _ -> error [i|Interpret.Common.bindRec: recursive binding #{renderName n} was used, but failed|]
         Output{} -> error [i|Interpret.Common.bindRec: recursive binding #{renderName n} was used, but does output|]
         Input{}  -> error [i|Interpret.Common.bindRec: recursive binding #{renderName n} was used, but takes input|]
+        AtEnd{}  -> error [i|Interpret.Common.bindRec: recursive binding #{renderName n} was used, but takes input|]
 
 evalOp :: (Ord s, IsString s, Show s) => Op -> Value s -> Value s -> Eval s (Value s)
 evalOp op a b =

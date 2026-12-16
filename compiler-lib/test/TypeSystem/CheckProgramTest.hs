@@ -32,8 +32,8 @@ tests = testGroup "CheckProgram"
 
         , testCase "signed functions, data types and a chain of imports" $
             agrees [ ("Data.List", "List a = Nil | Cons a (List a)\nmap : (a -> b, List a) -> List b\nmap f xs = case xs of\n  Nil -> Nil\n  Cons y ys -> Cons (f y) (map f ys)")
-                   , ("Data.Maybe", "import Data.List\nMaybe a = Nothing | Just a\ncatMaybes : List (Maybe a) -> List a\ncatMaybes xs = case xs of\n  Nil -> Nil\n  Cons m ms -> case m of\n    Nothing -> catMaybes ms\n    Just x -> Cons x (catMaybes ms)") ]
-                   "import Data.List\nimport Data.Maybe\nxs = catMaybes (map Just (Cons 1 Nil))"
+                   , ("Data.Option", "import Data.List\nOption a = None | Some a\ncatOptions : List (Option a) -> List a\ncatOptions xs = case xs of\n  Nil -> Nil\n  Cons m ms -> case m of\n    None -> catOptions ms\n    Some x -> Cons x (catOptions ms)") ]
+                   "import Data.List\nimport Data.Option\nxs = catOptions (map Some (Cons 1 Nil))"
         ]
 
     , testGroup "interfaces"
@@ -78,11 +78,11 @@ tests = testGroup "CheckProgram"
             failsWith [] "foreign f : Int -> Int\nf x = x\nmain = 1" "duplicate definition of f"
 
         , testCase "can't be polymorphic" $
-            failsWith [] "foreign f : a -> Int\nmain = 1" "foreign function f must be a function from Int, String and ()"
+            failsWith [] "foreign f : a -> Int\nmain = 1" "foreign function f must be a function from Bool, Int, String and ()"
 
         , testCase "can't be effect-polymorphic, over data, or a plain value" $ do
             failsWith [] "foreign f : Int ->e Int\nmain = 1"  "foreign function f must be"
-            failsWith [] "foreign f : Bool -> Int\nmain = 1" "foreign function f must be"
+            failsWith [] "foreign f : Ordering -> Int\nmain = 1" "foreign function f must be"
             failsWith [] "foreign f : Int\nmain = 1"         "foreign function f must be"
         ]
 

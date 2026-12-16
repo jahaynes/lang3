@@ -279,32 +279,45 @@ main = defaultMain $ testGroup "interpreters"
             rejected "main () = let u = putStrLn 1 in 0"
         ]
 
-    , testGroup "getLine"
+    , testGroup "input"
 
-        [ testCase "gives each line in turn" $
+        [ testCase "readLine gives each line in turn" $
             given ["one", "two"]
-                "main () = let a = getLine () in let b = getLine () in let u = putStrLn b in let v = putStrLn a in 0"
+                "main () = let a = readLine () in let b = readLine () in let u = putStrLn b in let v = putStrLn a in 0"
                 ["two", "one"] "0"
 
-        , testCase "gives a String like any other" $
-            given ["yes"] "main () = let a = getLine () in if a == \"yes\" && a < \"z\" then 1 else 0" [] "1"
+        , testCase "readLine gives a String like any other" $
+            given ["yes"] "main () = let a = readLine () in if a == \"yes\" && a < \"z\" then 1 else 0" [] "1"
 
-        , testCase "in a loop, among output" $
-            given ["a", "", "b", "end", "unread"] (C8.unlines
-                [ "echo n ="
-                , "    let l = getLine () in"
-                , "    if l == \"end\" then n else let u = putStrLn l in echo (n + 1)"
+        , testCase "readLine fails at the end" $
+            failsWith "end of input" "main () = let a = readLine () in 0"
+
+        , testCase "isEOF is only true at the end" $
+            given ["", "x"] (C8.unlines
+                [ "main () ="
+                , "    let a = isEOF () in"
+                , "    let l = readLine () in"
+                , "    let b = isEOF () in"
+                , "    let m = readLine () in"
+                , "    if a == False && b == False && isEOF () && isEOF () then 1 else 0"
+                ]) [] "1"
+
+        , testCase "getLine reads to the end, among output" $
+            given ["a", "", "b"] (C8.unlines
+                [ "echo n = case getLine () of"
+                , "    Nothing -> n"
+                , "    Just l -> let u = putStrLn l in echo (n + 1)"
                 , "main () = echo 0"
                 ]) ["a", "", "b"] "3"
 
-        , testCase "passed to a function" $
-            given ["x"] "run : (() ->e a) ->e a\nrun f = f ()\nmain () = let u = putStrLn (run getLine) in 0" ["x"] "0"
+        , testCase "getLine of nothing" $
+            runsTo "main () = case getLine () of\n    Nothing -> 1\n    Just l -> 0" "1"
 
-        , testCase "fails at the end of the input" $
-            failsWith "end of input" "main () = let a = getLine () in 0"
+        , testCase "passed to a function" $
+            given ["x"] "run : (() ->e a) ->e a\nrun f = f ()\nmain () = let u = putStrLn (run readLine) in 0" ["x"] "0"
 
         , testCase "from a pure function is rejected" $
-            rejected "f : Int -> String\nf n = getLine ()\nmain = 1"
+            rejected "f : Int -> String\nf n = readLine ()\nmain = 1"
         ]
 
     , testGroup "foreign functions"
@@ -549,7 +562,6 @@ fetch = \case
         ]
     ModuleName ["Data", "Maybe"] -> pure . Right $ C8.unlines
         [ "import Data.List"
-        , "Maybe a = Nothing | Just a"
         , "mapMaybe : (a -> Maybe b, List a) -> List b"
         , "mapMaybe f xs = case xs of"
         , "  Nil -> Nil"

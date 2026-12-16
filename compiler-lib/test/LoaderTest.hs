@@ -50,9 +50,9 @@ tests = testGroup "Loader"
                   "import A\nimport B\nmain = a + b" ["C.c", "A.a", "B.b", "Main.main"]
 
     , testCase "data definitions are merged" $
-        load [("M", "Maybe a = Nothing | Just a")] "import M\nmain = Just 1" >>= \case
+        load [("M", "Option a = None | Some a")] "import M\nmain = Some 1" >>= \case
             Left err -> assertFailure (C8.unpack err)
-            Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= coreTypes <> ["M.Maybe"]
+            Right md -> [ n | DataDefn n _ _ <- getDataDefns md ] @?= coreTypes <> ["M.Option"]
 
     , testCase "missing module" $
         failsWith [] "import Nope\nmain = 1" "Nope"
@@ -90,17 +90,17 @@ tests = testGroup "Loader"
                 (Let [((), "go", Lam () ["n"] (App () (var "go") [var "n"]))] (var "go"))
 
         , testCase "constructors, types and patterns are qualified" $
-            load [("M", "Maybe a = Nothing | Just a")]
-                 "import M\nf : Maybe Int -> Int\nf m = case m of\n  Just n -> n\n  Nothing -> 0\nmain = f (Just 1)" >>= \case
+            load [("M", "Option a = None | Some a")]
+                 "import M\nf : Option Int -> Int\nf m = case m of\n  Some n -> n\n  None -> 0\nmain = f (Some 1)" >>= \case
                 Left err -> assertFailure (C8.unpack err)
                 Right md -> do
-                    [ dcs | DataDefn "M.Maybe" _ dcs <- getDataDefns md ]
-                        @?= [[DCon "M.Nothing" [], DCon "M.Just" [TyVar "a"]]]
+                    [ dcs | DataDefn "M.Option" _ dcs <- getDataDefns md ]
+                        @?= [[DCon "M.None" [], DCon "M.Some" [TyVar "a"]]]
                     [ t | TypeSig "Main.f" _ t <- getTypeSigs md ]
-                        @?= [tyArr [TyApp (TyCon "M.Maybe") (TyCon "Int")] (TyCon "Int")]
+                        @?= [tyArr [TyApp (TyCon "M.Option") (TyCon "Int")] (TyCon "Int")]
                     lookup "Main.f" [ (n, e) | Fun n e <- getFunDefns md ]
-                        @?= Just (Lam () ["m"] (Case () (var "m") [ (PDataCon "M.Just" [PVar "n"], var "n")
-                                                                  , (PDataCon "M.Nothing" [], int 0) ]))
+                        @?= Just (Lam () ["m"] (Case () (var "m") [ (PDataCon "M.Some" [PVar "n"], var "n")
+                                                                  , (PDataCon "M.None" [], int 0) ]))
 
         , testCase "types and constructors are separate namespaces" $
             loadsFuns [] "Pair a b = Pair a b\nmain = Pair 1 2" ["Main.main"]
@@ -221,8 +221,8 @@ tests = testGroup "Loader"
                 (var "B.g")
 
         , testCase "T(..) exports the type and its constructors" $
-            loadsFuns [("A", "export Maybe(..)\nMaybe a = Nothing | Just a")]
-                "import A\nf : Maybe Int -> Int\nf m = 1\nmain = f (Just 1)" ["Main.f", "Main.main"]
+            loadsFuns [("A", "export Option(..)\nOption a = None | Some a")]
+                "import A\nf : Option Int -> Int\nf m = 1\nmain = f (Some 1)" ["Main.f", "Main.main"]
 
         , testCase "T exports the type but not its constructors" $ do
             loadsFuns [("A", "export Box box\nBox = Box Int\nbox = Box 1")]
@@ -345,4 +345,4 @@ int = Term . LitInt
 
 -- | The types the prelude defines.
 coreTypes :: [ByteString]
-coreTypes = ["()", "Bool", "Ordering"]
+coreTypes = ["()", "Bool", "Maybe", "Ordering"]

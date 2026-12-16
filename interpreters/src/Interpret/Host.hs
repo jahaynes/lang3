@@ -6,7 +6,7 @@ module Interpret.Host ( hostEnv
 
 import CodeGen.PortableHostInterface (HostFunction (..), HostType (..))
 import Core.Module                   (TypeSig (..), unitConstructor)
-import Interpret.Common              (Env, Value (..), failWith, renderValue)
+import Interpret.Common              (Env, Value (..), asBool, failWith, renderValue, vBool)
 import Interpret.Eval                (Eval (..))
 import TypeSystem.Types              (arity, renderName)
 
@@ -24,7 +24,8 @@ implementations = M.fromList
     [ ("Core.putStrLn", \case
           [VString s] -> Output s (pure unit)
           args        -> failWith [i|bad arguments for putStrLn: #{unwords (map renderValue args)}|])
-    , ("Core.getLine", const (Input (maybe (failWith "end of input") (pure . VString))))
+    , ("Core.isEOF", const (AtEnd (pure . vBool)))
+    , ("Core.readLine", const (Input (maybe (failWith "end of input") (pure . VString))))
     ]
 
 hostEnv :: (Ord s, IsString s, Show s) => [TypeSig s] -> Env s
@@ -36,11 +37,13 @@ hostMachine :: IntMap ByteString -> HostFunction -> [Int] -> Eval ByteString (In
 hostMachine strs f args = zipWithM value (hostParams f) args >>= hostCall (hostName f) >>= result
     where
     value = \case
+        HostBool   -> pure . vBool . (/= 0)
         HostInt    -> pure . VInt
         HostString -> fmap VString . lookupString strs
         HostUnit   -> const (pure unit)
 
     result v = case (hostResult f, v) of
+        (HostBool,   VData _ _) -> (\b -> (strs, Just (fromEnum b))) <$> asBool v
         (HostInt,    VInt n)    -> pure (strs, Just n)
         (HostString, VString s) -> let ix = IM.size strs in pure (IM.insert ix s strs, Just ix)
         (HostUnit,   VData _ _) -> pure (strs, Nothing)

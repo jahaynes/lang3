@@ -11,6 +11,7 @@ data Eval s a
     | Failed !s
     | Output !s (Eval s a)
     | Input (Maybe s -> Eval s a)
+    | AtEnd (Bool -> Eval s a)
 
 instance Functor (Eval s) where
     fmap = liftM
@@ -25,6 +26,7 @@ instance Monad (Eval s) where
         Failed e   -> Failed e
         Output s r -> Output s (r >>= k)
         Input f    -> Input (\l -> f l >>= k)
+        AtEnd f    -> AtEnd (\e -> f e >>= k)
 
 -- | The lines a program outputs, available as it runs, and its result, given
 -- its lines of input.
@@ -33,6 +35,7 @@ collect input = \case
     Done x     -> ([], Right x)
     Failed e   -> ([], Left e)
     Output s r -> let (ls, result) = collect input r in (s : ls, result)
+    AtEnd f    -> collect input (f (null input))
     Input f    -> case input of
                       []       -> collect [] (f Nothing)
                       l : rest -> collect rest (f (Just l))
