@@ -49,6 +49,14 @@ tests = testGroup "PortableHostInterface"
     , testCase "readLine fails at the end of the input" $
         run [] "main () = let a = readLine () in 0" "" >>= (@?= Right (ExitFailure 1, ""))
 
+    , testCase "error prints its message to stderr and fails" $
+        runWithErrors [] "main : () ->IO Int\nmain () =\n    putStrLn \"a\"\n    error \"boom\"" ""
+            >>= (@?= Right (ExitFailure 1, "a\n", "boom\n"))
+
+    , testCase "error fails with libc too" $
+        runWithErrors ["void l3_host_Main_f(int64_t unit) { }"] "foreign f : () -> ()\nmain : () ->IO Int\nmain () =\n    f ()\n    putStrLn \"a\"\n    undefined" ""
+            >>= (@?= Right (ExitFailure 1, "a\n", "undefined\n"))
+
     , testCase "C can take and return an Int" $
         runsTo ["int64_t l3_host_Main_sub(int64_t a, int64_t b) { return a - b; }"]
             "foreign sub : (Int, Int) -> Int\nmain = let x = 5 in sub 10 3 * x" "" "35\n"
@@ -110,7 +118,10 @@ runsTo cs src input output = run cs src input >>= (@?= Right output) . fmap snd
 
 -- | Built with these C files, and given this input, what a program prints.
 run :: [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString))
-run cs src input =
+run cs src input = fmap (\(code, printed, _) -> (code, printed)) <$> runWithErrors cs src input
+
+runWithErrors :: [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))
+runWithErrors cs src input =
     bracket scratchDirectory removeDirectoryRecursive $ \dir -> do
         let files = [ dir </> [i|c#{n}.c|] | (n, _) <- zip [1 :: Int ..] cs ]
             out   = dir </> "out"
@@ -118,8 +129,8 @@ run cs src input =
         native platform src >>= either (pure . Left) (buildExecutable platform files [] out) >>= \case
             Left err -> pure (Left err)
             Right () -> do
-                (code, printed, _) <- readProcessWithExitCode out [] (C8.unpack input)
-                pure (Right (code, C8.pack printed))
+                (code, printed, errors) <- readProcessWithExitCode out [] (C8.unpack input)
+                pure (Right (code, C8.pack printed, C8.pack errors))
     where
     scratchDirectory = do
         (path, h) <- getTemporaryDirectory >>= \tmp -> openTempFile tmp "lang3"

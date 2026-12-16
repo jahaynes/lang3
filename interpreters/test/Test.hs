@@ -334,6 +334,49 @@ main = defaultMain $ testGroup "interpreters"
             failsCalling "Main.beep" "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0"
         ]
 
+    , testGroup "error and undefined"
+
+        [ testCase "error fails with its message" $
+            failsWith "boom" "main : Int\nmain = error \"boom\""
+
+        , testCase "undefined fails" $
+            failsWith "undefined" "main = 1 + undefined"
+
+        , testCase "at any type" $
+            failsWith "no head" (C8.unlines
+                [ "List a = Nil | Cons a (List a)"
+                , "head : List a -> a"
+                , "head xs = case xs of"
+                , "    Nil -> error \"no head\""
+                , "    Cons x _ -> x"
+                , "main = if head (Cons True Nil) then head Nil else 0"
+                ])
+
+        , testCase "as a function" $
+            failsWith "undefined" "f : (Int, Int) -> Int\nf = undefined\nmain = f 1 2"
+
+        , testCase "at a type nothing determines" $
+            failsWith "boom" "main =\n    error \"boom\"\n    1"
+
+        , testCase "bound but unused" $
+            failsWith "undefined" "main = let x = undefined in 1"
+
+        , testCase "don't fail in a branch not taken" $
+            runsTo "main = if 1 == 1 then 5 else undefined" "5"
+
+        , testCase "don't fail in a function not called" $
+            runsTo "f : Int -> String\nf = undefined\ng x = error \"g\"\nmain = 5" "5"
+
+        , testCase "don't fail in a top-level value not used" $
+            runsTo "x : Int\nx = error \"x\"\nmain = 5" "5"
+
+        , testCase "in IO, after output" $
+            failsWith "boom" "main : () ->IO Int\nmain () =\n    putStrLn \"a\"\n    error \"boom\""
+
+        , testCase "can be a program's own names" $
+            runsTo "error x = x + 1\nundefined = 2\nfail x = x\nmain = fail (error undefined)" "3"
+        ]
+
     , testGroup "()"
 
         [ testCase "parameters among others" $

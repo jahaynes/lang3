@@ -7,6 +7,11 @@
 
 #define WEAK __attribute__((weak))
 
+WEAK void l3_host_Core_fail(const l3_string *message)
+{
+    l3_fail(message);
+}
+
 WEAK void l3_host_Core_putStrLn(const l3_string *s)
 {
     fwrite(s->bytes, 1, (size_t)s->length, stdout);

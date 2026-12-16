@@ -57,6 +57,16 @@ min x y = if lessEquals x y then x else y
 max : Ord a => (a, a) -> a
 max x y = if lessEquals x y then y else x
 
+foreign fail : String -> ()
+
+error : String -> a
+error message =
+    fail message
+    error message
+
+undefined : a
+undefined = error "undefined"
+
 foreign putStrLn : String ->IO ()
 
 foreign isEOF : () ->IO Bool

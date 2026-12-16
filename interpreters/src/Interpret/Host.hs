@@ -21,7 +21,10 @@ import           Data.String.Interpolate (i)
 
 implementations :: (Ord s, IsString s, Show s) => Map s ([Value s] -> Eval s (Value s))
 implementations = M.fromList
-    [ ("Core.putStrLn", \case
+    [ ("Core.fail", \case
+          [VString s] -> Failed s
+          args        -> failWith [i|bad arguments for fail: #{unwords (map renderValue args)}|])
+    , ("Core.putStrLn", \case
           [VString s] -> Output s (pure unit)
           args        -> failWith [i|bad arguments for putStrLn: #{unwords (map renderValue args)}|])
     , ("Core.isEOF", const (AtEnd (pure . vBool)))

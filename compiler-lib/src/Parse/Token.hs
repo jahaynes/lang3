@@ -61,7 +61,6 @@ data Token = TImport
            | TMinus
            | TNegate
            | TAmbiguous
-           | TErr
 
            | TCase
            | TOf

@@ -1,5 +1,4 @@
 module Interpret.Core ( runCore
-                      , evalCore
                       ) where
 
 import Core.Expression  (Expr (..), Term (..), shortCircuitsOn)
@@ -14,31 +13,34 @@ import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
 runCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Value s)
-runCore md = do
-    globals <- evalCore md
-    lookupVar globals entryPoint >>= \case
+runCore md =
+    reference globals mempty entryPoint >>= \case
         f@VFun{} -> applyExact f [VData unitConstructor []]
         v        -> pure v
-
-evalCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Env s)
-evalCore md =
-    bindRec (hostEnv (getForeigns md)) [ (n, \g -> eval arities g e) | Fun n e <- getFunDefns md ]
     where
+    globals = M.map pure (hostEnv (getForeigns md))
+              <> M.fromList [ (n, eval arities globals mempty e) | Fun n e <- getFunDefns md ]
+
     arities = M.fromList [ (c, length ts)
                          | DataDefn _ _ cs <- getDataDefns md
                          , DCon c ts       <- cs ]
 
+-- | A top-level value is evaluated when it's used, as in compiled code.
+reference :: (Ord s, IsString s, Show s) => Map s (Eval s (Value s)) -> Env s -> s -> Eval s (Value s)
+reference globals env v = maybe (M.findWithDefault (lookupVar env v) v globals) pure (M.lookup v env)
+
 eval :: (Ord s, IsString s, Show s)
      => Map s Int
+     -> Map s (Eval s (Value s))
      -> Env s
      -> Expr t s
      -> Eval s (Value s)
-eval arities = go
+eval arities globals = go
 
     where
     go env = \case
 
-        Term (Var _ v)     -> lookupVar env v
+        Term (Var _ v)     -> reference globals env v
         Term (LitInt n)    -> pure (VInt n)
         Term (LitString s) -> pure (VString s)
 

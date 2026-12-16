@@ -4,6 +4,10 @@
 .intel_syntax noprefix
 .text
 
+.weak l3_host_Core_fail
+l3_host_Core_fail:
+    jmp l3_fail
+
 .weak l3_host_Core_putStrLn
 l3_host_Core_putStrLn:
     mov rsi, rdi

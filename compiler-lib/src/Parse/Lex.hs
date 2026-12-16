@@ -58,7 +58,6 @@ parseToken = keyword
           <|> positioned TIf       (string "if"       <* notFollowedBy isAlphaNum)
           <|> positioned TThen     (string "then"     <* notFollowedBy isAlphaNum)
           <|> positioned TElse     (string "else"     <* notFollowedBy isAlphaNum)
-          <|> positioned TErr      (string "error"    <* notFollowedBy isAlphaNum)
           <|> positioned TCase     (string "case"     <* notFollowedBy isAlphaNum)
           <|> positioned TOf       (string "of"       <* notFollowedBy isAlphaNum)
           <|> positioned TWild     (string "_"        <* notFollowedBy isAlphaNum)
@@ -178,7 +177,6 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TDollar         = TAmbiguous -- check
         f TCase           = TAmbiguous -- check
         f TWild           = TAmbiguous
-        f TErr            = TAmbiguous -- check
 
 pDropWhile :: (Char -> Bool) -> Parser LexState ()
 pDropWhile p = Parser $ \ls -> f ls (ls_pos ls)
