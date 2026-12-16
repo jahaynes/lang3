@@ -2,47 +2,73 @@ module HostTest ( tests ) where
 
 import CodeGen                    (codegen)
 import CodeGen.RegisterMachine    (registerMachine)
-import CodeGen.X86_64.Emit        (emitAssembly)
 import CodeGen.X86_64.Target      (x86_64)
-import Core.Module                (Module (..))
-import Loader                     (LoadedModule (..), fromDisk, libraryDir, loadPrelude, loadSource)
+import Loader                     (loadSource)
 import TypeSystem.CheckProgram    (checkProgram)
 
-import CodeGen.PortableHostInterface             (HostFunction (..), HostType (..), hostFunction, hostSymbol)
-import CodeGen.PortableHostInterface.LinuxX86_64 (linuxX86_64)
+import CodeGen.PortableHostInterface             (HostFunction (..), HostType (..), hostSymbol)
+import CodeGen.PortableHostInterface.LinuxX86_64 (buildExecutable)
+import CodeGen.RegisterMachine.InstructionSet    (Program, Reg)
 
+import           Control.Exception       (bracket)
+import           Control.Monad           (zipWithM_)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.String.Interpolate (i)
+import           System.Directory        (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
+import           System.Exit             (ExitCode (..))
+import           System.FilePath         ((</>))
+import           System.IO               (hClose, openTempFile)
+import           System.Process          (readProcessWithExitCode)
 
 import Test.Tasty       (TestTree, testGroup)
-import Test.Tasty.HUnit (assertFailure, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 
 tests :: TestTree
 tests = testGroup "PortableHostInterface"
 
-    [ testCase "Linux x86-64 implements the prelude's foreign functions" $ do
-        lib <- libraryDir
-        loadPrelude (fromDisk [lib]) >>= \case
-            Left err   -> assertFailure [i|load error: #{err}|]
-            Right core -> do
-                let foreigns = getForeigns (lmModule core)
-                either (assertFailure . C8.unpack) (const (pure ())) (traverse hostFunction foreigns >>= linuxX86_64)
-
-    , testCase "one can be declared, without an implementation, if it isn't used" $
-        native "foreign beep : Int ->IO ()\nmain = 0" >>= (@?= Right ())
+    [ testCase "one can be declared, without an implementation, if it isn't used" $
+        runsTo [] "foreign beep : Int ->IO ()\nmain = 0" "" "0\n"
 
     , testCase "but not used" $
-        native "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0"
-            >>= (@?= Left "foreign function Main.beep has no implementation for Linux x86-64")
+        run [] "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0" ""
+            >>= (@?= Left "foreign function Main.beep has no implementation for Linux x86-64: nothing defines l3_host_Main_beep")
 
-    , testCase "each type of result reaches the target" $ do
-        native "foreign ask : () ->IO Int\nmain () = ask ()"
-            >>= (@?= Left "foreign function Main.ask has no implementation for Linux x86-64")
-        native "main () = let l = getLine () in let u = putStrLn l in 0" >>= (@?= Right ())
+    , testCase "Core's are implemented" $
+        runsTo [] (C8.unlines
+            [ "echo n ="
+            , "    let l = getLine () in"
+            , "    if l == \"end\" then n else let u = putStrLn l in echo (n + 1)"
+            , "main () = echo 0"
+            ]) "a\n\nb\nend" "a\n\nb\n3\n"
+
+    , testCase "getLine fails at the end of the input" $
+        run [] "main () = let a = getLine () in 0" "" >>= (@?= Right (ExitFailure 1, ""))
+
+    , testCase "C can take and return an Int" $
+        runsTo ["int64_t l3_host_Main_sub(int64_t a, int64_t b) { return a - b; }"]
+            "foreign sub : (Int, Int) -> Int\nmain = let x = 5 in sub 10 3 * x" "" "35\n"
+
+    , testCase "C can take and return a String" $
+        runsTo [C8.unlines
+            [ "l3_string *l3_host_Main_twice(const l3_string *s) {"
+            , "    l3_string *r = l3_new_string(2 * s->length);"
+            , "    for (int64_t k = 0; k < r->length; k++) r->bytes[k] = s->bytes[k % s->length];"
+            , "    return r;"
+            , "}"
+            ]]
+            "foreign twice : String -> String\nmain () = let u = putStrLn (twice (twice \"abc\")) in 0" "" "abcabcabcabc\n0\n"
+
+    , testCase "C can replace one of Core's" $
+        runsTo ["void l3_host_Core_putStrLn(const l3_string *s) { }"]
+            "main () = let u = putStrLn \"x\" in 0" "" "0\n"
+
+    , testCase "each file can implement some" $
+        runsTo [ "int64_t l3_host_Main_f(int64_t unit) { return 1; }", "int64_t l3_host_Main_g(int64_t unit) { return 2; }" ]
+            "foreign f : () -> Int\nforeign g : () -> Int\nmain = f () + g ()" "" "3\n"
 
     , testCase "more arguments than the target can pass is an error" $
-        native "foreign f : (Int, Int, Int, Int, Int, Int, Int) ->IO ()\nmain () = let u = f 1 2 3 4 5 6 7 in 0"
+        (() <$) <$> native "foreign f : (Int, Int, Int, Int, Int, Int, Int) ->IO ()\nmain () = let u = f 1 2 3 4 5 6 7 in 0"
             >>= (@?= Left "foreign function Main.f takes 7 arguments, but at most 6 can be passed")
 
     , testCase "a symbol includes its module, so two modules can use one name" $
@@ -50,7 +76,26 @@ tests = testGroup "PortableHostInterface"
             @?= ["l3_host_Main_f", "l3_host_List_f", "l3_host_Data_List_f"]
     ]
 
-native :: ByteString -> IO (Either ByteString ())
-native src = do
-    mods <- loadSource [] src
-    pure (() <$ (mods >>= checkProgram >>= codegen >>= registerMachine x86_64 >>= emitAssembly))
+native :: ByteString -> IO (Either ByteString (Program Reg))
+native src = (\mods -> mods >>= checkProgram >>= codegen >>= registerMachine x86_64) <$> loadSource [] src
+
+runsTo :: [ByteString] -> ByteString -> ByteString -> ByteString -> Assertion
+runsTo cs src input output = run cs src input >>= (@?= Right output) . fmap snd
+
+-- | Built with these C files, and given this input, what a program prints.
+run :: [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString))
+run cs src input =
+    bracket scratchDirectory removeDirectoryRecursive $ \dir -> do
+        let files = [ dir </> [i|c#{n}.c|] | (n, _) <- zip [1 :: Int ..] cs ]
+            out   = dir </> "out"
+        zipWithM_ (\f c -> C8.writeFile f ("#include \"lang3.h\"\n" <> c)) files cs
+        native src >>= either (pure . Left) (buildExecutable files out) >>= \case
+            Left err -> pure (Left err)
+            Right () -> do
+                (code, printed, _) <- readProcessWithExitCode out [] (C8.unpack input)
+                pure (Right (code, C8.pack printed))
+    where
+    scratchDirectory = do
+        (path, h) <- getTemporaryDirectory >>= \tmp -> openTempFile tmp "lang3"
+        hClose h >> removeFile path >> createDirectory path
+        pure path

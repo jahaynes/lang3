@@ -6,6 +6,8 @@ maintainer:         john.andrew.haynes@gmail.com
 build-type:         Simple
 data-dir:           lib
 data-files:         **/*.l3
+                    **/*.s
+                    **/*.h
 
 common common
     ghc-options: -Wall -O2

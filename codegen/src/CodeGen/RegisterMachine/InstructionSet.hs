@@ -8,6 +8,7 @@ module CodeGen.RegisterMachine.InstructionSet ( Block (..)
                                               , Terminator (..)
                                               , calleeRegs
                                               , earlyClobbers
+                                              , hostFunctions
                                               , instrDefs
                                               , instrUses
                                               , mapBlock
@@ -22,7 +23,8 @@ import CodeGen.PortableHostInterface          (HostFunction)
 import Core.Expression                        (Op)
 
 import Data.ByteString (ByteString)
-import Data.Map.Strict (Map)
+import Data.List       (nub)
+import Data.Map.Strict (Map, elems)
 
 newtype Reg = Reg Int
     deriving (Eq, Ord, Show)
@@ -83,6 +85,9 @@ data Program r =
             , programStatics   :: ![Static Label]
             , programStrings   :: ![ByteString]
             } deriving Show
+
+hostFunctions :: Program r -> [HostFunction]
+hostFunctions p = nub [ f | fun <- elems (programFunctions p), b <- funBlocks fun, Host f _ _ <- blockBody b ]
 
 instrDefs :: Instr r l -> [r]
 instrDefs = \case

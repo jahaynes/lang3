@@ -1,13 +1,12 @@
 module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
-import CodeGen.AbstractMachine.InstructionSet    (Label (..), Static (..))
-import CodeGen.PortableHostInterface             (hostSymbol)
-import CodeGen.PortableHostInterface.LinuxX86_64 (linuxX86_64)
-import CodeGen.RegisterMachine.InstructionSet    (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
-import CodeGen.X86_64.Runtime                    (runtime, runtimeMessages)
-import CodeGen.X86_64.Target                     (regName, scratch)
-import Core.Expression                           (Op (..))
+import CodeGen.AbstractMachine.InstructionSet (Label (..), Static (..))
+import CodeGen.PortableHostInterface          (hostSymbol)
+import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
+import CodeGen.X86_64.Runtime                 (runtime, runtimeMessages)
+import CodeGen.X86_64.Target                  (regName, scratch)
+import Core.Expression                        (Op (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as B
@@ -27,11 +26,10 @@ newtype Ctx =
 emitAssembly :: Program Reg -> Either ByteString BL.ByteString
 emitAssembly prog = do
     funs <- traverse (function ctx) (M.elems (programFunctions prog))
-    host <- linuxX86_64 (nub [ f | Host f _ _ <- concatMap blockBody blocks ])
     pure . toLazyByteString $ mconcat
         [ ".intel_syntax noprefix\n"
         , ".text\n"
-        , runtime host (sym (programEntry prog))
+        , runtime (sym (programEntry prog))
         , mconcat funs
         , ".section .rodata\n"
         , mconcat (zipWith (\ix -> stringData [i|l3_str_#{ix :: Int}|]) [0 ..] (programStrings prog))
@@ -42,6 +40,7 @@ emitAssembly prog = do
         , ".bss\n.balign 8\n"
         , "l3_hp: .zero 8\nl3_heap_end: .zero 8\nl3_numbuf: .zero 32\n"
         , "l3_args: .zero ", intDec (8 * max 1 (argArea prog)), "\n"
+        , ".section .note.GNU-stack, \"\", @progbits\n"
         ]
     where
     blocks = concatMap funBlocks (M.elems (programFunctions prog))

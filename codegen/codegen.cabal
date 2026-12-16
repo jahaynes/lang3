@@ -14,7 +14,10 @@ common common
         bytestring,
         compiler-lib,
         containers,
+        directory,
+        filepath,
         pqueue,
+        process,
         string-interpolate,
         transformers,
         vector
@@ -48,9 +51,7 @@ executable l3c
     hs-source-dirs:   app
     main-is:          Main.hs
     build-depends:
-        codegen,
-        filepath,
-        process
+        codegen
 
 test-suite codegen-test
     import:           common

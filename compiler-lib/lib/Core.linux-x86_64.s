@@ -1,0 +1,74 @@
+# Core's foreign functions, in bare system calls. They're weak, so a program
+# linked with its own definition of one uses that instead.
+
+.intel_syntax noprefix
+.text
+
+.weak l3_host_Core_putStrLn
+l3_host_Core_putStrLn:
+    mov rsi, rdi
+    mov edi, 1
+    jmp l3_write_line
+
+# The String is built at the top of the heap, as nothing else allocates while
+# it's read. A last line doesn't need a newline.
+.weak l3_host_Core_getLine
+l3_host_Core_getLine:
+    mov r8, qword ptr [rip + l3_hp]
+    lea r9, [r8 + 8]
+    cmp r9, qword ptr [rip + l3_heap_end]
+    ja l3_out_of_memory
+1:
+    mov rsi, qword ptr [rip + in_next]
+    cmp rsi, qword ptr [rip + in_end]
+    jb 2f
+    xor eax, eax
+    xor edi, edi
+    lea rsi, [rip + in]
+    mov edx, 65536
+    syscall
+    test rax, rax
+    jle 3f
+    lea rsi, [rip + in]
+    add rax, rsi
+    mov qword ptr [rip + in_end], rax
+2:
+    movzx eax, byte ptr [rsi]
+    inc rsi
+    mov qword ptr [rip + in_next], rsi
+    cmp al, 10
+    je 4f
+    cmp r9, qword ptr [rip + l3_heap_end]
+    jae l3_out_of_memory
+    mov byte ptr [r9], al
+    inc r9
+    jmp 1b
+3:
+    lea rax, [r8 + 8]
+    cmp r9, rax
+    jne 4f
+    lea rdi, [rip + end_of_input]
+    jmp l3_fail
+4:
+    lea rax, [r9 + 7]
+    and rax, -8
+    mov qword ptr [rip + l3_hp], rax
+    sub r9, r8
+    sub r9, 8
+    mov qword ptr [r8], r9
+    mov rax, r8
+    ret
+
+.section .rodata
+.balign 8
+end_of_input:
+    .quad 12
+    .ascii "end of input"
+
+.bss
+.balign 8
+in_next: .zero 8
+in_end:  .zero 8
+in:      .zero 65536
+
+.section .note.GNU-stack, "", @progbits
