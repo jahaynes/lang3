@@ -65,7 +65,7 @@ tests = testGroup "CheckProgram"
                 fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0. a0 -> A.T a0")]
                 ifaceTypes iface                      @?= M.fromList [("A.T", 1)]
                 ifaceArities iface                    @?= M.fromList (("A.id", 1) : coreArities)
-                M.keys (ifaceGenerics iface)          @?= ["A.id"]
+                M.keys (ifaceGenerics iface)          @?= "A.id" : coreGenerics
 
         , testCase "a re-exported type is the same type" $
             agrees [("A", "T = C Int"), ("B", "import A\nexport T(..)"), ("D", "import A\nget t = case t of\n  C n -> n")]
@@ -154,7 +154,7 @@ tests = testGroup "CheckProgram"
 
         , testCase "a generic instance's methods, and what they reach, are in the generics" $
             ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \iface ->
-                M.keys (ifaceGenerics iface) @?= ["A.Size$A.List$A.size"]
+                M.keys (ifaceGenerics iface) @?= "A.Size$A.List$A.size" : coreGenerics
 
         , testCase "the hash changes with an instance" $
             differentHash "class C a\n    c : a -> Int\nT = T" "class C a\n    c : a -> Int\nT = T\ninstance C T\n    c t = 1"
@@ -256,18 +256,24 @@ ifaceOf mods name = do
 -- | Every module sees the prelude's instances.
 coreInstances :: [(ByteString, ByteString)]
 coreInstances = [ ("Eq", "Bool"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "String"), ("Eq", "Word")
+                , ("Functor", "Maybe")
                 , ("Monoid", "String")
                 , ("Ord", "Int"), ("Ord", "String"), ("Ord", "Word")
                 , ("Semigroup", "String") ]
+
+-- | The methods of the generic ones.
+coreGenerics :: [ByteString]
+coreGenerics = ["Functor$Maybe$Core.Functor.map"]
 
 coreArities :: [(ByteString, Int)]
 coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, if c == "Monoid" then 0 else 2) | (c, t) <- coreInstances ]
     where
     method = \case
-        "Eq"     -> "=="
-        "Monoid" -> "empty"
-        "Ord"    -> "<="
-        _        -> "<>"
+        "Eq"      -> "=="
+        "Functor" -> "map"
+        "Monoid"  -> "empty"
+        "Ord"     -> "<="
+        _         -> "<>"
 
 hashOf :: ByteString -> IO String
 hashOf a = show . ifaceHash <$> ifaceOf [("A", a)] "A"

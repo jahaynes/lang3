@@ -651,6 +651,45 @@ main = defaultMain $ testGroup "interpreters"
                 , "main () = length (map say (map say (Cons \"a\" (Cons \"b\" Nil))))"
                 ]) ["a", "b", "a!", "b!"] "2"
 
+        , testCase "map and iter at any Functor and Iterable" $
+            given ["x"] (C8.unlines
+                [ "import Collections.List"
+                , "import Collections.Map qualified as M"
+                , "shout : Functor f => f String -> f String"
+                , "shout xs = map (\\s. s <> \"!\") xs"
+                , "say : Iterable f => f String ->IO ()"
+                , "say xs = iter putStrLn xs"
+                , "main : () ->IO Int"
+                , "main () ="
+                , "    say (shout (Cons \"a\" (Cons \"b\" Nil)))"
+                , "    say (shout (M.insert 2 \"two\" (M.insert 1 \"one\" empty)))"
+                , "    case shout (getLine ()) of"
+                , "        Nothing -> 0"
+                , "        Just s -> if s == \"x!\" then 1 else 2"
+                ]) ["a!", "b!", "one!", "two!"] "1"
+
+        , testCase "maps" $
+            runsTo (C8.unlines
+                [ "import Collections.Map (Map) qualified as M"
+                , "fill : (Int, Int, Map Int Int) -> Map Int Int"
+                , "fill i n m = if i == n then m else fill (i + 1) n (M.insert (i * 7 - i * 7 / 50 * 50) i m)"
+                , "drop : (Int, Map Int Int) -> Map Int Int"
+                , "drop k m = if k >= 50 then m else drop (k + 2) (M.delete k m)"
+                , "b2i b = if b then 1 else 0"
+                , "main ="
+                , "    let full = fill 0 50 empty"
+                , "    let odds = drop 0 full"
+                , "    let found = case M.lookup 7 odds of"
+                , "        Nothing -> 0"
+                , "        Just n -> n"
+                , "    let kept = case M.lookup 1 (M.insert 1 5 empty <> M.insert 1 6 empty) of"
+                , "        Nothing -> 0"
+                , "        Just n -> n"
+                , "    M.size full * 100 + M.size odds + 10000 * M.foldr (\\k _ n. k + n) 0 odds"
+                , "        + 100000000 * (found + b2i (M.contains 8 odds) + b2i (odds == M.delete 8 odds) * 2)"
+                , "        + 1000000000 * kept"
+                ]) "5306255025"
+
         , testCase "a user's Ord instance" $
             runsTo (C8.unlines
                 [ "List a = Nil | Cons a (List a)"
