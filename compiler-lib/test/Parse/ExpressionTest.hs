@@ -23,12 +23,12 @@ tests = testGroup "Parse.Expression"
         parsesTo "a - b"  (BinOp () Minus  (var "a") (var "b"))
         parsesTo "a * b"  (BinOp () Times  (var "a") (var "b"))
         parsesTo "a / b"  (BinOp () Div    (var "a") (var "b"))
-        parsesTo "a == b" (BinOp () Equals (var "a") (var "b"))
-        parsesTo "a /= b" (BinOp () NotEquals (var "a") (var "b"))
-        parsesTo "a < b"  (BinOp () Lt     (var "a") (var "b"))
-        parsesTo "a <= b" (BinOp () LtEq   (var "a") (var "b"))
-        parsesTo "a > b"  (BinOp () Gt     (var "a") (var "b"))
-        parsesTo "a >= b" (BinOp () GtEq   (var "a") (var "b"))
+        parsesTo "a == b" (call "==" (var "a") (var "b"))
+        parsesTo "a /= b" (call "/=" (var "a") (var "b"))
+        parsesTo "a < b"  (call "<" (var "a") (var "b"))
+        parsesTo "a <= b" (call "<=" (var "a") (var "b"))
+        parsesTo "a > b"  (call ">" (var "a") (var "b"))
+        parsesTo "a >= b" (call ">=" (var "a") (var "b"))
         parsesTo "a && b" (BinOp () And    (var "a") (var "b"))
         parsesTo "a || b" (BinOp () Or     (var "a") (var "b"))
 
@@ -46,7 +46,7 @@ tests = testGroup "Parse.Expression"
         parsesTo "a || b && c == d + e * f"
             (BinOp () Or (var "a")
                 (BinOp () And (var "b")
-                    (BinOp () Equals (var "c")
+                    (call "==" (var "c")
                         (BinOp () Plus (var "d")
                             (BinOp () Times (var "e") (var "f"))))))
 
@@ -82,12 +82,12 @@ tests = testGroup "Parse.Expression"
     , testCase "comparison binds looser than arithmetic, tighter than logic" $
         parsesTo "a + 1 < b && c >= d - 1"
             (BinOp () And
-                (BinOp () Lt (BinOp () Plus (var "a") (int 1)) (var "b"))
-                (BinOp () GtEq (var "c") (BinOp () Minus (var "d") (int 1))))
+                (call "<" (BinOp () Plus (var "a") (int 1)) (var "b"))
+                (call ">=" (var "c") (BinOp () Minus (var "d") (int 1))))
 
     , testCase "negative literal after a comparison" $ do
-        parsesTo "x < -1"  (BinOp () Lt (var "x") (int (-1)))
-        parsesTo "x /= -1" (BinOp () NotEquals (var "x") (int (-1)))
+        parsesTo "x < -1"  (call "<" (var "x") (int (-1)))
+        parsesTo "x /= -1" (call "/=" (var "x") (int (-1)))
 
     , testCase "subtracting a negative literal" $
         parsesTo "x - -1"
@@ -112,24 +112,45 @@ tests = testGroup "Parse.Expression"
         parsesTo "case x of\n  0w -> 1\n  _ -> 2" (Case () (var "x") [(PLitWord 0, int 1), (PWild, int 2)])
 
     , testCase "symbols don't need spaces" $ do
-        parsesTo "a<=b" (BinOp () LtEq (var "a") (var "b"))
-        parsesTo "a<b&&c||d" (BinOp () Or (BinOp () And (BinOp () Lt (var "a") (var "b")) (var "c")) (var "d"))
+        parsesTo "a<=b" (call "<=" (var "a") (var "b"))
+        parsesTo "a<b&&c||d" (BinOp () Or (BinOp () And (call "<" (var "a") (var "b")) (var "c")) (var "d"))
         parsesTo "\\x.x+1" (Lam () ["x"] (BinOp () Plus (var "x") (int 1)))
         parsesTo "case a of 1->-1" (Case () (var "a") [(PLitInt 1, int (-1))])
 
     , testCase "a minus at the end of a symbol is its own" $ do
         parsesTo "let x=-1 in x" (Let [((), "x", int (-1))] (var "x"))
         parsesTo "x*-1" (BinOp () Times (var "x") (int (-1)))
-        parsesTo "x==-1" (BinOp () Equals (var "x") (int (-1)))
+        parsesTo "x==-1" (call "==" (var "x") (int (-1)))
 
     , testCase "a comment ends a symbol" $ do
         parsesTo "x --> y" (var "x")
         parsesTo "x +-- one\n  1" (BinOp () Plus (var "x") (int 1))
 
-    , testCase "an unknown symbol is an error, read whole" $ do
-        runUntypedExpr "a <+> b" @?= Left "Unknown symbol <+>"
-        runUntypedExpr "a =! b"  @?= Left "Unknown symbol =!"
-        runUntypedExpr "a === b" @?= Left "Unknown symbol ==="
+    , testCase "any symbol is a function, read whole" $ do
+        parsesTo "a <+> b" (call "<+>" (var "a") (var "b"))
+        parsesTo "a =! b"  (call "=!" (var "a") (var "b"))
+        parsesTo "a M.<> b" (call "M.<>" (var "a") (var "b"))
+
+    , testCase "a symbol's first character says how tightly it binds" $ do
+        parsesTo "a ++ b ** c" (call "++" (var "a") (call "**" (var "b") (var "c")))
+        parsesTo "a ** b ^ c" (call "**" (var "a") (call "^" (var "b") (var "c")))
+        parsesTo "a == b ++ c" (call "==" (var "a") (call "++" (var "b") (var "c")))
+        parsesTo "a <> b ++ c" (call "<>" (var "a") (call "++" (var "b") (var "c")))
+        parsesTo "a <> b == c" (call "==" (call "<>" (var "a") (var "b")) (var "c"))
+
+    , testCase "a symbol in brackets is a function" $ do
+        parsesTo "(==)" (var "==")
+        parsesTo "f (M.<>) x" (App () (var "f") [var "M.<>", var "x"])
+        parsesTo "(==) a b" (call "==" (var "a") (var "b"))
+        parsesTo "(+)" (Lam () ["x", "y"] (BinOp () Plus (var "x") (var "y")))
+        parsesTo "(-)" (Lam () ["x", "y"] (BinOp () Minus (var "x") (var "y")))
+        parsesTo "(-1)" (int (-1))
+        parsesTo "let (<+>) x y = x in 1 <+> 2"
+            (Let [((), "<+>", Lam () ["x", "y"] (var "x"))] (call "<+>" (int 1) (int 2)))
+
+    , testCase "a symbol isn't a parameter, and a built in one can't be defined" $ do
+        rejects "let f (==) = 1 in f"
+        rejects "let (+) x y = 1 in 2"
 
     , testCase "negative literal scrutinee" $
         parsesTo "case -1 of\n  -1 -> 5\n  _ -> 6"
@@ -169,7 +190,7 @@ tests = testGroup "Parse.Expression"
 
     , testCase "if-then-else is a case on Bool" $
         parsesTo "if x == 1 then f x else 0"
-            (ifThenElse (BinOp () Equals (var "x") (int 1)) (App () (var "f") [var "x"]) (int 0))
+            (ifThenElse (call "==" (var "x") (int 1)) (App () (var "f") [var "x"]) (int 0))
 
     , testCase "if-then-else nests, and its else branch extends as far as it can" $
         parsesTo "if a then 1 else if b then 2 else 3 + 4"
@@ -307,7 +328,7 @@ tests = testGroup "Parse.Expression"
 
         , testCase "a line starting with an operator, then or else continues the one above" $
             bodyIs ["    a", "    + b", "    == c"]
-                (BinOp () Equals (BinOp () Plus (var "a") (var "b")) (var "c"))
+                (call "==" (BinOp () Plus (var "a") (var "b")) (var "c"))
                 >> bodyIs ["    if a", "    then 1", "    else 2"] (ifThenElse (var "a") (int 1) (int 2))
 
         , testCase "operators left of the block continue it" $
@@ -422,6 +443,9 @@ parsesTo src expected =
 
 var :: ByteString -> Expr () ByteString
 var = Term . Var ()
+
+call :: ByteString -> Expr () ByteString -> Expr () ByteString -> Expr () ByteString
+call f x y = App () (var f) [x, y]
 
 int :: Int -> Expr () ByteString
 int = Term . LitInt

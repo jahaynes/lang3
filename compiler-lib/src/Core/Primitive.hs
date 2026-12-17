@@ -1,0 +1,43 @@
+module Core.Primitive ( inlinePrimitives
+                      , primitives
+                      ) where
+
+import Core.Expression
+import Core.Module      (Fun (..), Module (..))
+import TypeSystem.Types (Type, tyArr, typeBool, typeInt, typeString, typeWord)
+
+import qualified Data.Map.Strict as M
+import           Data.String     (IsString)
+
+-- | The comparisons the machines have, by the names a module declares them
+-- with: primitive intEquals : (Int, Int) -> Bool
+primitives :: (IsString s, Ord s) => [(s, (Op, Type s))]
+primitives =
+    [ ("boolEquals",       (Equals, on typeBool))
+    , ("intEquals",        (Equals, on typeInt))
+    , ("stringEquals",     (Equals, on typeString))
+    , ("wordEquals",       (Equals, on typeWord))
+    , ("intLessEquals",    (LtEq,   on typeInt))
+    , ("stringLessEquals", (LtEq,   on typeString))
+    , ("wordLessEquals",   (LtEq,   on typeWord))
+    ]
+    where
+    on t = tyArr [t, t] typeBool
+
+-- | A primitive is a function like any other, so it can be passed around, but
+-- a call to one in the module that declares it is only its instruction. Nothing
+-- else defined there can be one of these comparisons, which symbols call.
+inlinePrimitives :: Ord s => Module (Expr t s) s -> Module (Expr t s) s
+inlinePrimitives md = md { getFunDefns = [ Fun n (go e) | Fun n e <- getFunDefns md ] }
+    where
+    declared = M.fromList [ (n, op) | Fun n (Lam _ _ (BinOp _ op _ _)) <- getFunDefns md, op `elem` [Equals, LtEq] ]
+
+    go = \case
+        App t (Term (Var _ f)) [a, b] | Just op <- M.lookup f declared -> BinOp t op (go a) (go b)
+        Term tm        -> Term tm
+        App t f xs     -> App t (go f) (map go xs)
+        Lam t vs body  -> Lam t vs (go body)
+        Let bs body    -> Let [ (t, n, go e) | (t, n, e) <- bs ] (go body)
+        DataCon t c xs -> DataCon t c (map go xs)
+        Case t e alts  -> Case t (go e) [ (pat, go alt) | (pat, alt) <- alts ]
+        BinOp t op a b -> BinOp t op (go a) (go b)

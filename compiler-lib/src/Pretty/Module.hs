@@ -4,7 +4,7 @@ module Pretty.Module ( buildModule
 
 import Core.Expression   (Expr, lambdaParams)
 import Core.Module       (Fun (..), Module (..), TypeSig (..))
-import Pretty.Expression (buildExprAt)
+import Pretty.Expression (buildExprAt, nameBS)
 import TypeSystem.Types  (DCon (..), DataDefn (..), Pred (..), Type, layoutType, layoutTypeAt)
 
 import           Data.ByteString         (ByteString)
@@ -15,10 +15,11 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.List               (intersperse)
 
 buildModule :: Eq s => (s -> ByteString) -> Module (Expr t s) s -> Builder
-buildModule toBS (Module dds fos tss fds _ _ _) =
+buildModule toBS (Module dds fos tss fds _ _ _ prs) =
     mconcat . intersperse "\n\n" $
            map (buildDataDefn toBS) dds
         <> map (("foreign " <>) . buildTypeSig toBS) fos
+        <> map (("primitive " <>) . buildTypeSig toBS) prs
         <> map funWithSig fds
         <> map (buildTypeSig toBS) orphanSigs
 
@@ -34,12 +35,12 @@ buildModule toBS (Module dds fos tss fds _ _ _) =
 buildFun :: (s -> ByteString) -> Fun (Expr t s) s -> Builder
 buildFun toBS (Fun f e) =
     let (params, body) = lambdaParams e
-        header = C8.unwords (map toBS (f : params)) <> " = "
+        header = C8.unwords (nameBS (toBS f) : map toBS params) <> " = "
     in B.byteString header <> buildExprAt (BS.length header) toBS body
 
 buildTypeSig :: (s -> ByteString) -> TypeSig s -> Builder
 buildTypeSig toBS (TypeSig n ctx t) =
-    B.byteString (toBS n) <> " : " <> context <> buildType toBS t
+    B.byteString (nameBS (toBS n)) <> " : " <> context <> buildType toBS t
     where
     context = case ctx of
         []  -> mempty

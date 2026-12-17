@@ -4,12 +4,13 @@ module TypeSystem.InferModule ( Imported (..)
                               , inferModuleWith
                               ) where
 
-import Core.Expression             (Expr (..), Term (..), hole, operatorFunction)
+import Core.Expression             (Expr (..), Term (..), hole)
 import Core.FreeVars               (freeVars)
 import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), entryPoint)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
-import Pretty.Expression           (opBS)
+import Core.Primitive              (inlinePrimitives)
+import Transform.Names             (isSymbolChar)
 import TypeSystem.Classes
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver
@@ -22,10 +23,9 @@ import TypeSystem.TypesCallGraph   (buildModuleGraph)
 import           Control.Monad                    (foldM, forM_, mapAndUnzipM, unless, when)
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (evalStateT)
-import qualified Data.ByteString.Char8 as C8
 import           Data.Char                        (isAlphaNum)
 import           Data.Containers.ListUtils        (nubOrd)
-import           Data.List                        (group, intercalate, isPrefixOf, isSuffixOf, sort)
+import           Data.List                        (group, intercalate, sort)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                         (Set)
@@ -68,7 +68,7 @@ inferModuleWith :: (IsString s, Ord s, Show s)
                 => Imported s
                 -> Module (Expr () s) s
                 -> Either s (Module (Expr (Type s) s) s)
-inferModuleWith imported md = do
+inferModuleWith imported md = inlinePrimitives <$> do
 
     let dataDefns = getDataDefns md
         funDefns  = getFunDefns md
@@ -670,12 +670,11 @@ reduceUses ce who = fmap (nubOrd . concat) . traverse one
 
     predVars (Pred _ t) = typeVarsInOrder t
 
-    describeUse x =
-        case [ op | op <- [minBound .. maxBound], Just f <- [operatorFunction op], isBuiltin f (renderName x) ] of
-            op : _ -> C8.unpack (opBS op)
-            []     -> renderName x
+    describeUse x = case takeWhileEnd isSymbolChar (renderName x) of
+        ""     -> renderName x
+        symbol -> symbol
 
-    isBuiltin f x = "Core." `isPrefixOf` x && ('.' : f) `isSuffixOf` x
+    takeWhileEnd p = reverse . takeWhile p . reverse
 
 -- | Drop each predicate another's superclasses imply: Ord a, not
 -- (Eq a, Ord a).

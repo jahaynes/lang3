@@ -35,6 +35,7 @@ data Token = TImport
 
            | TQualLower ByteString
            | TQualUpper ByteString
+           | TQualSymbol ByteString
 
            | TSymbol ByteString
 

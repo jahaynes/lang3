@@ -28,6 +28,7 @@ library
     exposed-modules:  Core.Expression
                       Core.FreeVars
                       Core.Module
+                      Core.Primitive
                       Link
                       Loader
                       Parse.Expression

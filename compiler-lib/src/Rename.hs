@@ -6,11 +6,13 @@ module Rename ( Exports (..)
               , renameModule
               ) where
 
-import Core.Expression  (Expr (..), Term (..), hole, operatorFunction, traverseScoped)
+import Core.Expression  (Expr (..), Term (..), builtinSymbols, hole, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), Import (..), InstanceDefn (..), Module (..),
-                         ModuleName (..), TypeSig (..), builtin, inPrelude, instanceFunName, preludeName, qualify, qualifyFunction,
+                         ModuleName (..), TypeSig (..), inPrelude, instanceFunName, preludeName, qualify, qualifyFunction,
                          renderModuleName)
-import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
+import Core.Primitive   (primitives)
+import Transform.Names  (isSymbolic)
+import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), renderType, splitTyCon)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
@@ -49,7 +51,7 @@ exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =
     Exports { exFunctions    = defined ([ f | Fun f _ <- getFunDefns md, f `S.notMember` instanceFuns ]
                                         <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
-                                        <> [ f | TypeSig f _ _ <- getForeigns md ])
+                                        <> [ f | TypeSig f _ _ <- getForeigns md <> getPrimitives md ])
             , exConstructors = defined [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
             , exTypes        = M.fromList ([ (t, (self, S.fromList [ c | DCon c _ <- dcs ])) | DataDefn t _ dcs <- getDataDefns md ]
                                            <> [ (c, (self, S.fromList (map fst ms))) | ClassDefn _ c _ ms <- getClasses md ]
@@ -133,11 +135,13 @@ renameModule :: ModuleName
              -> Module (Expr () ByteString) ByteString
              -> Either ByteString (Exports, Module (Expr () ByteString) ByteString)
 renameModule self imports exportList md = do
+    sequence_ [ Left [i|#{s} is built in, so it can't be defined|] | (s, _) <- builtinSymbols, s `M.member` exFunctions own ]
     env     <- Env self own <$> traverse importScope imports
     visible <- maybe (pure own) (restrictExports env) exportList
     dds     <- traverse (dataDefn env) (getDataDefns md)
     sigs    <- traverse (typeSig env) (getTypeSigs md)
-    fos     <- traverse (typeSig env) (getForeigns md)
+    fos     <- traverse (foreignSig env) (getForeigns md)
+    prims   <- traverse (primitive env) (getPrimitives md)
     classes <- traverse (classDefn env) (getClasses md)
     insts   <- traverse (instanceDefn env) (getInstances md)
     let instanceFuns = M.fromList [ (f, f') | (InstanceDefn _ _ _ ms, ms') <- zip (getInstances md) insts
@@ -145,8 +149,9 @@ renameModule self imports exportList md = do
     funs    <- traverse (fun env instanceFuns) (getFunDefns md)
     pure (visible, md { getDataDefns = dds
                       , getForeigns  = fos
-                      , getTypeSigs  = sigs
-                      , getFunDefns  = funs
+                      , getTypeSigs  = map fst prims <> sigs
+                      , getFunDefns  = map snd prims <> funs
+                      , getPrimitives = []
                       , getClasses   = classes
                       , getInstances = insts })
 
@@ -159,6 +164,18 @@ renameModule self imports exportList md = do
         DataDefn (q t) vs <$> traverse (\(DCon c fs) -> DCon (q c) <$> traverse (renameType env) fs) dcs
 
     typeSig env (TypeSig f ctx t) = TypeSig (qf f) <$> traverse (renamePred env) ctx <*> renameType env t
+
+    foreignSig env ts@(TypeSig f _ _)
+        | isSymbolic f = Left [i|foreign function #{f} can't be named by a symbol, as its host couldn't define it|]
+        | otherwise    = typeSig env ts
+
+    primitive env ts@(TypeSig f _ _) = do
+        sig@(TypeSig f' ctx t) <- typeSig env ts
+        case lookup f primitives of
+            Nothing -> Left [i|There is no primitive #{f}|]
+            Just (op, expected)
+                | null ctx, t == expected -> pure (sig, Fun f' (Lam () ["x", "y"] (BinOp () op (Term (Var () "x")) (Term (Var () "y")))))
+                | otherwise               -> Left [i|primitive #{f} must have type #{renderType expected}|]
 
     classDefn env (ClassDefn ctx c v ms) =
         ClassDefn <$> traverse (renamePred env) ctx
@@ -179,10 +196,7 @@ renameModule self imports exportList md = do
 
     instanceMethods (InstanceDefn _ _ _ ms) = ms
 
-    fun env instanceFuns (Fun f e) = Fun (M.findWithDefault (qf f) f instanceFuns) <$> renameExpr env S.empty (operators e)
-
-    operators | inPrelude self = id
-              | otherwise      = operatorMethods
+    fun env instanceFuns (Fun f e) = Fun (M.findWithDefault (qf f) f instanceFuns) <$> renameExpr env S.empty e
 
 restrictExports :: Env -> [Export ByteString] -> Either ByteString Exports
 restrictExports env exports = do
@@ -307,23 +321,6 @@ renameType env = go
 
 renamePred :: Env -> Pred ByteString -> Either ByteString (Pred ByteString)
 renamePred env (Pred c t) = Pred <$> resolve env Types c <*> renameType env t
-
--- | Outside the prelude, comparisons are uses of the prelude's functions:
--- see 'operatorFunction'.
-operatorMethods :: Expr () ByteString -> Expr () ByteString
-operatorMethods = go
-    where
-    go = \case
-        Term tm        -> Term tm
-        App t f xs     -> App t (go f) (map go xs)
-        Lam t vs body  -> Lam t vs (go body)
-        Let bs body    -> Let [ (t, n, go e) | (t, n, e) <- bs ] (go body)
-        DataCon t c xs -> DataCon t c (map go xs)
-        Case t s alts  -> Case t (go s) [ (p, go e) | (p, e) <- alts ]
-        BinOp t op a b ->
-            case operatorFunction op of
-                Just f  -> App t (Term (Var () (builtin f))) [go a, go b]
-                Nothing -> BinOp t op (go a) (go b)
 
 renameExpr :: Env -> Set ByteString -> Expr t ByteString -> Either ByteString (Expr t ByteString)
 renameExpr env = traverseScoped var (resolve env Constructors)

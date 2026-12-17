@@ -26,17 +26,22 @@ tests = testGroup "Pipeline"
                     (NTerminate (ATerm (Var int "code")))))
 
     , testCase "< at Int is one call and one primitive" $
-        compiledFun "main = if 1 < 2 then 1 else 0" "Core.Ord.lessThan$Int" >>= (@?=
-            NFun "Core.Ord.lessThan$Int" (MTyArr [int, int] bool) S.empty ["x", "y"]
-                (NLet bool "anf_0" (CExpr (CApp bool (ATerm (Var (MTyArr [int, int] bool) "Ord$Int$Core.Ord.lessEquals"))
+        compiledFun "main = if 1 < 2 then 1 else 0" "Core.Ord.<$Int" >>= (@?=
+            NFun "Core.Ord.<$Int" (MTyArr [int, int] bool) S.empty ["x", "y"]
+                (NLet bool "anf_0" (CExpr (CApp bool (ATerm (Var (MTyArr [int, int] bool) "Ord$Int$Core.Ord.<="))
                                                [ATerm (Var int "y"), ATerm (Var int "x")]))
                     (CExpr (CBinOp bool Equals (ATerm (Var bool "anf_0")) (ACon bool "False")))))
+
+    , testCase "== at Int is one primitive" $
+        compiledFun "main = if 1 == 2 then 1 else 0" "Eq$Int$Core.Eq.==" >>= (@?=
+            NFun "Eq$Int$Core.Eq.==" (MTyArr [int, int] bool) S.empty ["x", "y"]
+                (CExpr (CBinOp bool Equals (ATerm (Var int "x")) (ATerm (Var int "y")))))
 
     , testCase "only the prelude's functions are from the prelude" $
         compiled (C8.unlines
             [ "Box = Box Int"
             , "instance Eq Box"
-            , "    equals a b = True"
+            , "    (==) a b = True"
             , "class Size a"
             , "    size : a -> Int"
             , "instance Size Int"
@@ -47,7 +52,7 @@ tests = testGroup "Pipeline"
             Left err -> assertFailure (C8.unpack err)
             Right (NModule fs) ->
                 S.fromList [ n | NFun n _ _ _ _ <- fs, not (fromPrelude n) ] @?=
-                    S.fromList [ "Eq$Main.Box$Core.Eq.equals", "Main.Size$Int$Main.size"
+                    S.fromList [ "Eq$Main.Box$Core.Eq.==", "Main.Size$Int$Main.size"
                                , "Main.f", "Main.f$0", "Main.main", startPoint ]
 
     , testGroup "main must be an Int, or a function from () to one"
@@ -65,7 +70,7 @@ tests = testGroup "Pipeline"
             rejectsWith "f x = f x\nmain = f 1" "In <main>: main must have type Int or () ->{IO} Int, but has type a0"
 
         , testCase "a class method" $
-            rejectsWith "main = equals"
+            rejectsWith "main = (==)"
                 "In <main>: main must have type Int or () ->{IO} Int, but has type Eq a0 => (a0, a0) -> Bool"
 
         , testCase "a function of something else" $
@@ -110,7 +115,7 @@ tests = testGroup "Pipeline"
             rejectsWith "main () =\n    putStrLn \"a\"\n    _" "In <main>: main has a hole _ : Int"
 
         , testCase "in an instance" $
-            rejectsWith "Box = Box Int\ninstance Eq Box\n    equals a b = _\nmain = 1"
+            rejectsWith "Box = Box Int\ninstance Eq Box\n    (==) a b = _\nmain = 1"
                 "In <main>: instance Eq Box has a hole _ : Bool\n    a : Box\n    b : Box"
 
         , testCase "with a let's variables, and not a () or _ parameter" $ do
@@ -129,11 +134,11 @@ tests = testGroup "Pipeline"
                 "In <main>: f needs Eq (a0 -> a0) for its use of has, but there is no such instance"
 
         , testCase "names the instance it got stuck at" $
-            rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq a => Eq (List a)\n    equals xs ys = True\nf = Cons (\\z. z + 1) Nil == Nil\nmain = 1"
+            rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq a => Eq (List a)\n    (==) xs ys = True\nf = Cons (\\z. z + 1) Nil == Nil\nmain = 1"
                 "In <main>: f needs Eq (List (Int -> Int)) for its use of ==, which needs Eq (Int -> Int), but there is no such instance"
 
         , testCase "in an instance's method, names the instance" $
-            rejectsWith "Pair a b = Pair a b\ninstance Eq (Pair a b)\n    equals p q = case p of\n        Pair x y -> case q of\n            Pair u v -> x == u\nmain = 1"
+            rejectsWith "Pair a b = Pair a b\ninstance Eq (Pair a b)\n    (==) p q = case p of\n        Pair x y -> case q of\n            Pair u v -> x == u\nmain = 1"
                 "In <main>: instance Eq (Pair a b) needs Eq a, which its context doesn't provide"
 
         , testCase "qualifies other modules' names" $

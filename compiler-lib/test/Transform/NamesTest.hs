@@ -55,7 +55,7 @@ generated =
 
 instances :: [ByteString]
 instances = [ instanceFunName c t m | c <- ["Eq", "Main.Size"], t <- ["Int", "Main.Box", "List"]
-                                    , m <- ["equals", "Core.equals", "m0", "Main.size"] ]
+                                    , m <- ["equals", "Core.equals", "m0", "Main.size", "==", "Core.Ord.<="] ]
 
 specialisations :: [ByteString]
 specialisations = [ specialisationName f args | f <- sources <> instances, args <- typeArgs ]

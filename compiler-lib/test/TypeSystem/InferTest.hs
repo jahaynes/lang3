@@ -142,7 +142,7 @@ tests = testGroup "Infer"
 
     , testCase "equality on a type without an Eq instance is rejected" $
         failsModuleWith [listDefn]
-            [("it", BinOp () Equals (DataCon () "Cons" [int 1, DataCon () "Nil" []]) (DataCon () "Nil" []))]
+            [("it", App () (Term (Var () "==")) [DataCon () "Cons" [int 1, DataCon () "Nil" []], DataCon () "Nil" []])]
             "it needs Eq (List Int) for its use of ==, but there is no such instance"
 
     , testCase "equality's operands must have the same type" $
@@ -178,12 +178,12 @@ tests = testGroup "Infer"
 
     , testCase "< is a use of Ord's" $
         annotatesTo [("it", "1 < 2")] "it" $
-            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.Ord.lessThan"))
+            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.Ord.<"))
                 [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "== is a use of Eq's method" $
         annotatesTo [("it", "1 == 2")] "it" $
-            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.Eq.equals"))
+            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.Eq.=="))
                 [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "a function called in a binop is found in the call graph" $
@@ -342,7 +342,7 @@ tests = testGroup "Infer"
                 "class Functor is of types taking 1 argument(s), but Pair takes 2"
 
         , testCase "a class of types can't have one that takes arguments" $
-            rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq List\n    equals x y = True\nmain = 1"
+            rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq List\n    (==) x y = True\nmain = 1"
                 "type List takes 1 argument(s), but is given 0 in instance Eq List"
 
         , testCase "a class's variable always takes the same number" $
@@ -393,11 +393,11 @@ tests = testGroup "Infer"
             compiles "class Le a\n    le : (a, a) -> Bool\nclass Le a => Lt a\n    lt : (a, a) -> Bool\ninstance Lt Int\n    lt x y = x < y\ninstance Le Int\n    le x y = x < y || x == y\nmain = 1"
 
         , testCase "a parametric instance's context must give its superclass instance's" $
-            rejectsWith (classLe <> "Box a = Box a\nclass Show a\n    show : a -> Int\ninstance Show a => Eq (Box a)\n    equals x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
+            rejectsWith (classLe <> "Box a = Box a\nclass Show a\n    show : a -> Int\ninstance Show a => Eq (Box a)\n    (==) x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
                 "instance Le (Box a) needs Show a for its superclass instance Eq (Box a)"
 
         , testCase "a parametric instance's context can give its superclass instance's through a superclass" $
-            compiles (classLe <> "Box a = Box a\ninstance Eq a => Eq (Box a)\n    equals x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
+            compiles (classLe <> "Box a = Box a\ninstance Eq a => Eq (Box a)\n    (==) x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
 
         , testCase "a superclass must constrain the class's own variable" $
             rejectsWith "class Eq b => A a\n    a : a -> Int\nmain = 1"

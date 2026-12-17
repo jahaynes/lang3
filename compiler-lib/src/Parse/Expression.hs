@@ -1,6 +1,6 @@
-module Parse.Expression ( knownSymbols
-                        , parseBlock
+module Parse.Expression ( parseBlock
                         , parseExpr
+                        , parseFunctionName
                         , parseConName
                         , parseLowerStart
                         , parseNamed
@@ -22,6 +22,7 @@ import           Data.ByteString       (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Foldable         (toList)
 import           Data.Functor ((<&>))
+import           Data.Maybe            (isJust)
 import           Data.Vector           ((!?))
 
 data Line = Bare (Expr () ByteString)
@@ -50,51 +51,66 @@ parseLine = letLine <|> (Bare <$> parseExpr)
 andThen :: Pattern ByteString -> Expr () ByteString -> Expr () ByteString -> Expr () ByteString
 andThen p e rest = Case () e [(p, rest)]
 
+-- | How tightly a symbol binds, loosest first, which is up to its first
+-- character. Comparisons don't chain.
+data Level = Disjunction | Conjunction | Comparison | Other | Addition | Multiplication | Power
+    deriving Eq
+
+level :: ByteString -> Level
+level s
+    | s `elem` ["==", "/=", "<", "<=", ">", ">="] = Comparison
+    | otherwise = case C8.take 1 s of
+        "|" -> Disjunction
+        "&" -> Conjunction
+        "+" -> Addition
+        "-" -> Addition
+        "*" -> Multiplication
+        "/" -> Multiplication
+        "%" -> Multiplication
+        "^" -> Power
+        _   -> Other
+
 parseExpr :: Parser ParseState (Expr () ByteString)
-parseExpr = parseBoolOr
-
-parseBoolOr :: Parser ParseState (Expr () ByteString)
-parseBoolOr = leftAssoc parseBoolAnd (parseSymbol disjunction)
-
-parseBoolAnd :: Parser ParseState (Expr () ByteString)
-parseBoolAnd = leftAssoc parseComp (parseSymbol conjunction)
-
-parseComp :: Parser ParseState (Expr () ByteString)
-parseComp = do
-    x <- parseSum
-    (BinOp () <$> parseSymbol comparison <*> pure x <*> parseSum) <|> pure x
-
-parseSum :: Parser ParseState (Expr () ByteString)
-parseSum = leftAssoc parseProduct (parseSymbol addition <|> minus)
+parseExpr = disjunction
 
     where
-    minus = Minus <$ satisfying (not . startsBlockLine) <* token TMinus
+    disjunction    = leftAssoc conjunction    (parseInfix Disjunction)
+    conjunction    = leftAssoc comparison     (parseInfix Conjunction)
+    other          = leftAssoc addition       (parseInfix Other)
+    addition       = leftAssoc multiplication (parseInfix Addition <|> minus)
+    multiplication = leftAssoc power          (parseInfix Multiplication)
+    power          = leftAssoc parseApply     (parseInfix Power)
 
-parseProduct :: Parser ParseState (Expr () ByteString)
-parseProduct = leftAssoc parseApply (parseSymbol multiplication)
+    comparison = do
+        x <- other
+        (parseInfix Comparison <*> pure x <*> other) <|> pure x
 
-disjunction, conjunction, comparison, addition, multiplication :: [(ByteString, Op)]
-disjunction    = [("||", Or)]
-conjunction    = [("&&", And)]
-comparison     = [("==", Equals), ("/=", NotEquals), ("<", Lt), ("<=", LtEq), (">", Gt), (">=", GtEq)]
-addition       = [("+", Plus)]
-multiplication = [("*", Times), ("/", Div)]
+    minus = BinOp () Minus <$ satisfying (not . startsBlockLine) <* token TMinus
 
-knownSymbols :: [ByteString]
-knownSymbols = map fst (concat [disjunction, conjunction, comparison, addition, multiplication])
+type Infix = Expr () ByteString -> Expr () ByteString -> Expr () ByteString
 
-parseSymbol :: [(ByteString, Op)] -> Parser ParseState Op
-parseSymbol symbols = parseSatisfy "symbol" $ \case
-    TSymbol s -> lookup s symbols
-    _         -> Nothing
+parseInfix :: Level -> Parser ParseState Infix
+parseInfix l = infixCall <$> parseSymbolWhere ((== l) . level . snd . C8.breakEnd (== '.'))
+
+-- | x == y is (==) x y, unless the symbol is built in.
+infixCall :: ByteString -> Infix
+infixCall s = case lookup s builtinSymbols of
+    Just op -> BinOp () op
+    Nothing -> \x y -> App () (Term (Var () s)) [x, y]
+
+parseSymbolWhere :: (ByteString -> Bool) -> Parser ParseState ByteString
+parseSymbolWhere p = parseSatisfy "symbol" $ \case
+    TSymbol s     | p s -> Just s
+    TQualSymbol s | p s -> Just s
+    _                   -> Nothing
 
 leftAssoc :: Parser ParseState (Expr () ByteString)
-          -> Parser ParseState Op
+          -> Parser ParseState Infix
           -> Parser ParseState (Expr () ByteString)
-leftAssoc operand op = do
+leftAssoc operand symbol = do
     x  <- operand
-    ys <- many ((,) <$> op <*> operand)
-    pure $ foldl' (\e (o, y) -> BinOp () o e y) x ys
+    ys <- many ((,) <$> symbol <*> operand)
+    pure $ foldl' (\e (f, y) -> f e y) x ys
 
 parseApply :: Parser ParseState (Expr () ByteString)
 parseApply = parseCase <|> parseApp
@@ -163,6 +179,7 @@ parseBinding = discard <|> named
 
     named = do
         (f, xs) <- parseNamed
+        _       <- if isJust (lookup f builtinSymbols) then Parser (const (Left "built in")) else pure ()
         e       <- token TEq *> parseBlock
         pure $ Let [((), f, parameters xs e)]
 
@@ -181,6 +198,7 @@ parseLambda = do
     pure $ parameters (p:ps) body
 
 data Param = Named ByteString
+           | Symbolic ByteString
            | Unit
            | Ignored
 
@@ -191,10 +209,23 @@ parseParam = (Named <$> parseLowerStart)
 
 -- | A name being defined, and its parameters.
 parseNamed :: Parser ParseState (ByteString, [Param])
-parseNamed = parseWhileColumns1 MoreRight parseParam >>= \case
-    (Named f, ps) -> pure (f, ps)
-    (Unit, _)     -> Parser (const (Left "() can't be defined"))
-    (Ignored, _)  -> Parser (const (Left "_ can't be defined"))
+parseNamed = parseWhileColumns1 MoreRight (parseParam <|> (Symbolic <$> parseSymbolName)) >>= \case
+    (_, ps) | not (null [ s | Symbolic s <- ps ]) -> Parser (const (Left "a parameter can't be a symbol"))
+    (Named f, ps)    -> pure (f, ps)
+    (Symbolic f, ps) -> pure (f, ps)
+    (Unit, _)        -> Parser (const (Left "() can't be defined"))
+    (Ignored, _)     -> Parser (const (Left "_ can't be defined"))
+
+-- | A function's name where it's defined: f, or (==).
+parseFunctionName :: Parser ParseState ByteString
+parseFunctionName = parseLowerStart <|> parseSymbolName
+
+parseSymbolName :: Parser ParseState ByteString
+parseSymbolName = token TLParen *> parseSatisfy "symbol" name <* token TRParen
+    where
+    name = \case
+        TSymbol s -> Just s
+        _         -> Nothing
 
 -- | A () parameter is matched against (), so that's its type.
 parameters :: [Param] -> Expr () ByteString -> Expr () ByteString
@@ -203,9 +234,10 @@ parameters ps body = Lam () (zipWith name [0 ..] ps) (foldr match body (zip [0 .
 
     where
     name n = \case
-        Named v -> v
-        Unit    -> unitParam n
-        Ignored -> ignoredParam n
+        Named v    -> v
+        Symbolic v -> v
+        Unit       -> unitParam n
+        Ignored    -> ignoredParam n
 
     match (n, Unit) e = Case () (Term (Var () (unitParam n))) [(PDataCon (builtin unitConstructor) [], e)]
     match _         e = e
@@ -249,7 +281,18 @@ parseLiteral = Term <$> parseLitString
                   <|> (satisfying startsBlockLine *> (token TMinus <|> token TAmbiguous))
 
 parseVariable :: Parser ParseState (Expr () ByteString)
-parseVariable = Term . Var () <$> parseVarName
+parseVariable = (Term . Var () <$> parseVarName)
+            <|> (token TLParen *> symbol <* token TRParen)
+
+    where
+    symbol = (function <$> parseSymbolWhere (const True))
+         <|> (wrap (BinOp () Minus) <$ token TNegate)
+
+    function s | isJust (lookup s builtinSymbols) = wrap (infixCall s)
+               | otherwise                        = Term (Var () s)
+
+    -- A built in symbol isn't a function until it's made one.
+    wrap f = Lam () ["x", "y"] (f (Term (Var () "x")) (Term (Var () "y")))
 
 -- | Before an arrow it's the next alternative's pattern.
 parseHole :: Parser ParseState (Expr () ByteString)

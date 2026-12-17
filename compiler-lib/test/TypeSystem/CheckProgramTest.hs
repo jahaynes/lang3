@@ -262,8 +262,8 @@ coreArities :: [(ByteString, Int)]
 coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, 2) | (c, t) <- coreInstances ]
     where
     method = \case
-        "Eq" -> "equals"
-        _    -> "lessEquals"
+        "Eq" -> "=="
+        _    -> "<="
 
 hashOf :: ByteString -> IO String
 hashOf a = show . ifaceHash <$> ifaceOf [("A", a)] "A"

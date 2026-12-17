@@ -26,6 +26,7 @@ import           Data.Vector     ((!?))
 
 data ModuleElement s = ModuleDataDefn (DataDefn s)
                      | ModuleForeign (TypeSig s)
+                     | ModulePrimitive (TypeSig s)
                      | ModuleTypeSig (TypeSig s)
                      | ModuleFunDefn (Fun (Expr () s) s)
                      | ModuleClass (ClassDefn s)
@@ -38,6 +39,7 @@ parseDefns = foldMap element . V.toList <$> many parseDefn
     element = \case
         ModuleDataDefn dd    -> mempty { getDataDefns = [dd] }
         ModuleForeign ts     -> mempty { getForeigns = [ts] }
+        ModulePrimitive ts   -> mempty { getPrimitives = [ts] }
         ModuleTypeSig ts     -> mempty { getTypeSigs = [ts] }
         ModuleFunDefn fd     -> mempty { getFunDefns = [fd] }
         ModuleClass cd       -> mempty { getClasses = [cd] }
@@ -91,7 +93,7 @@ parseHeader = do
         notAtLineStarts (notAtLineStart parseExport)
 
 parseExport :: Parser ParseState (Export ByteString)
-parseExport = (ExportFun <$> parseLowerStart)
+parseExport = (ExportFun <$> parseFunctionName)
           <|> (ExportTypeAll "()" <$ parseUnit)
           <|> (do t <- parseUpperStart
                   (ExportTypeAll t <$ (token TLParen *> token TDot *> token TDot *> token TRParen))
@@ -101,6 +103,7 @@ parseDefn :: Parser ParseState (ModuleElement ByteString)
 parseDefn = atLineStart $ (ModuleClass    <$> parseClassDefn)
                       <|> (uncurry ModuleInstance <$> parseInstanceDefn)
                       <|> (ModuleForeign  <$> parseForeign)
+                      <|> (ModulePrimitive <$> parsePrimitive)
                       <|> (ModuleDataDefn <$> parseDataDefn)
                       <|> (ModuleTypeSig  <$> parseTypeSig)
                       <|> (ModuleFunDefn  <$> parseFunDefn)
@@ -113,7 +116,7 @@ parseClassDefn = do
     ClassDefn ctx name var <$> indented (notAtLineStart parseMethodSig)
 
     where
-    parseMethodSig = (,) <$> parseLowerStart <* token TColon <*> parseType
+    parseMethodSig = (,) <$> parseFunctionName <* token TColon <*> parseType
 
 parseInstanceDefn :: Parser ParseState (InstanceDefn ByteString, [Fun (Expr () ByteString) ByteString])
 parseInstanceDefn = do
@@ -164,12 +167,16 @@ parseDataDefn = do
 parseForeign :: Parser ParseState (TypeSig ByteString)
 parseForeign = token TForeign *> notAtLineStart parseSignature
 
+-- | Not a keyword anywhere else.
+parsePrimitive :: Parser ParseState (TypeSig ByteString)
+parsePrimitive = atLineStart (token (TLowerStart "primitive")) *> notAtLineStart parseSignature
+
 parseTypeSig :: Parser ParseState (TypeSig ByteString)
 parseTypeSig = atLineStart parseSignature
 
 parseSignature :: Parser ParseState (TypeSig ByteString)
 parseSignature = do
-    name <- parseLowerStart
+    name <- parseFunctionName
     _    <- notAtLineStart (token TColon)
     TypeSig name <$> (parseContext <|> pure []) <*> parseType
 

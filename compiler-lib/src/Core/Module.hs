@@ -27,7 +27,7 @@ module Core.Module ( ClassDefn (..)
                    , wholeModule
                    ) where
 
-import Transform.Names  (instanceFunName, startPoint)
+import Transform.Names  (instanceFunName, isSymbolChar, startPoint)
 import TypeSystem.Types (DataDefn, Pred, Type)
 
 import           Control.Monad           (foldM)
@@ -50,14 +50,16 @@ data Module a s =
            , getInstances :: ![InstanceDefn s]
            , getContexts  :: !(Map s [Pred s])
              -- ^ each typed function's context, in its own type variables
+           , getPrimitives :: ![TypeSig s]
+             -- ^ functions that are instructions, until they're renamed
            } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Module a s) where
-    Module dds fos tss fds cls ins ctx <> Module dds' fos' tss' fds' cls' ins' ctx' =
-        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx')
+    Module dds fos tss fds cls ins ctx prs <> Module dds' fos' tss' fds' cls' ins' ctx' prs' =
+        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs')
 
 instance Ord s => Monoid (Module a s) where
-    mempty = Module [] [] [] [] [] [] mempty
+    mempty = Module [] [] [] [] [] [] mempty []
 
 -- | A class: its superclasses, its name, its type variable, and its
 -- methods' types.
@@ -174,7 +176,7 @@ unqualifyOwn name = C8.concat . map unqualify . C8.groupBy (\a b -> isNameChar a
                Just rest | not (BS.null rest), C8.all (\c -> c /= '.' && c /= '$') rest -> rest <> dots
                _ -> word
 
-    isNameChar c = isAlphaNum c || c `elem` ("_'.$" :: String)
+    isNameChar c = isAlphaNum c || isSymbolChar c || c `elem` ("_'.$" :: String)
 
 inImportOrder :: ByteString
               -> (a -> (ModuleName, [ModuleName]))

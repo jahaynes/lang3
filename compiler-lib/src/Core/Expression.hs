@@ -2,9 +2,9 @@ module Core.Expression ( Expr (..)
                        , Op (..)
                        , Pattern (..)
                        , Term (..)
+                       , builtinSymbols
                        , hole
                        , lambdaParams
-                       , operatorFunction
                        , patternVars
                        , shortCircuitsOn
                        , takesArguments
@@ -50,17 +50,10 @@ data Op = Plus | Minus | Times | Div
         | And | Or
     deriving (Bounded, Enum, Eq, Ord, Show)
 
--- | Outside the prelude, these operators are uses of the prelude's
--- functions, whichever of its modules defines them. The prelude's own are the primitives they're built from.
-operatorFunction :: IsString s => Op -> Maybe s
-operatorFunction = \case
-    Equals    -> Just "equals"
-    NotEquals -> Just "notEquals"
-    Lt        -> Just "lessThan"
-    LtEq      -> Just "lessEquals"
-    Gt        -> Just "greaterThan"
-    GtEq      -> Just "greaterEquals"
-    _         -> Nothing
+-- | The symbols that aren't functions: logic, as it might not evaluate its
+-- second operand, and arithmetic, as it's on both Ints and Words.
+builtinSymbols :: IsString s => [(s, Op)]
+builtinSymbols = [("&&", And), ("||", Or), ("+", Plus), ("-", Minus), ("*", Times), ("/", Div)]
 
 data Term t s
     = Var !t !s

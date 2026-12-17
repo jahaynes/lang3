@@ -143,7 +143,7 @@ binOpConstraints op ta tb =
     where
     both ty = ([Equal ty ta, Equal ty tb], ty)
     arithmetic = ([Equal ta tb, Arithmetic ta], ta)
-    -- Only the prelude uses comparisons as primitives, on types they work on.
+    -- Only primitives are these, with types they work on.
     compares = ([Equal ta tb], typeBool)
 
 -- | A variable's use needs its type scheme's context, at the type it's used at.

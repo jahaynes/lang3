@@ -90,7 +90,7 @@ tests = testGroup "Parse.Module"
 
     , testCase "parenthesised comparisons chain" $
         funsAre "f = (a < b) == c"
-            [Fun "f" (BinOp () Equals (BinOp () Lt (var "a") (var "b")) (var "c"))]
+            [Fun "f" (call "==" (call "<" (var "a") (var "b")) (var "c"))]
 
     , testCase "data definition" $
         dataDefnsAre "List a = Nil | Cons a (List a)"
@@ -227,10 +227,10 @@ tests = testGroup "Parse.Module"
             getFunDefns pm @?= [Fun "main" (int 1)]
 
     , testCase "a class's superclass" $
-        parsed "class Eq a => Ord a\n    lessEquals : (a, a) -> Bool\nmain = 1" $ \pm ->
+        parsed "class Eq a => Ord a\n    (<=) : (a, a) -> Bool\nmain = 1" $ \pm ->
             getClasses pm @?=
                 [ClassDefn [Pred "Eq" (TyVar "a")] "Ord" "a"
-                    [("lessEquals", tyArr [TyVar "a", TyVar "a"] (TyCon "Bool"))]]
+                    [("<=", tyArr [TyVar "a", TyVar "a"] (TyCon "Bool"))]]
 
     , testCase "a class's superclasses" $
         parsed "class (Eq a, Show a) => Key a\n    key : a -> Int\nmain = 1" $ \pm ->
@@ -302,6 +302,8 @@ tests = testGroup "Parse.Module"
                    \                                     -1 -> 0\n\
                    \                                     n -> n\n\
                    \                       _ -> -2 in h + 1\n\
+                   \(<+>) : (Int, Int) -> Int\n\
+                   \(<+>) x y = let (%) a b = a in fold (<+>) x % y\n\
                    \act : (Int ->{e} Int, List (Int ->{IO} Int)) ->{IO, e} Int -> Int\n\
                    \orphan : Pair Int (List Bool)"
     ]
@@ -324,6 +326,9 @@ roundTrips src = parsed src $ \pm ->
 printsAs :: ByteString -> [ByteString] -> Assertion
 printsAs src expected = parsed src $ \pm ->
     C8.lines (prettyModule pm) @?= expected
+
+call :: ByteString -> Expr () ByteString -> Expr () ByteString -> Expr () ByteString
+call f x y = App () (Term (Var () f)) [x, y]
 
 funsAre :: ByteString -> [Fun (Expr () ByteString) ByteString] -> Assertion
 funsAre src expected = parsed src $ \pm -> getFunDefns pm @?= expected

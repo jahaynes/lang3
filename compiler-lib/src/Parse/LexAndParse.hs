@@ -57,7 +57,6 @@ lexAndParseWith p source = do
     let lineStarts = findLineStarts source
     (positions, tokens) <- runLexer source
     checkLiterals tokens
-    checkSymbols tokens
     let pr = runParser p $ ParseState { ps_tokens     = tokens
                                       , ps_pos        = 0
                                       , ps_positions  = positions
@@ -81,12 +80,6 @@ checkLiterals tokens = mapM_ check (V.zip (V.cons TEq tokens) tokens)
     largestAfter prev
         | prev `elem` [TNegate, TMinus, TAmbiguous] = negate (toInteger (minBound :: Int))
         | otherwise                                 = toInteger (maxBound :: Int)
-
-checkSymbols :: Vector Token -> Either ByteString ()
-checkSymbols tokens =
-    case [ s | TSymbol s <- V.toList tokens, s `notElem` knownSymbols ] of
-        []    -> Right ()
-        s : _ -> Left [i|Unknown symbol #{s}|]
 
 data LineState =
     LineState { newLines  :: ![Int]

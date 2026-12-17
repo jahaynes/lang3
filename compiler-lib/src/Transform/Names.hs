@@ -2,6 +2,8 @@ module Transform.Names ( anfTemp
                        , etaParam
                        , ignoredParam
                        , instanceFunName
+                       , isSymbolChar
+                       , isSymbolic
                        , lifted
                        , renamed
                        , specialisationName
@@ -13,12 +15,22 @@ module Transform.Names ( anfTemp
 import TypeSystem.Types (Type (..), renderName)
 
 import           Control.Monad.Trans.RWS.Strict (RWST, asks, local)
+import           Data.ByteString                (ByteString)
+import qualified Data.ByteString.Char8 as C8
 import           Data.List                      (intercalate)
 import           Data.Map.Strict                (Map)
 import qualified Data.Map.Strict as M
 import           Data.String                    (IsString (..))
 
--- | A source name is letters and digits only, so every generated name has
+-- | What a symbol is made of. A function can be named by one.
+isSymbolChar :: Char -> Bool
+isSymbolChar = (`elem` ("!#%&*+-/:<=>?@^|~" :: String))
+
+-- | Whether a name, perhaps qualified, is a symbol.
+isSymbolic :: ByteString -> Bool
+isSymbolic = maybe False (isSymbolChar . snd) . C8.unsnoc
+
+-- | A source name is letters and digits, or symbols, so every generated name has
 -- a "$" or "_", and each phase's are shaped differently: NamesTest checks
 -- both.
 

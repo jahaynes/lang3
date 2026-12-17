@@ -148,6 +148,22 @@ tests = testGroup "Loader"
         , testCase "errors name the module they're in" $
             failsWith [("A", "a = nope")] "import A\nmain = a" "In A: Not in scope: function nope"
 
+        , testCase "a symbol is imported, exported and qualified like any function" $ do
+            let a = ("A", "export (<+>)\n(<+>) x y = x\n(%) x y = y")
+            mainIs [a] "import A\nmain = 1 <+> 2"                 (called "A.<+>")
+            mainIs [a] "import A ((<+>))\nmain = 1 <+> 2"         (called "A.<+>")
+            mainIs [a] "import qualified A as M\nmain = 1 M.<+> 2" (called "A.<+>")
+            failsWith [a] "import A\nmain = 1 % 2" "Not in scope: function %"
+
+        , testCase "a module's own == hides the prelude's" $
+            mainIs [] "(==) x y = x\nmain = 1 == 2" (called "Main.==")
+
+        , testCase "what can't be defined, or be a primitive" $ do
+            failsWith [] "(+) x y = 1\nmain = 1" "+ is built in"
+            failsWith [] "foreign (<+>) : Int -> Int\nmain = 1" "can't be named by a symbol"
+            failsWith [] "primitive nope : (Int, Int) -> Bool\nmain = 1" "There is no primitive nope"
+            failsWith [] "primitive intEquals : (Word, Word) -> Bool\nmain = 1" "primitive intEquals must have type (Int, Int) -> Bool"
+
         , testCase "Main can't be imported" $
             failsWith [("A", "import Main\na = 1")] "import A\nmain = a" "Import cycle: <main> -> A -> <main>"
 
@@ -523,6 +539,9 @@ mainIs mods src expected =
     load mods src >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md -> lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ] @?= Just expected
+
+called :: ByteString -> Expr () ByteString
+called f = App () (Term (Var () f)) [Term (LitInt 1), Term (LitInt 2)]
 
 ab :: (ByteString, ByteString)
 ab = ("A", "f = 1\ng = 2")

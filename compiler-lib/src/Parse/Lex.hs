@@ -3,13 +3,13 @@ module Parse.Lex ( runLexer
 
 import Parse.Parser
 import Parse.Token
+import Transform.Names (isSymbolChar)
 
 import           Data.ByteString             (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import           Data.Char                   (isAlphaNum, isDigit, isLower, isSpace, isUpper)
 import           Data.Foldable               (toList)
-import           Data.Functor                ((<&>))
 import           Data.Vector                 (Vector)
 import qualified Data.Vector as V
 
@@ -47,6 +47,7 @@ parseToken = keyword
          <|> (TLitString <$> litString)
          <|> variable
          <|> qualifiedVariable
+         <|> qualifiedSymbol
          <|> qualifiedConstructor
          <|> constructor
 
@@ -76,7 +77,9 @@ parseToken = keyword
           <|> positioned TRBrace (string "}")
 
     symbol :: Parser LexState Token
-    symbol = symbolRun <&> \case
+    symbol = classify <$> symbolRun
+
+    classify = \case
         "="  -> TEq
         ":"  -> TColon
         "|"  -> TPipe
@@ -99,6 +102,13 @@ parseToken = keyword
 
     qualifiedVariable :: Parser LexState Token
     qualifiedVariable = TQualLower <$> qualified lowerStart
+
+    qualifiedSymbol :: Parser LexState Token
+    qualifiedSymbol = TQualSymbol <$> qualified symbolName
+
+    symbolName = symbolRun >>= \run -> case classify run of
+        TSymbol s -> pure s
+        _         -> Parser (const (Left "syntax, not a symbol"))
 
     qualifiedConstructor :: Parser LexState Token
     qualifiedConstructor = TQualUpper <$> qualified upperStart
@@ -144,8 +154,9 @@ disambiguateNegation tokens = V.zipWith minus (V.cons TAmbiguous tokens) tokens
         _             -> False
 
     beforeExpression = \case
-        TSymbol _ -> True
-        t         -> t `elem` [TMinus, TEq, TArr, TDot, TLParen, TComma, TIn, TIf, TThen, TElse, TCase, TOf]
+        TSymbol _     -> True
+        TQualSymbol _ -> True
+        t             -> t `elem` [TMinus, TEq, TArr, TDot, TLParen, TComma, TIn, TIf, TThen, TElse, TCase, TOf]
 
 pDropWhile :: (Char -> Bool) -> Parser LexState ()
 pDropWhile p = Parser $ \ls -> f ls (ls_pos ls)
@@ -224,9 +235,6 @@ digits = takeWhile1 "digits" isDigit
 symbolRun :: Parser LexState ByteString
 symbolRun = takeSome "a symbol" (C8.dropWhileEnd (== '-') . fst . BS.breakSubstring "--" . C8.takeWhile isSymbolChar)
         <|> ("-" <$ string "-")
-
-isSymbolChar :: Char -> Bool
-isSymbolChar = (`elem` ("!#%&*+-/:<=>?@^|~" :: String))
 
 takeWhile1 :: ByteString -> (Char -> Bool) -> Parser LexState ByteString
 takeWhile1 what p = takeSome what (C8.takeWhile p)

@@ -3,10 +3,13 @@ module Pretty.Expression ( buildExpr
                          , buildOp
                          , buildPattern
                          , buildTerm
+                         , nameBS
                          , opBS
                          ) where
 
 import Core.Expression (Expr (..), Op (..), Pattern (..), Term (..))
+
+import Transform.Names (isSymbolic)
 
 import           Control.Monad.Trans.State.Strict (State, evalState, get, modify', put)
 import           Data.ByteString                  (ByteString)
@@ -74,8 +77,8 @@ buildExprAt col toBS e = evalState (go e) col
         let (binder, rhs) = letParts f e1
         in cat [binder, str " = ", go rhs]
 
-    letParts f (Lam _ xs body) = (names (f:xs), body)
-    letParts f e1              = (str (toBS f), e1)
+    letParts f (Lam _ xs body) = (str (C8.unwords (nameBS (toBS f) : map toBS xs)), body)
+    letParts f e1              = (str (nameBS (toBS f)), e1)
 
     names = str . C8.unwords . map toBS
 
@@ -123,10 +126,14 @@ buildTerm toBS = B.byteString . termBS toBS
 
 termBS :: (s -> ByteString) -> Term t s -> ByteString
 termBS toBS = \case
-    Var _ v     -> toBS v
+    Var _ v     -> nameBS (toBS v)
     LitInt n    -> C8.pack (show n)
     LitWord n   -> C8.pack (show n <> "w")
     LitString s -> C8.pack (show (C8.unpack (toBS s)))
+
+-- | A function's name, where it isn't between its arguments.
+nameBS :: ByteString -> ByteString
+nameBS n = if isSymbolic n then "(" <> n <> ")" else n
 
 str :: ByteString -> State Int Builder
 str s = B.byteString s <$ modify' (+ BS.length s)
