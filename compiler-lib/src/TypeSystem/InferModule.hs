@@ -335,9 +335,12 @@ instanceSigs ce (InstanceDefn ctx c t ms) =
 -- | Top-level functions and data constructors share one namespace.
 checkDuplicates :: (IsString s, Ord s, Show s) => [s] -> Either s ()
 checkDuplicates names =
-    case [ n | n : _ : _ <- group (sort names) ] of
+    case duplicates names of
         []    -> Right ()
         n : _ -> Left $ fromString [iii|duplicate definition of #{renderName n}|]
+
+duplicates :: Ord s => [s] -> [s]
+duplicates names = [ n | n : _ : _ <- group (sort names) ]
 
 constructorTypes :: (IsString s, Ord s, Show s) => DataDefn s -> Either s (Env s)
 constructorTypes = dataDefnToType mempty
@@ -356,7 +359,12 @@ dataDefnToType :: (IsString s, Ord s, Show s) => Env s
                                               -> Either s (Env s)
 dataDefnToType env (DataDefn typeName params dcons) =
 
-    (`M.union` env) . M.fromList <$> traverse go dcons
+    case duplicates params of
+        []    -> (`M.union` env) . M.fromList <$> traverse go dcons
+        v : _ -> failS [iii|
+                     type variable #{renderName v} is declared more than once
+                     in data type #{renderName typeName}
+                 |]
 
     where
     declared = S.fromList params

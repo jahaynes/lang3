@@ -226,6 +226,9 @@ tests = testGroup "Infer"
         rejectsWith "main = let f = \\x x. x in 1" "variable x is bound more than once in a function's parameters"
         compiles "f _ _ () () = 1\nmain = f 1 2 () ()"
 
+    , testCase "a data type's duplicate type variables are rejected" $
+        rejectsWith "Pair a b a = Pair a b\nmain = 1" "type variable a is declared more than once in data type Pair"
+
     , testCase "duplicate signatures are rejected" $
         failsSignedWith [("it", "Int"), ("it", "Int")] [("it", "1")] "duplicate type signature"
 
