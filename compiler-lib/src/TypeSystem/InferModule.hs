@@ -154,11 +154,11 @@ checkForeign :: (IsString s, Ord s, Show s) => Map s Int -> TypeSig s -> Either 
 checkForeign tyArities (TypeSig n ctx t) = do
     checkKinds tyArities [iii|the type of foreign function #{renderName n}|] t
     case t of
-        TyArr ps e r | null ctx, S.null (effectVars e), all (`elem` [typeBool, typeInt, typeString, typeUnit]) (r : ps) ->
+        TyArr ps e r | null ctx, S.null (effectVars e), all (`elem` [typeBool, typeInt, typeString, typeUnit, typeWord]) (r : ps) ->
             pure (n, Forall [] [] t)
         _ -> failS [iii|
                  foreign function #{renderName n} must be a function from Bool, Int,
-                 String and () to one of them, but has type #{renderQualType ctx t}
+                 Word, String and () to one of them, but has type #{renderQualType ctx t}
              |]
 
 -- | The entry point is the program's exit code, or a function of () that
@@ -419,7 +419,7 @@ checkFieldKinds tyArities (DataDefn typeName _ dcons) =
 
 typeArities :: (IsString s, Ord s) => Map s Int -> [DataDefn s] -> Map s Int
 typeArities imported dataDefns =
-    M.fromList ( [ (c, 0) | TyCon c <- [typeInt, typeString] ]
+    M.fromList ( [ (c, 0) | TyCon c <- [typeInt, typeString, typeWord] ]
               <> [ (c, length ps) | DataDefn c ps _ <- dataDefns ] )
     `M.union` imported
 

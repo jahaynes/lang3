@@ -33,6 +33,25 @@ main = defaultMain $ testGroup "interpreters"
     , testCase "arithmetic" $
         runsTo "main = (1 + 2) * 10 - 8 / 2" "26"
 
+    , testCase "Word arithmetic and comparisons are unsigned" $ do
+        runsTo "main = toInt (2w + 3w * 4w - 20w / 3w)" "8"
+        runsTo "f : (Word, Word) -> Word\nf x y = x / y\nmain = toInt (f (toWord (-1)) 2w)" "9223372036854775807"
+        runsTo "main = toInt (18446744073709551615w / 2w)" "9223372036854775807"
+        runsTo "f : (Word, Word) -> Int\nf x y = if x > y && x >= y && y < x && y <= x && x /= y then 1 else 0\nmain = f (toWord (-1)) 1w" "1"
+        runsTo "main = case compare 18446744073709551615w 1w of\n  GT -> 1\n  _ -> 0" "1"
+        failsWith "division by zero" "main = toInt (1w / 0w)"
+
+    , testCase "a Word can be matched on, passed around and captured" $ do
+        runsTo "f x = case x of\n  0w -> 1\n  18446744073709551615w -> 2\n  _ -> 3\nmain = f 0w * 100 + f (toWord (-1)) * 10 + f 5w" "123"
+        runsTo "Box a = Box a\nmain = let y = 3w in case Box (\\x. x + y) of\n  Box f -> toInt (f 4w)" "7"
+        runsTo "twice : (Word -> Word, Word) -> Word\ntwice f x = f (f x)\nmain = toInt (twice (\\x. x * 3w) 2w)" "18"
+
+    , testCase "toInt and toWord keep the bits" $
+        runsTo "main = toInt (toWord (-5))" "-5"
+
+    , testCase "a program can have its own Word" $
+        runsTo "Word = Word Int\nf : Word -> Int\nf w = case w of\n  Word n -> n\nmain = f (Word 3)" "3"
+
     , testCase "comparison and if" $
         runsTo "main = if 3 < 4 && 1 /= 2 then 1 else 0" "1"
 

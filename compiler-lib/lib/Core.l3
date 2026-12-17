@@ -8,6 +8,9 @@ class Eq a
 instance Eq Int
     equals x y = x == y
 
+instance Eq Word
+    equals x y = x == y
+
 instance Eq String
     equals x y = x == y
 
@@ -33,6 +36,9 @@ class Eq a => Ord a
 instance Ord Int
     lessEquals x y = x <= y
 
+instance Ord Word
+    lessEquals x y = x <= y
+
 instance Ord String
     lessEquals x y = x <= y
 
@@ -56,6 +62,10 @@ min x y = if lessEquals x y then x else y
 
 max : Ord a => (a, a) -> a
 max x y = if lessEquals x y then y else x
+
+foreign toWord : Int -> Word
+
+foreign toInt : Word -> Int
 
 foreign fail : String -> ()
 

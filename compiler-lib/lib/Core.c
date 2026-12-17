@@ -7,6 +7,17 @@
 
 #define WEAK __attribute__((weak))
 
+/* Both keep the bits. */
+WEAK uint64_t l3_host_Core_toWord(int64_t n)
+{
+    return (uint64_t)n;
+}
+
+WEAK int64_t l3_host_Core_toInt(uint64_t n)
+{
+    return (int64_t)n;
+}
+
 WEAK void l3_host_Core_fail(const l3_string *message)
 {
     l3_fail(message);

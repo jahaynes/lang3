@@ -27,6 +27,7 @@ type Env s = Map s (Value s)
 
 data Value s
     = VInt !Int
+    | VWord !Word
     | VString !s
     | VData !s [Value s]
     | VFun !Int ([Value s] -> Eval s (Value s))
@@ -38,6 +39,7 @@ renderValue :: Show s => Value s -> String
 renderValue = go False
     where
     go p (VInt n)        = parensIf (p && n < 0) (show n)
+    go _ (VWord n)       = show n <> "w"
     go _ (VString s)     = show s
     go _ (VData c [])    = renderName c
     go p (VData c xs)    = parensIf p (unwords (renderName c : map (go True) xs))
@@ -93,6 +95,12 @@ evalOp op a b =
         (Div,   VInt _, VInt 0) -> failWith "division by zero"
         (Div,   VInt x, VInt y) -> pure $ VInt (x `div` y)
 
+        (Plus,  VWord x, VWord y) -> pure $ VWord (x + y)
+        (Minus, VWord x, VWord y) -> pure $ VWord (x - y)
+        (Times, VWord x, VWord y) -> pure $ VWord (x * y)
+        (Div,   VWord _, VWord 0) -> failWith "division by zero"
+        (Div,   VWord x, VWord y) -> pure $ VWord (x `div` y)
+
         (Equals,    _, _) -> vBool <$> valueEq a b
         (NotEquals, _, _) -> vBool . not <$> valueEq a b
 
@@ -106,6 +114,7 @@ evalOp op a b =
     where
     cmp = case (a, b) of
         (VInt x,    VInt y)    -> pure (compare x y)
+        (VWord x,   VWord y)   -> pure (compare x y)
         (VString x, VString y) -> pure (compare x y)
         _                      -> bad
 
@@ -115,6 +124,7 @@ valueEq :: (Eq s, IsString s, Show s) => Value s -> Value s -> Eval s Bool
 valueEq a b =
     case (a, b) of
         (VInt x,    VInt y)    -> pure (x == y)
+        (VWord x,   VWord y)   -> pure (x == y)
         (VString x, VString y) -> pure (x == y)
         (VData c xs, VData d ys)
             | c /= d || length xs /= length ys -> pure False
@@ -127,6 +137,7 @@ match pat v =
         (PWild,          _)        -> Just []
         (PVar x,         _)        -> Just [(x, v)]
         (PLitInt n,      VInt m)   | n == m -> Just []
+        (PLitWord n,     VWord m)  | n == m -> Just []
         (PDataCon c ps,  VData d xs)
             | c == d && length ps == length xs ->
                 concat <$> sequence (zipWith match ps xs)

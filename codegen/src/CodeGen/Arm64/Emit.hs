@@ -1,7 +1,7 @@
 module CodeGen.Arm64.Emit ( emitAssembly
                           ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label (..), Static (..))
+import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
 import CodeGen.Arm64.Target                   (regName, scratch, scratch')
 import CodeGen.Assembly                       (argArea, ins, mangle, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
@@ -72,10 +72,10 @@ instr :: Instr Reg Label -> Either ByteString Builder
 instr = \case
     Mov d n              -> pure (loadInt d n)
     Move d s             -> pure (op2 "mov" (reg d) (reg s))
-    Bin d op a b _       -> binOp op d a b
+    Bin d s op a b _     -> binOp s op d a b
     StrBin d op a b _
         | (d, a, b) /= (Reg 0, Reg 0, Reg 1) -> failWith "strbin operands are not in x0, x0, x1"
-        | otherwise      -> (\cc -> ins "bl _l3_strcmp" <> ins "cmp x0, #0" <> op2 "cset" "x0" cc) <$> condition op
+        | otherwise      -> (\cc -> ins "bl _l3_strcmp" <> ins "cmp x0, #0" <> op2 "cset" "x0" cc) <$> condition Signed op
     LoadStr d ix         -> pure (loadAddr d [i|str_#{ix}|])
     LoadStatic d ix      -> pure (loadAddr d [i|static_#{ix}|])
     LoadFunAddr d l      -> pure (loadAddr d (sym l))
@@ -114,17 +114,24 @@ terminator ctx = \case
     leave = ins "mov sp, x29" <> ins "ldp x29, x30, [sp], #16"
 
 -- | Division rounds down, where sdiv rounds towards zero.
-binOp :: Op -> Reg -> Reg -> Reg -> Either ByteString Builder
-binOp op d a b =
+binOp :: Signedness -> Op -> Reg -> Reg -> Reg -> Either ByteString Builder
+binOp sign op d a b =
     case op of
         Plus  -> pure (op3 "add" (reg d) (reg a) (reg b))
         Minus -> pure (op3 "sub" (reg d) (reg a) (reg b))
         Times -> pure (op3 "mul" (reg d) (reg a) (reg b))
-        Div   -> pure $ mconcat
-            [ op2 "cbnz" (reg b) "1f"
-            , ins "bl _l3_division_by_zero"
-            , "1:\n"
-            , op3 "sdiv" quotient (reg a) (reg b)
+        Div   -> pure (op2 "cbnz" (reg b) "1f" <> ins "bl _l3_division_by_zero" <> "1:\n" <> divide sign)
+        And   -> pure (boolean "and")
+        Or    -> pure (boolean "orr")
+        _     -> (\cc -> op2 "cmp" (reg a) (reg b) <> op2 "cset" (reg d) cc) <$> condition sign op
+    where
+    quotient  = reg scratch
+    remainder = reg scratch'
+
+    divide = \case
+        Unsigned -> op3 "udiv" (reg d) (reg a) (reg b)
+        Signed   -> mconcat
+            [ op3 "sdiv" quotient (reg a) (reg b)
             , ins [i|msub #{remainder}, #{quotient}, #{reg b}, #{reg a}|]
             , op2 "cbz" remainder "1f"
             , op3 "eor" remainder remainder (reg b)
@@ -132,12 +139,6 @@ binOp op d a b =
             , "1:\n"
             , op2 "mov" (reg d) quotient
             ]
-        And   -> pure (boolean "and")
-        Or    -> pure (boolean "orr")
-        _     -> (\cc -> op2 "cmp" (reg a) (reg b) <> op2 "cset" (reg d) cc) <$> condition op
-    where
-    quotient  = reg scratch
-    remainder = reg scratch'
 
     boolean o = mconcat
         [ op2 "cmp" (reg a) "#0", op2 "cset" (reg scratch) "ne"
@@ -145,15 +146,17 @@ binOp op d a b =
         , op3 o (reg d) (reg scratch) (reg scratch')
         ]
 
-condition :: Op -> Either ByteString Builder
-condition = \case
+condition :: Signedness -> Op -> Either ByteString Builder
+condition sign = \case
     Equals    -> Right "eq"
     NotEquals -> Right "ne"
-    Lt        -> Right "lt"
-    LtEq      -> Right "le"
-    Gt        -> Right "gt"
-    GtEq      -> Right "ge"
+    Lt        -> Right (signed "lt" "lo")
+    LtEq      -> Right (signed "le" "ls")
+    Gt        -> Right (signed "gt" "hi")
+    GtEq      -> Right (signed "ge" "hs")
     op        -> Left [i|#{show op} has no comparison condition|]
+    where
+    signed s u = if sign == Signed then s else u
 
 call :: Callee Reg Label -> Builder
 call = \case

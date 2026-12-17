@@ -43,7 +43,7 @@ instr :: Target -> A.Instr A.Label -> [Instr Loc A.Label]
 instr t = \case
     A.Mov d n          -> [Mov (v d) n]
     A.MovR d s         -> [Move (v d) (v s)]
-    A.Bin d op a b     -> fixed (targetBin t op) (\d' a' b' -> Bin d' op a' b') d a b
+    A.Bin d s op a b   -> fixed (targetBin t op) (\d' a' b' -> Bin d' s op a' b') d a b
     A.StrBin d op a b  -> fixed (targetStrBin t) (\d' a' b' -> StrBin d' op a' b') d a b
     A.LoadStr d ix     -> [LoadStr (v d) ix]
     A.LoadStatic d ix  -> [LoadStatic (v d) ix]

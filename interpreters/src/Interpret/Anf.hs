@@ -117,6 +117,7 @@ term :: (Ord s, IsString s, Show s)
 term funs env = \case
 
     LitInt n    -> pure (VInt n)
+    LitWord n   -> pure (VWord n)
     LitString s -> pure (VString s)
 
     Var _ v

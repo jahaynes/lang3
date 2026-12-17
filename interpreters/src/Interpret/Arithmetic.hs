@@ -2,8 +2,9 @@ module Interpret.Arithmetic ( binOp
                             , strOp
                             ) where
 
-import Core.Expression (Op (..))
-import Interpret.Eval  (Eval (..))
+import CodeGen.AbstractMachine.InstructionSet (Signedness (..))
+import Core.Expression                        (Op (..))
+import Interpret.Eval                         (Eval (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -11,17 +12,27 @@ import           Data.String.Interpolate (i)
 
 type Run a = Eval ByteString a
 
-binOp :: Op -> Int -> Int -> Run Int
-binOp op x y =
+-- | On a machine's registers, so a Word is given as the Int with its bits.
+binOp :: Signedness -> Op -> Int -> Int -> Run Int
+binOp sign op x y =
     case op of
         Plus      -> pure (x + y)
         Minus     -> pure (x - y)
         Times     -> pure (x * y)
         Div       | y == 0    -> failWith "division by zero"
-                  | otherwise -> pure (x `div` y)
+                  | otherwise -> pure $ case sign of
+                                     Signed   -> x `div` y
+                                     Unsigned -> fromIntegral (word x `div` word y)
         And       -> pure (bool (x /= 0 && y /= 0))
         Or        -> pure (bool (x /= 0 || y /= 0))
-        _         -> pure (bool (comparison op (compare x y)))
+        _         -> pure (bool (comparison op order))
+    where
+    order = case sign of
+        Signed   -> compare x y
+        Unsigned -> compare (word x) (word y)
+
+    word :: Int -> Word
+    word = fromIntegral
 
 strOp :: Op -> ByteString -> ByteString -> Run Int
 strOp op x y =

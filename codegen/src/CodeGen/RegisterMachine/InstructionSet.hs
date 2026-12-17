@@ -18,7 +18,7 @@ module CodeGen.RegisterMachine.InstructionSet ( Block (..)
                                               , terminatorUses
                                               ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label, Static)
+import CodeGen.AbstractMachine.InstructionSet (Label, Signedness, Static)
 import CodeGen.PortableHostInterface          (HostFunction)
 import Core.Expression                        (Op)
 
@@ -37,7 +37,7 @@ data Loc
 data Instr r l
     = Mov !r !Int
     | Move !r !r
-    | Bin !r !Op !r !r ![r]
+    | Bin !r !Signedness !Op !r !r ![r]
     | StrBin !r !Op !r !r ![r]
     | LoadStr !r !Int
     | LoadStatic !r !Int
@@ -93,7 +93,7 @@ instrDefs :: Instr r l -> [r]
 instrDefs = \case
     Mov d _          -> [d]
     Move d _         -> [d]
-    Bin d _ _ _ cs   -> d : cs
+    Bin d _ _ _ _ cs -> d : cs
     StrBin d _ _ _ cs -> d : cs
     LoadStr d _      -> [d]
     LoadStatic d _   -> [d]
@@ -112,7 +112,7 @@ instrUses :: Instr r l -> [r]
 instrUses = \case
     Mov{}            -> []
     Move _ s         -> [s]
-    Bin _ _ a b _    -> [a, b]
+    Bin _ _ _ a b _  -> [a, b]
     StrBin _ _ a b _ -> [a, b]
     LoadStr{}        -> []
     LoadStatic{}     -> []
@@ -129,7 +129,7 @@ instrUses = \case
 
 earlyClobbers :: Instr r l -> [r]
 earlyClobbers = \case
-    Bin _ _ _ _ cs    -> cs
+    Bin _ _ _ _ _ cs  -> cs
     StrBin _ _ _ _ cs -> cs
     _                 -> []
 
@@ -157,7 +157,7 @@ mapInstr :: (r -> r') -> Instr r l -> Instr r' l
 mapInstr f = \case
     Mov d n            -> Mov (f d) n
     Move d s           -> Move (f d) (f s)
-    Bin d op a b cs    -> Bin (f d) op (f a) (f b) (map f cs)
+    Bin d s op a b cs  -> Bin (f d) s op (f a) (f b) (map f cs)
     StrBin d op a b cs -> StrBin (f d) op (f a) (f b) (map f cs)
     LoadStr d ix       -> LoadStr (f d) ix
     LoadStatic d ix    -> LoadStatic (f d) ix

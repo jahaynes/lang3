@@ -36,7 +36,7 @@ canonicalExports m (Exports fs cs ts) =
     Exports (S.map (qualifyFunction m) fs) (S.map (qualify m) cs) (S.map (qualify m) ts)
 
 primitiveTypes :: [ByteString]
-primitiveTypes = ["Int", "String"]
+primitiveTypes = ["Int", "String", "Word"]
 
 exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =

@@ -1,7 +1,7 @@
 module CodeGen.RegisterMachine.Pretty ( renderProgram
                                       ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label)
+import CodeGen.AbstractMachine.InstructionSet (Label, Signedness (..))
 import CodeGen.AbstractMachine.Pretty         (renderLabel)
 import CodeGen.PortableHostInterface          (HostFunction (..))
 import CodeGen.RegisterMachine.InstructionSet
@@ -23,7 +23,8 @@ instr :: (r -> String) -> Instr r Label -> String
 instr reg = \case
     Mov d n            -> [i|mov #{reg d} #{n}|]
     Move d s           -> [i|mov #{reg d} #{reg s}|]
-    Bin d op a b cs    -> [i|bin #{reg d} #{op} #{reg a} #{reg b}#{clobbers reg cs}|]
+    Bin d Signed op a b cs   -> [i|bin #{reg d} #{op} #{reg a} #{reg b}#{clobbers reg cs}|]
+    Bin d Unsigned op a b cs -> [i|ubin #{reg d} #{op} #{reg a} #{reg b}#{clobbers reg cs}|]
     StrBin d op a b cs -> [i|strbin #{reg d} #{op} #{reg a} #{reg b}#{clobbers reg cs}|]
     LoadStr d ix       -> [i|loadstr #{reg d} #{ix}|]
     LoadStatic d ix    -> [i|loadstatic #{reg d} #{ix}|]

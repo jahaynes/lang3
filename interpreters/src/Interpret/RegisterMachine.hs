@@ -90,10 +90,10 @@ runRegisterMachine t prog = do
     step statics m = \case
         Mov d n          -> pure (set m d n)
         Move d s         -> set m d <$> reg m s
-        Bin d op a b _   -> do
+        Bin d s op a b _   -> do
             x <- reg m a
             y <- reg m b
-            binOp op x y >>= fixed (targetBin t op) m d a b
+            binOp s op x y >>= fixed (targetBin t op) m d a b
         StrBin d op a b _ -> do
             x <- reg m a >>= lookupString (strs m)
             y <- reg m b >>= lookupString (strs m)

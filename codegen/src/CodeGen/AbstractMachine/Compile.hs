@@ -1,7 +1,7 @@
 module CodeGen.AbstractMachine.Compile ( compileModule
                                        ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..))
 import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
 import Core.Expression                        (Op (Equals), Pattern (..), Term (..))
 import Core.Module                            (startPoint, unitConstructor)
@@ -208,7 +208,7 @@ valueC = \case
         ra  <- atom a
         rb  <- atom b
         dst <- freshReg
-        let instr = if isString a || isString b then StrBin else Bin
+        let instr = if isString a || isString b then StrBin else (`Bin` signedness a b)
         emit (instr dst op ra rb)
         pure dst
 
@@ -256,6 +256,11 @@ atom = \case
     ATerm (LitInt n) -> do
         r <- freshReg
         emit (Mov r n)
+        pure r
+
+    ATerm (LitWord n) -> do
+        r <- freshReg
+        emit (Mov r (fromIntegral n))
         pure r
 
     ATerm (LitString s) -> do
@@ -457,6 +462,11 @@ match r pat failLbl andThen =
             emit (Mov l n)
             testEq r l andThen
 
+        PLitWord n -> do
+            l <- freshReg
+            emit (Mov l (fromIntegral n))
+            testEq r l andThen
+
         PDataCon c ps -> do
             con <- constructor c (length ps)
             l   <- freshReg
@@ -471,7 +481,7 @@ match r pat failLbl andThen =
     where
     testEq a b k = do
         c  <- freshReg
-        emit (Bin c Equals a b)
+        emit (Bin c Signed Equals a b)
         ok <- freshLabel
         finish (Branch c ok failLbl)
         enter ok
@@ -492,6 +502,14 @@ constructor c arity =
             | conArity con /= arity ->
                 failWith [i|constructor #{renderName c} has #{conArity con} fields, given #{arity}|]
             | otherwise -> pure con
+
+signedness :: Atom Ty Name -> Atom Ty Name -> Signedness
+signedness a b = if any isWord [a, b] then Unsigned else Signed
+    where
+    isWord = \case
+        ATerm (LitWord _) -> True
+        ATerm (Var t _)   -> t == MTyCon "Word"
+        _                 -> False
 
 isString :: Atom Ty Name -> Bool
 isString = \case

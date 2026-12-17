@@ -105,6 +105,7 @@ patternBS toBS = go
     where
     go = \case
         PLitInt n     -> C8.pack (show n)
+        PLitWord n    -> C8.pack (show n <> "w")
         PVar v        -> toBS v
         PDataCon c ps -> C8.unwords (toBS c : map sub ps)
         PWild         -> "_"
@@ -124,6 +125,7 @@ termBS :: (s -> ByteString) -> Term t s -> ByteString
 termBS toBS = \case
     Var _ v     -> toBS v
     LitInt n    -> C8.pack (show n)
+    LitWord n   -> C8.pack (show n <> "w")
     LitString s -> C8.pack (show (C8.unpack (toBS s)))
 
 str :: ByteString -> State Int Builder

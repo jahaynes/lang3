@@ -56,4 +56,5 @@ unqualifyMain md =
     term = \case
         Var t v     -> Var (ty t) (u v)
         LitInt n    -> LitInt n
+        LitWord n   -> LitWord n
         LitString s -> LitString s

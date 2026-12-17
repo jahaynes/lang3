@@ -27,6 +27,7 @@ data Token = TImport
            | TRBrace
 
            | TLitInt Integer
+           | TLitWord Integer
            | TLitString ByteString
 
            | TLowerStart ByteString

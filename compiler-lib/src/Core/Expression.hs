@@ -42,6 +42,7 @@ instance TypeOf Term where
     typeOf = \case
         Var t _     -> t
         LitInt _    -> litIntType
+        LitWord _   -> litWordType
         LitString _ -> litStringType
 
 data Op = Plus | Minus | Times | Div
@@ -64,6 +65,7 @@ operatorFunction = \case
 data Term t s
     = Var !t !s
     | LitInt !Int
+    | LitWord !Word
     | LitString !s
         deriving (Eq, Show)
 
@@ -74,6 +76,7 @@ hole = "_"
 
 data Pattern s
     = PLitInt !Int
+    | PLitWord !Word
     | PVar !s
     | PDataCon !s ![Pattern s]
     | PWild
@@ -92,6 +95,7 @@ traversePatternCons onCon = go
         PDataCon c ps -> PDataCon <$> onCon c <*> traverse go ps
         PVar v        -> pure (PVar v)
         PLitInt n     -> pure (PLitInt n)
+        PLitWord n    -> pure (PLitWord n)
         PWild         -> pure PWild
 
 traverseScoped :: (Applicative f, Ord s)

@@ -116,6 +116,7 @@ shape :: Expr t ByteString -> String
 shape = \case
     Term (Var _ x)     -> unSpec' x
     Term (LitInt n)    -> show n
+    Term (LitWord n)   -> show n
     Term (LitString s) -> show s
     App _ f xs         -> shape f ++ "(" ++ intercalate ", " (map shape xs) ++ ")"
     Lam _ vs b         -> "(\\" ++ unwords (map C8.unpack vs) ++ " -> " ++ shape b ++ ")"

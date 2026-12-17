@@ -140,6 +140,7 @@ traverseExprType f = go
     goTerm = \case
         Var t x     -> (`Var` x) <$> f t
         LitInt n    -> pure (LitInt n)
+        LitWord n   -> pure (LitWord n)
         LitString s -> pure (LitString s)
 
 exprTypes :: Expr t s -> [t]

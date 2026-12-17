@@ -42,6 +42,7 @@ eval arities globals = go
 
         Term (Var _ v)     -> reference globals env v
         Term (LitInt n)    -> pure (VInt n)
+        Term (LitWord n)   -> pure (VWord n)
         Term (LitString s) -> pure (VString s)
 
         App _ f xs -> do

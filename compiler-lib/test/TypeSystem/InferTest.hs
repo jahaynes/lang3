@@ -229,6 +229,16 @@ tests = testGroup "Infer"
     , testCase "a data type's duplicate type variables are rejected" $
         rejectsWith "Pair a b a = Pair a b\nmain = 1" "type variable a is declared more than once in data type Pair"
 
+    , testCase "arithmetic is on two Ints or two Words" $ do
+        compiles "f : (Word, Word) -> Word\nf x y = x * y + 1w\ng x = x / 2w\nmain = toInt (f (g 3w) (toWord 4))"
+        compiles "f : (Int, Int) -> Int\nf = g\ng x y = x + y\nmain = f 1 2"
+        compiles "main = let h x = x + x in toInt (h 1w)"
+        rejectsWith "main = toInt (1w + 1)" "Word <-> Int"
+        rejectsWith "g x y = x + y\nmain = toInt (g 1w 2w)" "Int <-> Word"
+        rejectsWith "main = toInt (\"a\" + \"b\")" "String"
+        rejectsWith "f : a -> a\nf x = x + x\nmain = 1" "would have to be Int"
+        rejectsWith "main = 1w" "main must have type Int"
+
     , testCase "duplicate signatures are rejected" $
         failsSignedWith [("it", "Int"), ("it", "Int")] [("it", "1")] "duplicate type signature"
 

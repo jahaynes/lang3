@@ -61,6 +61,23 @@ tests = testGroup "PortableHostInterface"
         runsTo ["int64_t l3_host_Main_sub(int64_t a, int64_t b) { return a - b; }"]
             "foreign sub : (Int, Int) -> Int\nmain = let x = 5 in sub 10 3 * x" "" "35\n"
 
+    , testCase "C can take and return a Word" $
+        runsTo ["uint64_t l3_host_Main_half(uint64_t n) { return n / 2; }"]
+            "foreign half : Word -> Word\nmain = toInt (half 18446744073709551614w + 0w)" "" "9223372036854775807\n"
+
+    , testCase "Word arithmetic and comparisons are unsigned" $
+        runsTo [] (C8.unlines
+            [ "check : (Bool, Int) -> Int"
+            , "check b n = if b then n else 0"
+            , "f : (Word, Word) -> Int"
+            , "f x y = check (x > y) 1 + check (x >= y) 2 + check (y < x) 4 + check (y <= x) 8 + check (x / y == 9223372036854775807w) 16"
+            , "main = f (toWord (-1)) 2w"
+            ]) "" "31\n"
+
+    , testCase "dividing a Word by zero fails" $
+        runWithErrors [] "f : Word -> Word\nf x = 1w / x\nmain = toInt (f 0w)" ""
+            >>= (@?= Right (ExitFailure 1, "", "division by zero\n"))
+
     , testCase "C can take and return a Bool" $
         runsTo ["int64_t l3_host_Main_flip(int64_t b) { return !b; }"]
             "foreign flip : Bool -> Bool\nmain = if flip False && flip (1 == 1) == False then 1 else 0" "" "1\n"

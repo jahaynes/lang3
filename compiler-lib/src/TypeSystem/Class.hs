@@ -3,10 +3,11 @@ module TypeSystem.Class ( LitTypes (..)
                         ) where
 
 class LitTypes t where
-    litIntType, litStringType :: t
+    litIntType, litWordType, litStringType :: t
 
 instance LitTypes () where
     litIntType    = ()
+    litWordType   = ()
     litStringType = ()
 
 class TypeOf e where

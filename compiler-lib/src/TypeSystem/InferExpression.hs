@@ -114,7 +114,7 @@ inferExpr allowed env expr =
             pure ( csScrut ++ concat altCs
                  , Case tv scrut' alts' )
 
-        -- Arithmetic is on Ints and logic on Bools. Equality needs both
+        -- Arithmetic is on Ints or Words, and logic on Bools. Equality needs both
         -- operands to have the same type, and gives a Bool.
         BinOp () op a b -> do
             (csA, a') <- inferExpr allowed env a
@@ -128,10 +128,10 @@ inferExpr allowed env expr =
 binOpConstraints :: IsString s => Op -> Type s -> Type s -> ([Constraint s], Type s)
 binOpConstraints op ta tb =
     case op of
-        Plus   -> both typeInt
-        Minus  -> both typeInt
-        Times  -> both typeInt
-        Div    -> both typeInt
+        Plus   -> arithmetic
+        Minus  -> arithmetic
+        Times  -> arithmetic
+        Div    -> arithmetic
         And    -> both typeBool
         Or     -> both typeBool
         Equals    -> compares
@@ -142,6 +142,7 @@ binOpConstraints op ta tb =
         GtEq      -> compares
     where
     both ty = ([Equal ty ta, Equal ty tb], ty)
+    arithmetic = ([Equal ta tb, Arithmetic ta], ta)
     -- Only the prelude uses comparisons as primitives, on types they work on.
     compares = ([Equal ta tb], typeBool)
 
@@ -157,6 +158,7 @@ inferTerm env = \case
         (cs, t') <- openEffects Covariant [iii|by the type of #{renderName x}, #{renderType general}|] t
         pure (cs ++ map (Has x) ps, Var t' x)
     LitInt n    -> pure ([], LitInt n)
+    LitWord n   -> pure ([], LitWord n)
     LitString s -> pure ([], LitString s)
 
 -- Each sub-pattern's own type is threaded up through its parent constructor's
@@ -169,6 +171,9 @@ inferPattern :: (IsString s, Ord s, Show s) => Env s
                         , Env s )
 inferPattern _ (PLitInt _) =
     pure ([], typeInt, mempty)
+
+inferPattern _ (PLitWord _) =
+    pure ([], typeWord, mempty)
 
 inferPattern _ (PVar v) = do
     tv <- freshTVar

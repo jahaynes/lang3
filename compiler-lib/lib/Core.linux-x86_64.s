@@ -4,6 +4,13 @@
 .intel_syntax noprefix
 .text
 
+# Both keep the bits.
+.weak l3_host_Core_toWord, l3_host_Core_toInt
+l3_host_Core_toWord:
+l3_host_Core_toInt:
+    mov rax, rdi
+    ret
+
 .weak l3_host_Core_fail
 l3_host_Core_fail:
     jmp l3_fail

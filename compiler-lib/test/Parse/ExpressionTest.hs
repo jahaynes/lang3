@@ -97,6 +97,13 @@ tests = testGroup "Parse.Expression"
         parsesTo "x + -1"
             (BinOp () Plus (var "x") (int (-1)))
 
+    , testCase "word literals" $ do
+        parsesTo "x - 5w" (BinOp () Minus (var "x") (word 5))
+        parsesTo "5w -1w" (BinOp () Minus (word 5) (word 1))
+        parsesTo "18446744073709551615w" (word maxBound)
+        parsesTo "f 5 w" (App () (var "f") [int 5, var "w"])
+        parsesTo "case x of\n  0w -> 1\n  _ -> 2" (Case () (var "x") [(PLitWord 0, int 1), (PWild, int 2)])
+
     , testCase "negative literal scrutinee" $
         parsesTo "case -1 of\n  -1 -> 5\n  _ -> 6"
             (Case () (int (-1)) [(PLitInt (-1), int 5), (PWild, int 6)])
@@ -385,6 +392,9 @@ var = Term . Var ()
 
 int :: Int -> Expr () ByteString
 int = Term . LitInt
+
+word :: Word -> Expr () ByteString
+word = Term . LitWord
 
 ifThenElse :: Expr () ByteString -> Expr () ByteString -> Expr () ByteString -> Expr () ByteString
 ifThenElse c a b = Case () c [(PDataCon "Core.True" [], a), (PDataCon "Core.False" [], b)]

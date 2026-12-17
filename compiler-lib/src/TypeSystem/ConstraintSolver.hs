@@ -9,6 +9,7 @@ import TypeSystem.Common  (Subst (..), substituteEffect, substituteType)
 import TypeSystem.Effects (Within (..))
 import TypeSystem.Types
 
+import           Control.Monad           (foldM)
 import           Data.Map                (Map)
 import qualified Data.Map as M
 import           Data.Set                (Set)
@@ -24,6 +25,8 @@ data Constraint s
       -- 'solveGroup'.
     | AppC String (Type s) [Type s] (Effect s) (Type s)
     | Allow (Within s)
+      -- | A type arithmetic is done on: Word, or otherwise Int.
+    | Arithmetic (Type s)
       -- | A class constraint, and the variable whose use needs it, solved
       -- after the group's types are: see 'TypeSystem.InferModule'.
     | Has s (Pred s)
@@ -45,6 +48,9 @@ data Constraint s
 -- metavariable then is ambiguous, and rejected: nothing says how many
 -- arguments it takes.
 --
+-- Arithmetic is on Ints unless something says it's on Words, which is only
+-- known once the calls are resolved.
+--
 -- Resolving a call only removes it and never adds one, so this terminates,
 -- and the answer doesn't depend on the order of the calls.
 --
@@ -55,23 +61,31 @@ data Constraint s
 solveGroup :: (IsString s, Show s, Ord s) => [Constraint s] -> Either s (Subst s, [Within s])
 solveGroup cs = do
     su <- unifyAll (Subst mempty) [ (a, b) | Equal a b <- cs ]
-    (su', calls) <- loop su [] [ (o, h, as, e, r) | AppC o h as e r <- cs ]
-    pure ( su'
-         , [ Within why (substituteEffect su' e) (substituteEffect su' limit)
+    (su1, done, stuck) <- loop su [] [ (o, h, as, e, r) | AppC o h as e r <- cs ]
+    su2                <- foldM defaultToInt su1 [ t | Arithmetic t <- cs ]
+    (su3, calls, left) <- loop su2 done stuck
+    mapM_ ambiguous (take 1 left)
+    pure ( su3
+         , [ Within why (substituteEffect su3 e) (substituteEffect su3 limit)
            | Within why e limit <- [ w | Allow w <- cs ] <> calls ] )
 
     where
     loop su done pending = do
         (su', stuck, calls) <- resolveAll su pending
         let done' = calls <> done
-        case stuck of
-            [] -> pure (su', done')
-            _ | length stuck < length pending -> loop su' done' stuck
-            (o, _, as, _, _) : _ -> Left $ fromString [iii|
-                ambiguous arity: cannot determine how many parameters #{o :: String}
-                takes (it is applied to #{plural (length as) "argument"},
-                but nothing fixes it to a function type)
-            |]
+        if length stuck < length pending
+            then loop su' done' stuck
+            else pure (su', done', stuck)
+
+    ambiguous (o, _, as, _, _) = Left $ fromString [iii|
+        ambiguous arity: cannot determine how many parameters #{o :: String}
+        takes (it is applied to #{plural (length as) "argument"},
+        but nothing fixes it to a function type)
+    |]
+
+    defaultToInt su t
+        | substituteType su t == typeWord = pure su
+        | otherwise                       = unifyAll su [(typeInt, t)]
 
     -- One pass over the pending calls, resolving all it can, in order.
     resolveAll su [] = pure (su, [], [])

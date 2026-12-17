@@ -40,6 +40,7 @@ lexer = do
 parseToken :: Parser LexState Token
 parseToken = keyword
          <|> operator
+         <|> litWord
          <|> litInt
          <|> (TLitString <$> litString)
          <|> variable
@@ -90,6 +91,9 @@ parseToken = keyword
            <|> positioned TAnd      (string "&&")
            <|> positioned TOr       (string "||")
            <|> positioned TPipe     (string "|")
+
+    litWord :: Parser LexState Token
+    litWord = TLitWord <$> integer <* string "w" <* notFollowedBy isAlphaNum
 
     litInt :: Parser LexState Token
     litInt = TLitInt <$> integer -- TODO not followed by ., etc.
@@ -162,6 +166,7 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
 
         f TRParen         = TMinus
         f (TLitInt _)     = TMinus
+        f (TLitWord _)    = TMinus
         f (TLowerStart _) = TMinus
         f (TQualLower _)  = TMinus
 

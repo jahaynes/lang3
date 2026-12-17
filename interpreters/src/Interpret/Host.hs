@@ -21,7 +21,13 @@ import           Data.String.Interpolate (i)
 
 implementations :: (Ord s, IsString s, Show s) => Map s ([Value s] -> Eval s (Value s))
 implementations = M.fromList
-    [ ("Core.fail", \case
+    [ ("Core.toWord", \case
+          [VInt n] -> pure (VWord (fromIntegral n))
+          args     -> failWith [i|bad arguments for toWord: #{unwords (map renderValue args)}|])
+    , ("Core.toInt", \case
+          [VWord n] -> pure (VInt (fromIntegral n))
+          args      -> failWith [i|bad arguments for toInt: #{unwords (map renderValue args)}|])
+    , ("Core.fail", \case
           [VString s] -> Failed s
           args        -> failWith [i|bad arguments for fail: #{unwords (map renderValue args)}|])
     , ("Core.putStrLn", \case
@@ -44,10 +50,12 @@ hostMachine strs f args = zipWithM value (hostParams f) args >>= hostCall (hostN
         HostInt    -> pure . VInt
         HostString -> fmap VString . lookupString strs
         HostUnit   -> const (pure unit)
+        HostWord   -> pure . VWord . fromIntegral
 
     result v = case (hostResult f, v) of
         (HostBool,   VData _ _) -> (\b -> (strs, Just (fromEnum b))) <$> asBool v
         (HostInt,    VInt n)    -> pure (strs, Just n)
+        (HostWord,   VWord n)   -> pure (strs, Just (fromIntegral n))
         (HostString, VString s) -> let ix = IM.size strs in pure (IM.insert ix s strs, Just ix)
         (HostUnit,   VData _ _) -> pure (strs, Nothing)
         _                       -> failWith [i|bad result from #{renderName (hostName f)}: #{renderValue v}|]

@@ -144,6 +144,7 @@ parseAtomicPattern = wild
         lit <- parseLiteral
         case lit of
             Term (LitInt n)  -> pure (PLitInt n)
+            Term (LitWord n) -> pure (PLitWord n)
             _                -> Parser (const (Left "not a pattern literal"))
 
 parseNonApply :: Parser ParseState (Expr () ByteString)
@@ -216,6 +217,7 @@ parseTerm = parseLiteral <|> parseVariable <|> parseConstructor <|> parseHole
 
 parseLiteral :: Parser ParseState (Expr () ByteString)
 parseLiteral = Term <$> parseLitString
+                    <|> parseLitWord
                     <|> parseLitInt
 
     where
@@ -224,6 +226,11 @@ parseLiteral = Term <$> parseLitString
         where
         f (TLitString s) = Just (LitString s)
         f _              = Nothing
+
+    parseLitWord :: Parser ParseState (Term () ByteString)
+    parseLitWord = parseSatisfy "word" $ \case
+        TLitWord n -> Just (LitWord (fromIntegral n))
+        _          -> Nothing
 
     parseLitInt :: Parser ParseState (Term () ByteString)
     parseLitInt = pos <|> neg

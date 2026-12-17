@@ -5,6 +5,7 @@ module CodeGen.AbstractMachine.InstructionSet ( Block (..)
                                               , Label (..)
                                               , Program (..)
                                               , R (..)
+                                              , Signedness (..)
                                               , Static (..)
                                               , Terminator (..)
                                               ) where
@@ -28,7 +29,7 @@ data Label
 data Instr l
     = Mov !R !Int
     | MovR !R !R
-    | Bin !R !Op !R !R
+    | Bin !R !Signedness !Op !R !R
     | StrBin !R !Op !R !R
     | LoadStr !R !Int
     | LoadStatic !R !Int
@@ -39,6 +40,11 @@ data Instr l
     | ReadHeap !R !R !Int
     | Host !(Maybe R) !HostFunction ![R]
         deriving (Eq, Show, Functor, Foldable, Traversable)
+
+-- | How arithmetic and comparisons take their operands' bits: an Int's are
+-- signed, and a Word's aren't.
+data Signedness = Signed | Unsigned
+    deriving (Eq, Show)
 
 data Callee l
     = Direct !l

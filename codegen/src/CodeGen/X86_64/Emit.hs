@@ -1,7 +1,7 @@
 module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label (..), Static (..))
+import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
 import CodeGen.Assembly                       (argArea, ins, mangle, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
@@ -74,10 +74,10 @@ instr = \case
         | fitsImm32 n    -> pure (op2 "mov" (reg d) (intDec n))
         | otherwise      -> pure (op2 "movabs" (reg d) (intDec n))
     Move d s             -> pure (op2 "mov" (reg d) (reg s))
-    Bin d op a b _       -> binOp op d a b
+    Bin d s op a b _     -> binOp s op d a b
     StrBin d op a b _
         | (d, a, b) /= (rax, rdi, rsi) -> failWith "strbin operands are not in rax, rdi, rsi"
-        | otherwise      -> (\cc -> ins "call l3_strcmp" <> ins "cmp rax, 0" <> setcc cc rax) <$> condition op
+        | otherwise      -> (\cc -> ins "call l3_strcmp" <> ins "cmp rax, 0" <> setcc cc rax) <$> condition Signed op
     LoadStr d ix         -> pure (lea d [i|l3_str_#{ix}|])
     LoadStatic d ix      -> pure (lea d [i|l3_static_#{ix}|])
     LoadFunAddr d l      -> pure (lea d (sym l))
@@ -106,8 +106,8 @@ terminator ctx = \case
     Halt r         -> op2 "mov" "rdi" (reg r) <> ins "jmp l3_halt"
     Trap msg       -> op2 "lea" "rsi" [i|[rip + l3_msg_#{fromMaybe 0 (M.lookup msg (trapIndex ctx))}]|] <> ins "jmp l3_trap"
 
-binOp :: Op -> Reg -> Reg -> Reg -> Either ByteString Builder
-binOp op d a b =
+binOp :: Signedness -> Op -> Reg -> Reg -> Reg -> Either ByteString Builder
+binOp sign op d a b =
     case op of
         Plus  -> pure (commutative "add")
         Times -> pure (commutative "imul")
@@ -116,22 +116,24 @@ binOp op d a b =
             | otherwise        -> pure (into a <> op2 "sub" (reg d) (reg b))
         Div
             | (d, a) /= (rax, rax) || b == rdx -> failWith "div operands are not in rax with rdx free"
-            | otherwise -> pure $ mconcat
-                [ op2 "test" (reg b) (reg b)
-                , ins "jz l3_division_by_zero"
-                , ins "cqo"
-                , ins [i|idiv #{reg b}|]
-                , ins "test rdx, rdx"
-                , ins "jz 1f"
-                , op2 "xor" "rdx" (reg b)
-                , ins "jns 1f"
-                , ins "dec rax"
-                , "1:\n"
-                ]
+            | otherwise -> pure (op2 "test" (reg b) (reg b) <> ins "jz l3_division_by_zero" <> divide sign)
         And   -> pure (boolean "and")
         Or    -> pure (boolean "or")
-        _     -> (\cc -> op2 "cmp" (reg a) (reg b) <> setcc cc d) <$> condition op
+        _     -> (\cc -> op2 "cmp" (reg a) (reg b) <> setcc cc d) <$> condition sign op
     where
+    divide = \case
+        Unsigned -> ins "xor edx, edx" <> ins [i|div #{reg b}|]
+        Signed   -> mconcat
+            [ ins "cqo"
+            , ins [i|idiv #{reg b}|]
+            , ins "test rdx, rdx"
+            , ins "jz 1f"
+            , op2 "xor" "rdx" (reg b)
+            , ins "jns 1f"
+            , ins "dec rax"
+            , "1:\n"
+            ]
+
     commutative o
         | d == b    = op2 o (reg d) (reg a)
         | otherwise = into a <> op2 o (reg d) (reg b)
@@ -144,15 +146,17 @@ binOp op d a b =
         , op2 o (byteReg d) (byteReg scratch), op2 "movzx" (reg d) (byteReg d)
         ]
 
-condition :: Op -> Either ByteString Builder
-condition = \case
+condition :: Signedness -> Op -> Either ByteString Builder
+condition sign = \case
     Equals    -> Right "e"
     NotEquals -> Right "ne"
-    Lt        -> Right "l"
-    LtEq      -> Right "le"
-    Gt        -> Right "g"
-    GtEq      -> Right "ge"
+    Lt        -> Right (signed "l" "b")
+    LtEq      -> Right (signed "le" "be")
+    Gt        -> Right (signed "g" "a")
+    GtEq      -> Right (signed "ge" "ae")
     op        -> Left [i|#{show op} has no comparison condition|]
+    where
+    signed s u = if sign == Signed then s else u
 
 setcc :: Builder -> Reg -> Builder
 setcc cc d = ins [i|set#{cc} #{byteReg d}|] <> op2 "movzx" (reg d) (byteReg d)

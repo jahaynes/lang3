@@ -74,10 +74,10 @@ runAbstractMachine prog = enter start (entryAddr prog)
     step m = \case
         Mov d n          -> pure (set m d n)
         MovR d s         -> set m d <$> reg m s
-        Bin d op a b     -> do
+        Bin d s op a b     -> do
             x <- reg m a
             y <- reg m b
-            set m d <$> binOp op x y
+            set m d <$> binOp s op x y
         StrBin d op a b  -> do
             x <- reg m a >>= lookupString (strs m)
             y <- reg m b >>= lookupString (strs m)

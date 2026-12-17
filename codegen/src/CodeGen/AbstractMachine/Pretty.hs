@@ -3,7 +3,7 @@ module CodeGen.AbstractMachine.Pretty ( renderLabel
                                       , renderProgramWhere
                                       ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Static (..), Terminator (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..))
 import CodeGen.PortableHostInterface          (HostFunction (..))
 
 import qualified Data.ByteString.Char8 as C8
@@ -55,7 +55,8 @@ instr :: Instr Label -> String
 instr = \case
     Mov d n          -> [i|mov #{reg d} #{n}|]
     MovR d s         -> [i|mov #{reg d} #{reg s}|]
-    Bin d op a b     -> [i|bin #{reg d} #{op} #{reg a} #{reg b}|]
+    Bin d Signed op a b   -> [i|bin #{reg d} #{op} #{reg a} #{reg b}|]
+    Bin d Unsigned op a b -> [i|ubin #{reg d} #{op} #{reg a} #{reg b}|]
     StrBin d op a b  -> [i|strbin #{reg d} #{op} #{reg a} #{reg b}|]
     LoadStr d ix     -> [i|loadstr #{reg d} #{ix}|]
     LoadStatic d ix  -> [i|loadstatic #{reg d} #{ix}|]

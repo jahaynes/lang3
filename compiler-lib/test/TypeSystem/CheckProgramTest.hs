@@ -78,7 +78,7 @@ tests = testGroup "CheckProgram"
             failsWith [] "foreign f : Int -> Int\nf x = x\nmain = 1" "duplicate definition of f"
 
         , testCase "can't be polymorphic" $
-            failsWith [] "foreign f : a -> Int\nmain = 1" "foreign function f must be a function from Bool, Int, String and ()"
+            failsWith [] "foreign f : a -> Int\nmain = 1" "foreign function f must be a function from Bool, Int, Word, String and ()"
 
         , testCase "can't be effect-polymorphic, over data, or a plain value" $ do
             failsWith [] "foreign f : Int ->e Int\nmain = 1"  "foreign function f must be"
@@ -243,8 +243,8 @@ ifaceOf mods name = do
 
 -- | Every module sees the prelude's instances.
 coreInstances :: [(ByteString, ByteString)]
-coreInstances = [ ("Eq", "Bool"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "String")
-                , ("Ord", "Int"), ("Ord", "String") ]
+coreInstances = [ ("Eq", "Bool"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "String"), ("Eq", "Word")
+                , ("Ord", "Int"), ("Ord", "String"), ("Ord", "Word") ]
 
 coreArities :: [(ByteString, Int)]
 coreArities = [ (c <> "$" <> t <> "$Core." <> method c, 2) | (c, t) <- coreInstances ]
