@@ -13,8 +13,8 @@ module Loader ( Fetch
               ) where
 
 import Core.Expression   (Expr)
-import Core.Module       (Export, Header (..), Module, ModuleName (..), inImportOrder, inModule,
-                          mainModuleName, moduleLabel, preludeName, renderModuleName)
+import Core.Module       (Export, Header (..), Import (..), Module, ModuleName (..), inImportOrder, inModule,
+                          mainModuleName, moduleLabel, preludeName, renderModuleName, wholeModule)
 import Parse.LexAndParse (runModuleWithHeader)
 import Rename            (Exports, renameModule)
 
@@ -25,6 +25,7 @@ import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
 import           Data.ByteString            (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
+import           Data.List                  (nub)
 import           Data.Set                   (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate    (i)
@@ -76,7 +77,7 @@ fromDisk roots name = go roots
         if exists then Right <$> BS.readFile p else go rs
 
 data Parsed =
-    Parsed !ModuleName ![ModuleName] !(Maybe [Export ByteString]) !Src
+    Parsed !ModuleName ![Import ByteString] !(Maybe [Export ByteString]) !Src
 
 data Loaded =
     Loaded { done  :: !(Set ModuleName)
@@ -89,7 +90,7 @@ loadWith fetch rootSrc = runExceptT $ do
     ExceptT (loadRoot fetch header root)
 
 loadModule :: Monad m => Fetch m -> [ModuleName] -> Src -> m (Either ByteString [LoadedModule])
-loadModule fetch rootImports = loadRoot fetch (Header rootImports Nothing)
+loadModule fetch rootImports = loadRoot fetch (Header (map wholeModule rootImports) Nothing)
 
 loadRoot :: Monad m => Fetch m -> Header ByteString -> Src -> m (Either ByteString [LoadedModule])
 loadRoot fetch header root = runExceptT $ do
@@ -121,24 +122,25 @@ loadPrelude fetch = runExceptT $ do
         []    -> liftE (renameAll [parsed preludeName header md]) >>= \case
                    [m] -> pure m
                    _   -> throwE "Internal error: renaming the prelude gave other than one module"
-        imp:_ -> throwE [i|The prelude can't import anything, but imports #{renderModuleName imp}|]
+        imp:_ -> throwE [i|The prelude can't import anything, but imports #{renderModuleName (importModule imp)}|]
 
 parsed :: ModuleName -> Header ByteString -> Src -> Parsed
 parsed name (Header imports exports) = Parsed name (withPrelude name imports) exports
 
 importsOf :: Parsed -> [ModuleName]
-importsOf (Parsed _ imports _ _) = imports
+importsOf (Parsed _ imports _ _) = map importModule imports
 
-withPrelude :: ModuleName -> [ModuleName] -> [ModuleName]
+-- | All of the prelude is in scope, whatever else a module imports from it.
+withPrelude :: ModuleName -> [Import ByteString] -> [Import ByteString]
 withPrelude self imports
-    | self == preludeName || preludeName `elem` imports = imports
-    | otherwise                                         = preludeName : imports
+    | self == preludeName = imports
+    | otherwise           = wholeModule preludeName : imports
 
 renameAll :: [Parsed] -> Either ByteString [LoadedModule]
-renameAll = inImportOrder "renamed" (\(Parsed name imports _ _) -> (name, imports)) $
-    \(Parsed name imports exportList md) importExports -> do
-        (ex, md') <- renameModule name importExports exportList md
-        pure (ex, LoadedModule name imports ex md')
+renameAll = inImportOrder "renamed" (\p@(Parsed name _ _ _) -> (name, importsOf p)) $
+    \p@(Parsed name imports exportList md) importExports -> do
+        (ex, md') <- renameModule name (zip imports (map snd importExports)) exportList md
+        pure (ex, LoadedModule name (nub (importsOf p)) ex md')
 
 liftE :: Monad m => Either e a -> ExceptT e m a
 liftE = ExceptT . pure

@@ -2,6 +2,7 @@ module Core.Module ( ClassDefn (..)
                    , Export (..)
                    , Fun (..)
                    , Header (..)
+                   , Import (..)
                    , InstanceDefn (..)
                    , Module (..)
                    , ModuleName (..)
@@ -20,6 +21,7 @@ module Core.Module ( ClassDefn (..)
                    , renderModuleName
                    , unitConstructor
                    , unqualifyOwn
+                   , wholeModule
                    ) where
 
 import Transform.Names  (instanceFunName, startPoint)
@@ -67,9 +69,22 @@ data InstanceDefn s =
         deriving (Eq, Show)
 
 data Header s =
-    Header { headerImports :: ![ModuleName]
+    Header { headerImports :: ![Import s]
            , headerExports :: !(Maybe [Export s])  -- ^ Nothing: no export list, so export everything
            } deriving (Eq, Show)
+
+-- | The names an import brings in unqualified, and those it brings in
+-- qualified, with the module name they're qualified by. Nothing is every name
+-- the module exports. In a list, ExportType is a type, a constructor, or both.
+data Import s =
+    Import { importModule    :: !ModuleName
+           , importBare      :: !(Maybe [Export s])
+           , importQualified :: !(Maybe (ModuleName, Maybe [Export s]))
+           } deriving (Eq, Show)
+
+-- | import M: every name, which can be qualified by M too.
+wholeModule :: ModuleName -> Import s
+wholeModule m = Import m Nothing (Just (m, Nothing))
 
 data Export s = ExportFun !s            -- ^ f
               | ExportType !s           -- ^ T: the type, but not its constructors

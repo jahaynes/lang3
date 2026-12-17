@@ -207,7 +207,7 @@ tests = testGroup "Loader"
 
         [ testCase "export lines parse after the imports" $
             headerIs "import A\nexport f Maybe(..)\nexport Set\n  g\nf = 1"
-                (Header [ModuleName ["A"]]
+                (Header [wholeModule (ModuleName ["A"])]
                         (Just [ExportFun "f", ExportTypeAll "Maybe", ExportType "Set", ExportFun "g"]))
 
         , testCase "() exports the type and its constructor, and isn't taken for a T(..)" $
@@ -275,6 +275,94 @@ tests = testGroup "Loader"
         , testCase "a primitive type has no constructors to export" $
             failsWith [] "export Int(..)\nmain = 1"
                 "In <main>: Exported type Int has no constructors to export"
+        ]
+
+    , testGroup "import lists and qualifiers"
+
+        [ testCase "parse" $ do
+            let m        = ModuleName ["Data", "Map"]
+                as       = ModuleName ["M"]
+                parses l = headerIs ("import " <> l <> "\nf = 1") . (`Header` Nothing) . pure
+            parses "Data.Map"                                   (wholeModule m)
+            parses "qualified Data.Map"                         (Import m (Just []) (Just (m, Nothing)))
+            parses "qualified Data.Map as M"                    (Import m (Just []) (Just (as, Nothing)))
+            parses "qualified Data.Map as M (contains)"         (Import m (Just []) (Just (as, Just [ExportFun "contains"])))
+            parses "Data.Map qualified as M"                    (Import m (Just []) (Just (as, Nothing)))
+            parses "Data.Map (Map)"                             (Import m (Just [ExportType "Map"]) Nothing)
+            parses "Data.Map ()"                                (Import m (Just []) Nothing)
+            parses "Data.Map (Map(..), (),\n  insert)"          (Import m (Just [ExportTypeAll "Map", ExportTypeAll "()", ExportFun "insert"]) Nothing)
+            parses "Data.Map (Map) qualified as M"              (Import m (Just [ExportType "Map"]) (Just (as, Nothing)))
+            parses "Data.Map (Map) qualified as M (contains)"   (Import m (Just [ExportType "Map"]) (Just (as, Just [ExportFun "contains"])))
+
+        , testCase "qualified and as can still be names" $
+            mainIs [("A", "x = 1")] "import A\nqualified as = as\nmain = qualified x" (App () (var "Main.qualified") [var "A.x"])
+
+        , testCase "a list brings in only what it names" $ do
+            mainIs [ab] "import A (f)\nmain = f" (var "A.f")
+            failsWith [ab] "import A (f)\nmain = g" "Not in scope: function g"
+            failsWith [ab] "import A (f)\nmain = A.f" "Module A is not imported qualified by that name, in A.f"
+
+        , testCase "a list can name a constructor, a type, or a type with its constructors" $ do
+            mainIs [option] "import A (Some)\nmain = Some 1" (DataCon () "A.Some" [int 1])
+            failsWith [option] "import A (Some)\nmain = None" "Not in scope: constructor None"
+            loadsFuns [option] "import A (Option)\nf : Option Int -> Int\nf x = 1\nmain = 1" ["Main.f", "Main.main"]
+            failsWith [option] "import A (Option)\nmain = None" "Not in scope: constructor None"
+            mainIs [option] "import A (Option(..))\nmain = None" (DataCon () "A.None" [])
+
+        , testCase "a name that's both a type and a constructor is both" $
+            loadsFuns [("A", "Box = Box Int")] "import A (Box)\nf : Box -> Int\nf b = case b of\n  Box n -> n\nmain = f (Box 1)"
+                ["Main.f", "Main.main"]
+
+        , testCase "qualified brings in nothing unqualified" $ do
+            mainIs [ab] "import qualified A as B\nmain = B.f" (var "A.f")
+            mainIs [ab] "import qualified A\nmain = A.f" (var "A.f")
+            failsWith [ab] "import qualified A as B\nmain = f" "Not in scope: function f"
+            failsWith [ab] "import qualified A as B\nmain = A.f" "Module A is not imported qualified by that name, in A.f"
+
+        , testCase "some names unqualified, and all of them qualified" $ do
+            mainIs [ab] "import A (f) qualified as B\nmain = f + B.f + B.g"
+                (BinOp () Plus (BinOp () Plus (var "A.f") (var "A.f")) (var "A.g"))
+            failsWith [ab] "import A (f) qualified as B\nmain = g" "Not in scope: function g"
+
+        , testCase "some names unqualified, and others qualified" $ do
+            mainIs [ab] "import A (f) qualified as B (g)\nmain = f + B.g" (BinOp () Plus (var "A.f") (var "A.g"))
+            failsWith [ab] "import A (f) qualified as B (g)\nmain = g" "Not in scope: function g"
+            failsWith [ab] "import A (f) qualified as B (g)\nmain = B.f"
+                "B.f is not in scope: the import of A doesn't list function f"
+
+        , testCase "a qualified type, constructor and pattern" $
+            loadsFuns [option] "import qualified A as B\nf : B.Option Int -> Int\nf x = case x of\n  B.Some n -> n\n  B.None -> 0\nmain = f (B.Some 1)"
+                ["Main.f", "Main.main"]
+
+        , testCase "importing a module twice adds up" $
+            mainIs [ab] "import A (f)\nimport qualified A as B\nmain = f + B.g" (BinOp () Plus (var "A.f") (var "A.g"))
+
+        , testCase "modules can share a qualifier, unless they share a name used" $ do
+            mainIs [ab, ("C", "h = 1")] "import qualified A as X\nimport qualified C as X\nmain = X.f + X.h"
+                (BinOp () Plus (var "A.f") (var "C.h"))
+            failsWith [ab, ("C", "f = 1")] "import qualified A as X\nimport qualified C as X\nmain = X.f"
+                "Ambiguous function X.f: it could be A.f or C.f"
+
+        , testCase "a name left out of a list doesn't clash" $
+            mainIs [ab, ("C", "f = 1\nh = 2")] "import A\nimport C (h)\nmain = f" (var "A.f")
+
+        , testCase "a name the module doesn't export can't be listed" $ do
+            failsWith [ab] "import A (nope)\nmain = 1" "In <main>: A does not export function nope"
+            failsWith [ab] "import A (Nope)\nmain = 1" "A does not export type or constructor Nope"
+            failsWith [ab] "import A qualified as B (nope)\nmain = 1" "A does not export function nope"
+            failsWith [("A", "export T\nT = C")] "import A (T(..))\nmain = 1" "A does not export the constructors of type T"
+
+        , testCase "all of the prelude stays in scope" $ do
+            mainIs [] "import Core (Maybe)\nmain = not True" (App () (var "Core.not") [DataCon () "True" []])
+            mainIs [] "import qualified Core as C\nmain = if C.True then 1 else 2"
+                (Case () (DataCon () "True" []) [(PDataCon "True" [], int 1), (PDataCon "False" [], int 2)])
+
+        , testCase "nothing else can take the prelude's name" $
+            failsWith [ab] "import qualified A as Core\nmain = 1" "A can't be imported as Core"
+
+        , testCase "only names in scope can be re-exported" $ do
+            mainIs [ab, ("B", "import A (f)\nexport f")] "import B\nmain = f" (var "A.f")
+            failsWith [ab, ("B", "import A (f)\nexport g")] "import B\nmain = g" "Exported function g is not defined"
         ]
 
     , testGroup "re-exports"
@@ -387,7 +475,7 @@ importsAre :: ByteString -> [ModuleName] -> Assertion
 importsAre src expected =
     case runModuleWithImports src of
         Left err      -> assertFailure $ "parse error: " <> C8.unpack err
-        Right (is, _) -> is @?= expected
+        Right (is, _) -> is @?= map wholeModule expected
 
 headerIs :: ByteString -> Header ByteString -> Assertion
 headerIs src expected =
@@ -416,6 +504,9 @@ mainIs mods src expected =
     load mods src >>= \case
         Left err -> assertFailure (C8.unpack err)
         Right md -> lookup "Main.main" [ (n, e) | Fun n e <- getFunDefns md ] @?= Just expected
+
+ab :: (ByteString, ByteString)
+ab = ("A", "f = 1\ng = 2")
 
 option :: (ByteString, ByteString)
 option = ("A", "Option a = None | Some a")

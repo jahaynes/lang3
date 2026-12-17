@@ -33,10 +33,10 @@ runModule input = do
     (imports, md) <- runModuleWithImports input
     case imports of
         []  -> pure md
-        n:_ -> Left [i|Cannot import #{renderModuleName n} here: imports need a loader|]
+        n:_ -> Left [i|Cannot import #{renderModuleName (importModule n)} here: imports need a loader|]
 
 runModuleWithImports :: ByteString
-                     -> Either ByteString ([ModuleName], Module (Expr () ByteString) ByteString)
+                     -> Either ByteString ([Import ByteString], Module (Expr () ByteString) ByteString)
 runModuleWithImports input = do
     (header, md) <- runModuleWithHeader input
     pure (headerImports header, md)

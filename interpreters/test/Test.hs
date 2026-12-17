@@ -557,6 +557,16 @@ main = defaultMain $ testGroup "interpreters"
                 , "main = sizeOne (Box 1) + size (Cons 3 Nil)"
                 ]) "1003"
 
+        , testCase "a class and a type imported qualified" $
+            runsWith (C8.unlines
+                [ "import Data.Sz (List(..)) qualified as S (Size, size, tag)"
+                , "Box = Box Int"
+                , "instance S.Size Box"
+                , "    size b = 1000"
+                , "    tag x y = y"
+                , "main = S.size (Cons (Box 1) Nil) + S.tag 1 2"
+                ]) "1002"
+
         , testCase "comparisons on Ints and Strings" $
             runsTo "main = if \"a\" < \"b\" && \"b\" >= \"b\" && 2 > 1 && 1 <= 1 && (1 >= 2) == False then 1 else 0" "1"
 

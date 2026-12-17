@@ -43,16 +43,41 @@ parseDefns = foldMap element . V.toList <$> many parseDefn
         ModuleClass cd       -> mempty { getClasses = [cd] }
         ModuleInstance i fds -> mempty { getInstances = [i], getFunDefns = fds }
 
-parseImports :: Parser ParseState [ModuleName]
-parseImports = V.toList <$> many parseImport
+parseImports :: Parser ParseState [Import ByteString]
+parseImports = V.toList <$> many (atLineStart (token TImport) *> (onlyQualified <|> parseImport))
 
     where
+    onlyQualified = do
+        m <- word "qualified" *> parseModuleName
+        Import m (Just []) . Just <$> qualifier m
+
     parseImport = do
-        _ <- atLineStart (token TImport)
-        notAtLineStart . parseSatisfy "module name" $ \case
-            TUpperStart x -> Just (ModuleName [x])
-            TQualUpper x  -> Just (ModuleName (C8.split '.' x))
-            _             -> Nothing
+        m    <- parseModuleName
+        bare <- optional parseImportList
+        qual <- optional (word "qualified" *> qualifier m)
+        pure $ case (bare, qual) of
+            (Nothing, Nothing) -> wholeModule m
+            (Nothing, Just _)  -> Import m (Just []) qual
+            _                  -> Import m bare qual
+
+    qualifier m = (,) <$> ((word "as" *> parseModuleName) <|> pure m) <*> optional parseImportList
+
+    -- These are only keywords here.
+    word = notAtLineStart . token . TLowerStart
+
+    optional p = (Just <$> p) <|> pure Nothing
+
+parseModuleName :: Parser ParseState ModuleName
+parseModuleName = notAtLineStart . parseSatisfy "module name" $ \case
+    TUpperStart x -> Just (ModuleName [x])
+    TQualUpper x  -> Just (ModuleName (C8.split '.' x))
+    _             -> Nothing
+
+parseImportList :: Parser ParseState [Export ByteString]
+parseImportList = notAtLineStart (token TLParen) *> (names <|> pure []) <* token TRParen
+
+    where
+    names = (:) <$> parseExport <*> (V.toList <$> many (token TComma *> parseExport))
 
 parseHeader :: Parser ParseState (Header ByteString)
 parseHeader = do
@@ -65,11 +90,12 @@ parseHeader = do
         _ <- atLineStart (token TExport)
         notAtLineStarts (notAtLineStart parseExport)
 
-    parseExport = (ExportFun <$> parseLowerStart)
-              <|> (ExportTypeAll "()" <$ parseUnit)
-              <|> (do t <- parseUpperStart
-                      (ExportTypeAll t <$ (token TLParen *> token TDot *> token TDot *> token TRParen))
-                          <|> pure (ExportType t))
+parseExport :: Parser ParseState (Export ByteString)
+parseExport = (ExportFun <$> parseLowerStart)
+          <|> (ExportTypeAll "()" <$ parseUnit)
+          <|> (do t <- parseUpperStart
+                  (ExportTypeAll t <$ (token TLParen *> token TDot *> token TDot *> token TRParen))
+                      <|> pure (ExportType t))
 
 parseDefn :: Parser ParseState (ModuleElement ByteString)
 parseDefn = atLineStart $ (ModuleClass    <$> parseClassDefn)
