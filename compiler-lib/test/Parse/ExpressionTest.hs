@@ -154,6 +154,15 @@ tests = testGroup "Parse.Expression"
         parsesTo "f Nil 1"
             (App () (var "f") [DataCon () "Nil" [], int 1])
 
+    , testCase "string escapes" $ do
+        parsesTo [i|"a\\"b"|]         (Term (LitString "a\"b"))
+        parsesTo [i|"a\\\\"|]         (Term (LitString "a\\"))
+        parsesTo [i|"\\\\n"|]         (Term (LitString "\\n"))
+        parsesTo [i|"a\\nb\\tc\\rd"|] (Term (LitString "a\nb\tc\rd"))
+        parsesTo [i|""|]              (Term (LitString ""))
+        rejects [i|"a\\qb"|]
+        rejects [i|"a\\"|]
+
     , testGroup "holes"
 
         [ testCase "are values" $ do

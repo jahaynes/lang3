@@ -8,6 +8,7 @@ import           Data.ByteString             (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import           Data.Char                   (isAlphaNum, isDigit, isLower, isSpace, isUpper)
+import           Data.Foldable               (toList)
 import           Data.Vector                 (Vector)
 import qualified Data.Vector as V
 
@@ -231,37 +232,16 @@ alphaNumStartWith p = Parser $ \ls ->
                    else Left "Unexpected alphaNumStartWith"
 
 litString :: Parser LexState ByteString
-litString = Parser f
+litString = BS.concat . toList <$> (string "\"" *> many (escape <|> plain)) <* string "\""
+
     where
-    f (LexState source pos)
+    plain = takeWhile1 "string characters" (`notElem` ("\"\\" :: String))
 
-        | pos >= BS.length source =
-            Left "Out of litString"
-
-        | BS.index source pos /= 34 =
-            Left "Doesn't start with \""
-
-        | otherwise =
-            case findEnd (pos + 1) (BS.length source) False of
-
-                Left l -> Left l
-
-                Right i -> let len = i - pos
-                           in
-                           Right ( LexState source (pos + len + 1)
-                                 , BS.take (len - 1) $ BS.drop (pos + 1) source )
-
-        where
-        findEnd :: Int -> Int -> Bool -> Either ByteString Int
-        findEnd i j esc
-            | i == j    = Left "Ran off the end"
-            | esc       = findEnd (i+1) j False
-            | otherwise =
-                case BS.index source i of
-                    92 -> findEnd (i+1) j True
-                    34 -> Right i
-                    _  -> findEnd (i+1) j False
-
+    escape = ("\"" <$ string "\\\"")
+         <|> ("\\" <$ string "\\\\")
+         <|> ("\n" <$ string "\\n")
+         <|> ("\t" <$ string "\\t")
+         <|> ("\r" <$ string "\\r")
 
 qualified :: Parser LexState ByteString -> Parser LexState ByteString
 qualified name = (\m n -> m <> "." <> n) <$> upperStart <* string "." <*> (qualified name <|> name)
@@ -276,10 +256,12 @@ integer :: Parser LexState Integer
 integer = read . C8.unpack <$> digits
 
 digits :: Parser LexState ByteString
-digits = Parser $ \ls ->
-    let ds = C8.takeWhile isDigit . C8.drop (ls_pos ls) $ ls_source ls
-        len = C8.length ds
+digits = takeWhile1 "digits" isDigit
+
+takeWhile1 :: ByteString -> (Char -> Bool) -> Parser LexState ByteString
+takeWhile1 what p = Parser $ \ls ->
+    let some = C8.takeWhile p . BS.drop (ls_pos ls) $ ls_source ls
     in
-    if C8.null ds
-        then Left "Expected digits"
-        else Right (ls { ls_pos = ls_pos ls + len }, ds)
+    if BS.null some
+        then Left ("Expected " <> what)
+        else Right (ls { ls_pos = ls_pos ls + BS.length some }, some)
