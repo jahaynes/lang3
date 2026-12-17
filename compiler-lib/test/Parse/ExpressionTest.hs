@@ -97,6 +97,10 @@ tests = testGroup "Parse.Expression"
         parsesTo "x + -1"
             (BinOp () Plus (var "x") (int (-1)))
 
+    , testCase "negative literal scrutinee" $
+        parsesTo "case -1 of\n  -1 -> 5\n  _ -> 6"
+            (Case () (int (-1)) [(PLitInt (-1), int 5), (PWild, int 6)])
+
     , testCase "lambda body extends over operators" $
         parsesTo "\\x. x + 1"
             (Lam () ["x"] (BinOp () Plus (var "x") (int 1)))

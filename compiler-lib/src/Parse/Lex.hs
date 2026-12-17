@@ -156,6 +156,7 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TNegate = TNegate
         f TAnd    = TNegate
         f TOr     = TNegate
+        f TCase   = TNegate
         f TOf     = TNegate
         f TArr    = TNegate
 
@@ -183,7 +184,6 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TLBrace         = TAmbiguous
         f TRBrace         = TAmbiguous
         f TDollar         = TAmbiguous -- check
-        f TCase           = TAmbiguous -- check
         f TWild           = TMinus
 
 pDropWhile :: (Char -> Bool) -> Parser LexState ()
