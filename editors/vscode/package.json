@@ -1,0 +1,34 @@
+{
+    "name": "lang3",
+    "displayName": "lang3",
+    "description": "Syntax highlighting for lang3",
+    "version": "0.1.0",
+    "publisher": "lang3",
+    "private": true,
+    "engines": { "vscode": "^1.75.0" },
+    "categories": ["Programming Languages"],
+    "contributes": {
+        "languages": [
+            {
+                "id": "lang3",
+                "aliases": ["lang3"],
+                "extensions": [".l3"],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "lang3",
+                "scopeName": "source.lang3",
+                "path": "./syntaxes/lang3.tmLanguage.json"
+            }
+        ],
+        "configurationDefaults": {
+            "[lang3]": {
+                "editor.insertSpaces": true,
+                "editor.tabSize": 4,
+                "editor.detectIndentation": false
+            }
+        }
+    }
+}

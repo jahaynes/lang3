@@ -1,0 +1,306 @@
+{
+    "name": "lang3",
+    "scopeName": "source.lang3",
+    "patterns": [
+        { "include": "#comment" },
+        { "include": "#import" },
+        { "include": "#export" },
+        { "include": "#class-head" },
+        { "include": "#signature" },
+        { "include": "#data" },
+        { "include": "#definition" },
+        { "include": "#expression" }
+    ],
+    "repository": {
+        "comment": {
+            "name": "comment.line.double-dash.lang3",
+            "match": "--.*$"
+        },
+
+        "import": {
+            "begin": "^(import)(?![A-Za-z0-9])",
+            "beginCaptures": { "1": { "name": "keyword.control.import.lang3" } },
+            "end": "^(?=\\S)(?!--)",
+            "patterns": [
+                { "include": "#comment" },
+                {
+                    "name": "entity.name.namespace.lang3",
+                    "match": "[A-Z][A-Za-z0-9]*(?:\\.[A-Z][A-Za-z0-9]*)*"
+                }
+            ]
+        },
+        "export": {
+            "begin": "^(export)(?![A-Za-z0-9])",
+            "beginCaptures": { "1": { "name": "keyword.control.export.lang3" } },
+            "end": "^(?=\\S)(?!--)",
+            "patterns": [
+                { "include": "#comment" },
+                {
+                    "match": "([A-Z][A-Za-z0-9]*)(?:\\s*\\(\\s*(\\.\\s*\\.)\\s*\\))?",
+                    "captures": {
+                        "1": { "name": "entity.name.type.lang3" },
+                        "2": { "name": "keyword.operator.all.lang3" }
+                    }
+                },
+                {
+                    "name": "entity.name.function.lang3",
+                    "match": "[a-z][A-Za-z0-9]*"
+                }
+            ]
+        },
+
+        "class-head": {
+            "begin": "^(class|instance)(?![A-Za-z0-9])",
+            "beginCaptures": { "1": { "name": "keyword.other.$1.lang3" } },
+            "end": "$",
+            "patterns": [
+                { "include": "#context" },
+                {
+                    "match": "(?<==>|class|instance)\\s*((?:[A-Z][A-Za-z0-9]*\\.)*[A-Z][A-Za-z0-9]*)",
+                    "captures": { "1": { "name": "entity.other.inherited-class.lang3" } }
+                },
+                { "include": "#type" }
+            ]
+        },
+
+        "signature": {
+            "comment": "Ends at the next line indented no further than the name, blanks and comments aside.",
+            "begin": "^(\\s*)(?:(foreign)\\s+)?([a-z][A-Za-z0-9]*)\\s*(:)",
+            "beginCaptures": {
+                "2": { "name": "keyword.other.foreign.lang3" },
+                "3": { "name": "entity.name.function.lang3" },
+                "4": { "name": "keyword.operator.type-annotation.lang3" }
+            },
+            "end": "^(?!\\1\\s+\\S|\\s*$|\\s*--)",
+            "patterns": [
+                { "include": "#context" },
+                { "include": "#type" }
+            ]
+        },
+
+        "data": {
+            "begin": "^(?:([A-Z][A-Za-z0-9]*)|(\\(\\s*\\)))",
+            "beginCaptures": {
+                "1": { "name": "entity.name.type.lang3" },
+                "2": { "name": "entity.name.type.unit.lang3" }
+            },
+            "end": "^(?=\\S)(?!--)",
+            "patterns": [
+                {
+                    "comment": "The constructor can be on a later line than its = or |.",
+                    "begin": "[=|]",
+                    "beginCaptures": { "0": { "name": "keyword.operator.definition.lang3" } },
+                    "end": "^(?=\\S)(?!--)|([A-Z][A-Za-z0-9]*)|(\\(\\s*\\))|(?=\\S)(?!--)",
+                    "endCaptures": {
+                        "1": { "name": "variable.other.enummember.constructor.lang3" },
+                        "2": { "name": "constant.language.unit.lang3" }
+                    },
+                    "patterns": [{ "include": "#comment" }]
+                },
+                { "include": "#type" }
+            ]
+        },
+
+        "context": {
+            "patterns": [
+                {
+                    "begin": "\\((?=[^=]*=>)",
+                    "end": "\\)|^(?=\\S)(?!--)",
+                    "patterns": [{ "include": "#predicate" }, { "include": "#comment" }]
+                },
+                { "include": "#predicate" }
+            ]
+        },
+        "predicate": {
+            "begin": "((?:[A-Z][A-Za-z0-9]*\\.)*[A-Z][A-Za-z0-9]*)(?=[^=]*=>)",
+            "beginCaptures": { "1": { "name": "entity.other.inherited-class.lang3" } },
+            "end": "(?=,|\\)|=>)|$",
+            "patterns": [{ "include": "#type" }]
+        },
+
+        "type": {
+            "patterns": [
+                { "include": "#comment" },
+                { "include": "#effect" },
+                {
+                    "name": "keyword.operator.arrow.lang3",
+                    "match": "->|=>"
+                },
+                {
+                    "name": "entity.name.type.unit.lang3",
+                    "match": "\\(\\s*\\)"
+                },
+                {
+                    "begin": "\\(",
+                    "end": "\\)|^(?=\\S)(?!--)",
+                    "patterns": [{ "include": "#type" }]
+                },
+                {
+                    "match": "((?:[A-Z][A-Za-z0-9]*\\.)*)([A-Z][A-Za-z0-9]*)",
+                    "captures": {
+                        "1": { "name": "entity.name.namespace.lang3" },
+                        "2": { "name": "entity.name.type.lang3" }
+                    }
+                },
+                {
+                    "name": "variable.parameter.type.lang3",
+                    "match": "[a-z][A-Za-z0-9]*"
+                }
+            ]
+        },
+        "effect": {
+            "patterns": [
+                {
+                    "begin": "(->)\\s*(\\{)",
+                    "beginCaptures": { "1": { "name": "keyword.operator.arrow.lang3" } },
+                    "end": "\\}|^(?=\\S)(?!--)",
+                    "patterns": [
+                        { "include": "#comment" },
+                        {
+                            "name": "storage.modifier.effect.lang3",
+                            "match": "[A-Za-z][A-Za-z0-9]*"
+                        }
+                    ]
+                },
+                {
+                    "comment": "Touching the arrow, with a result after it: a ->IO b, but a->b.",
+                    "match": "(->)([A-Za-z][A-Za-z0-9]*)(?=\\s*[A-Za-z(])",
+                    "captures": {
+                        "1": { "name": "keyword.operator.arrow.lang3" },
+                        "2": { "name": "storage.modifier.effect.lang3" }
+                    }
+                }
+            ]
+        },
+
+        "definition": {
+            "match": "^\\s*(?!(?:import|export|foreign|class|instance|let|in|if|then|else|case|of)(?![A-Za-z0-9]))([a-z][A-Za-z0-9]*)((?:\\s*\\(\\s*\\)|\\s+[a-z][A-Za-z0-9]*|\\s+_(?![A-Za-z0-9]))*)\\s*(=)(?!=)",
+            "captures": {
+                "1": { "name": "entity.name.function.lang3" },
+                "2": { "patterns": [{ "include": "#parameter" }] },
+                "3": { "name": "keyword.operator.definition.lang3" }
+            }
+        },
+        "let": {
+            "patterns": [
+                {
+                    "match": "(let)\\s+([a-z][A-Za-z0-9]*)((?:\\s*\\(\\s*\\)|\\s+[a-z][A-Za-z0-9]*|\\s+_(?![A-Za-z0-9]))+)\\s*(=)(?!=)",
+                    "captures": {
+                        "1": { "name": "keyword.control.let.lang3" },
+                        "2": { "name": "entity.name.function.lang3" },
+                        "3": { "patterns": [{ "include": "#parameter" }] },
+                        "4": { "name": "keyword.operator.definition.lang3" }
+                    }
+                }
+            ]
+        },
+        "lambda": {
+            "begin": "\\\\",
+            "beginCaptures": { "0": { "name": "keyword.operator.lambda.lang3" } },
+            "end": "(\\.)|(?=[^\\sA-Za-z0-9_()-])|^(?=\\S)(?!--)",
+            "endCaptures": { "1": { "name": "keyword.operator.lambda.lang3" } },
+            "patterns": [{ "include": "#comment" }, { "include": "#parameter" }]
+        },
+        "parameter": {
+            "patterns": [
+                {
+                    "name": "constant.language.unit.lang3",
+                    "match": "\\(\\s*\\)"
+                },
+                {
+                    "name": "variable.parameter.lang3",
+                    "match": "[a-z][A-Za-z0-9]*"
+                },
+                {
+                    "name": "variable.language.wildcard.lang3",
+                    "match": "_(?![A-Za-z0-9])"
+                }
+            ]
+        },
+
+        "expression": {
+            "patterns": [
+                { "include": "#comment" },
+                { "include": "#string" },
+                { "include": "#let" },
+                { "include": "#lambda" },
+                {
+                    "name": "keyword.control.lang3",
+                    "match": "(?:let|in|if|then|else|case|of)(?![A-Za-z0-9])"
+                },
+                {
+                    "name": "keyword.other.lang3",
+                    "match": "(?:import|export|foreign|class|instance)(?![A-Za-z0-9])"
+                },
+                {
+                    "name": "variable.language.wildcard.lang3",
+                    "match": "_(?![A-Za-z0-9])"
+                },
+                { "include": "#negative" },
+                {
+                    "name": "constant.numeric.integer.lang3",
+                    "match": "[0-9]+(?:w(?![A-Za-z0-9]))?"
+                },
+                {
+                    "name": "constant.language.unit.lang3",
+                    "match": "\\(\\s*\\)"
+                },
+                {
+                    "match": "((?:[A-Z][A-Za-z0-9]*\\.)+)([a-z][A-Za-z0-9]*)",
+                    "captures": {
+                        "1": { "name": "entity.name.namespace.lang3" },
+                        "2": { "name": "variable.other.lang3" }
+                    }
+                },
+                {
+                    "name": "constant.language.boolean.lang3",
+                    "match": "(?:True|False)(?![A-Za-z0-9.])"
+                },
+                {
+                    "match": "((?:[A-Z][A-Za-z0-9]*\\.)*)([A-Z][A-Za-z0-9]*)",
+                    "captures": {
+                        "1": { "name": "entity.name.namespace.lang3" },
+                        "2": { "name": "variable.other.enummember.constructor.lang3" }
+                    }
+                },
+                {
+                    "name": "variable.other.lang3",
+                    "match": "[a-z][A-Za-z0-9]*"
+                },
+                {
+                    "name": "keyword.operator.lang3",
+                    "match": "->|==|/=|>=|<=|&&|\\|\\||\\+\\+|[-+*/<>=$|]"
+                }
+            ]
+        },
+        "negative": {
+            "patterns": [
+                {
+                    "comment": "Where the lexer takes - for a sign. There are no negative Words.",
+                    "match": "(?:(?<=[-=<>*/(,.]|&&|\\|\\|)|(?<!\\+\\+)(?<=\\+)|(?<![A-Za-z0-9]in|[A-Za-z0-9]if|[A-Za-z0-9]of|[A-Za-z0-9]then|[A-Za-z0-9]else|[A-Za-z0-9]case)(?<=in|if|of|then|else|case))\\s*(-\\s*[0-9]+)(?![0-9]|w(?![A-Za-z0-9]))",
+                    "captures": { "1": { "name": "constant.numeric.integer.lang3" } }
+                },
+                {
+                    "comment": "Starting a line, it's a sign in a block's column and a minus elsewhere. Touching the number, assume a sign.",
+                    "match": "^\\s*(-[0-9]+)(?![0-9]|w(?![A-Za-z0-9]))",
+                    "captures": { "1": { "name": "constant.numeric.integer.lang3" } }
+                }
+            ]
+        },
+        "string": {
+            "name": "string.quoted.double.lang3",
+            "begin": "\"",
+            "end": "\"",
+            "patterns": [
+                {
+                    "name": "constant.character.escape.lang3",
+                    "match": "\\\\[\"\\\\ntr]"
+                },
+                {
+                    "name": "invalid.illegal.escape.lang3",
+                    "match": "\\\\.?"
+                }
+            ]
+        }
+    }
+}
