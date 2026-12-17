@@ -3,6 +3,7 @@ module Parse.Parser ( (<|>)
                     , ParseState (..)
                     , ColumnComparison (..)
                     , many
+                    , parseAlternatives1
                     , parseLines1
                     , parseWhileColumns1
                     , satisfying
@@ -119,6 +120,13 @@ parseLines1 p = do
 
     where
     startsLineAt col ps = startsBlockLine ps && getColumn ps == Just col
+
+-- | Items no further left than the first, whose column is a block's, so a line
+-- there starts another rather than continuing the last.
+parseAlternatives1 :: Parser ParseState a -> Parser ParseState (a, [a])
+parseAlternatives1 p = do
+    col <- parseColumn
+    inBlock col (parseWhileColumns1 NotLeft p)
 
 -- | A line further right than this block continues it, so can't start a line of
 -- an enclosing one.

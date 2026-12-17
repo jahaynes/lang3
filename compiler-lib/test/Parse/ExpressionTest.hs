@@ -322,6 +322,20 @@ tests = testGroup "Parse.Expression"
             bodyIs ["    let x = f", "      -1", "    x"]
                 (Let [((), "x", BinOp () Minus (var "f") (int 1))] (var "x"))
 
+        , testCase "in the alternatives' column is a negative pattern" $ do
+            parsesTo "case a of\n  0 -> 5\n  -1 -> 6\n  -2 -> b\n  -3 -> A\n  _ -> 7"
+                (Case () (var "a") [ (PLitInt 0, int 5), (PLitInt (-1), int 6), (PLitInt (-2), var "b")
+                                   , (PLitInt (-3), DataCon () "A" []), (PWild, int 7) ])
+            parsesTo "case a of\n  0 ->\n    f\n    -1\n  -1 -> 6"
+                (Case () (var "a") [(PLitInt 0, thenDo (var "f") (int (-1))), (PLitInt (-1), int 6)])
+            parsesTo "case a of\n  0 -> case b of\n    0 -> 1\n    -1 -> 2\n  -1 -> 3"
+                (Case () (var "a") [ (PLitInt 0, Case () (var "b") [(PLitInt 0, int 1), (PLitInt (-1), int 2)])
+                                   , (PLitInt (-1), int 3) ])
+
+        , testCase "further right than the alternatives is a subtraction" $
+            parsesTo "case a of\n  0 -> b\n    - 1\n  _ -> 2"
+                (Case () (var "a") [(PLitInt 0, BinOp () Minus (var "b") (int 1)), (PWild, int 2)])
+
         , testCase "in an outer block's column, inside a block further left, is a subtraction" $
             parsesBody "main = if a then 1 else\n  x\n       -1"
                 (ifThenElse (var "a") (int 1) (BinOp () Minus (var "x") (int 1)))

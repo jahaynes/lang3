@@ -113,7 +113,7 @@ parseApply = parseCase <|> parseApp
 parseCase :: Parser ParseState (Expr () ByteString)
 parseCase = do
     scrut     <- token TCase *> parseExpr <* token TOf
-    (a, alts) <- parseWhileColumns1 NotLeft parseAlt
+    (a, alts) <- parseAlternatives1 parseAlt
     pure $ Case () scrut (a : alts)
 
     where
