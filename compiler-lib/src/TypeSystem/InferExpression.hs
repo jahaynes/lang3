@@ -55,8 +55,8 @@ inferExpr allowed env expr =
         Lam () vs e -> do
             tvs  <- replicateM (length vs) freshTVar
             body <- freshEffect
-            let env' = M.fromList (zip vs (Forall [] [] <$> tvs)) `M.union` env
-            (cs, e') <- inferExpr body env' e
+            params <- mergeBindings "a function's parameters" (zipWith M.singleton vs (Forall [] [] <$> tvs))
+            (cs, e') <- inferExpr body (params `M.union` env) e
             pure ( cs
                  , Lam (TyArr tvs body (typeOf e')) vs e' )
 
@@ -183,21 +183,21 @@ inferPattern env (PDataCon c ps) = do
     let (css, ts, bindingss) = unzip3 subs
     (openCs, ct)     <- instantiateCon Contravariant c =<< lookupCon env c
     (fieldCs, resTy) <- constructorApp c ct ts
-    bindings         <- mergeBindings bindingss
+    bindings         <- mergeBindings "a pattern" bindingss
     pure ( openCs ++ concat css ++ fieldCs
          , resTy
          , bindings )
 
--- | The variables bound by a constructor pattern's sub-patterns. A
--- variable may only be bound once in a pattern.
-mergeBindings :: (IsString s, Ord s, Show s) => [Env s] -> Infer s (Env s)
-mergeBindings = foldM step mempty
+-- | The variables bound by a constructor pattern's sub-patterns, or by a
+-- function's parameters. A variable may only be bound once in either.
+mergeBindings :: (IsString s, Ord s, Show s) => String -> [Env s] -> Infer s (Env s)
+mergeBindings place = foldM step mempty
     where
     step acc m =
         case M.keys (M.intersection acc m) of
             []    -> pure (acc `M.union` m)
             v : _ -> failWith [iii|
-                         variable #{renderName v} is bound more than once in a pattern
+                         variable #{renderName v} is bound more than once in #{place}
                      |]
 
 -- | A data constructor (whose instantiated type is given) in an expression,

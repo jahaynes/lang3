@@ -221,6 +221,11 @@ tests = testGroup "Infer"
     , testCase "a signature for an undefined function is rejected" $
         failsSignedWith [("g", "Int")] [("it", "1")] "not defined"
 
+    , testCase "duplicate parameters are rejected" $ do
+        rejectsWith "f x x = x\nmain = f 1 2" "variable x is bound more than once in a function's parameters"
+        rejectsWith "main = let f = \\x x. x in 1" "variable x is bound more than once in a function's parameters"
+        compiles "f _ _ () () = 1\nmain = f 1 2 () ()"
+
     , testCase "duplicate signatures are rejected" $
         failsSignedWith [("it", "Int"), ("it", "Int")] [("it", "1")] "duplicate type signature"
 
