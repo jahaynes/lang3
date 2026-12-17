@@ -8,7 +8,8 @@ module Rename ( Exports (..)
 
 import Core.Expression  (Expr (..), Term (..), hole, operatorFunction, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), Import (..), InstanceDefn (..), Module (..),
-                         ModuleName (..), TypeSig (..), instanceFunName, preludeName, qualify, qualifyFunction, renderModuleName)
+                         ModuleName (..), TypeSig (..), inPrelude, instanceFunName, preludeName, qualify, qualifyFunction,
+                         renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
 
 import           Data.ByteString         (ByteString)
@@ -52,15 +53,15 @@ exportsOf self md =
             , exConstructors = defined [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
             , exTypes        = M.fromList ([ (t, (self, S.fromList [ c | DCon c _ <- dcs ])) | DataDefn t _ dcs <- getDataDefns md ]
                                            <> [ (c, (self, S.fromList (map fst ms))) | ClassDefn _ c _ ms <- getClasses md ]
-                                           <> [ (t, (self, mempty)) | t <- prims ])
+                                           <> [ (t, (preludeName, mempty)) | t <- prims ])
             }
     where
     defined names = M.fromList [ (n, self) | n <- names ]
 
     instanceFuns = S.fromList [ f | InstanceDefn _ _ _ ms <- getInstances md, (_, f) <- ms ]
 
-    prims | self == preludeName = primitiveTypes
-          | otherwise           = []
+    prims | inPrelude self = primitiveTypes
+          | otherwise      = []
 
 data Namespace = Functions | Constructors | Types
 
@@ -180,8 +181,8 @@ renameModule self imports exportList md = do
 
     fun env instanceFuns (Fun f e) = Fun (M.findWithDefault (qf f) f instanceFuns) <$> renameExpr env S.empty (operators e)
 
-    operators | self == preludeName = id
-              | otherwise           = operatorMethods
+    operators | inPrelude self = id
+              | otherwise      = operatorMethods
 
 restrictExports :: Env -> [Export ByteString] -> Either ByteString Exports
 restrictExports env exports = do
@@ -258,7 +259,8 @@ lookupBare env ns name
                                                                 , Just m <- [M.lookup name (inNamespace ns (scopeBare s))] ]
 
 -- | The module a name qualified by another is defined in. Several imports can
--- share a qualifier.
+-- share a qualifier. Syntax refers to the prelude's names as Core's, which in
+-- the modules it's made of are whatever they have in scope.
 lookupQualified :: Env -> Namespace -> ModuleName -> ByteString -> Either ByteString ModuleName
 lookupQualified env ns q x =
     oneOf ns name x [ (from, m) | (from, ex) <- own <> imported, Just m <- [M.lookup x (inNamespace ns ex)] ]
@@ -266,12 +268,15 @@ lookupQualified env ns q x =
 
     where
     name     = renderModuleName q <> "." <> x
-    own      = [ (q, envOwn env) | q == envSelf env ]
+    within   = q == preludeName && inPrelude (envSelf env)
+    own      = [ (envSelf env, envOwn env) | q == envSelf env || within ]
     scopes   = [ (s, ex) | s <- envImports env, Just (q', ex) <- [scopeQualified s], q' == q ]
     imported = [ (scopeModule s, ex) | (s, ex) <- scopes ]
+            <> [ (scopeModule s, scopeExports s) | within, s <- envImports env ]
     label    = namespaceLabel ns
 
     missing
+        | within = [i|#{renderModuleName (envSelf env)} needs #{label} #{x}, but doesn't define it or import it|]
         | not (null own) = [i|#{renderModuleName q} does not define #{label} #{x}|]
         | s : _ <- [ s | (s, _) <- scopes, x `M.member` inNamespace ns (scopeExports s) ] =
             [i|#{name} is not in scope: the import of #{renderModuleName (scopeModule s)} doesn't list #{label} #{x}|]

@@ -209,7 +209,7 @@ parseAtomicType :: Parser ParseState (Type ByteString)
 parseAtomicType = notAtLineStart $
         (TyVar <$> parseLowerStart)
     <|> (TyCon <$> parseConName)
-    <|> (TyCon "Core.()" <$ parseUnit)
+    <|> (TyCon (builtin unitConstructor) <$ parseUnit)
     <|> (token TLParen *> parseType <* token TRParen)
 
 atLineStart :: Parser ParseState a -> Parser ParseState a

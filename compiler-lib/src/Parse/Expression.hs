@@ -12,6 +12,7 @@ module Parse.Expression ( parseBlock
                         ) where
 
 import Core.Expression
+import Core.Module     (boolConstructor, builtin, unitConstructor)
 import Parse.Parser
 import Parse.Token
 import Transform.Names (ignoredParam, unitParam)
@@ -31,7 +32,7 @@ parseBlock = parseLines1 parseLine >>= \(l, ls) -> block (l:ls)
     where
     block = \case
         [Bare e]          -> pure e
-        Bare e       : ls -> andThen (PDataCon "Core.()" []) e <$> block ls
+        Bare e       : ls -> andThen (PDataCon (builtin unitConstructor) []) e <$> block ls
         Binding bind : ls -> bind <$> block ls
         []                -> Parser (const (Left "a block must end in an expression"))
 
@@ -134,7 +135,7 @@ parseAtomicPattern :: Parser ParseState (Pattern ByteString)
 parseAtomicPattern = wild
                  <|> (PVar <$> parseLowerStart)
                  <|> (PDataCon <$> parseConName <*> pure [])
-                 <|> (PDataCon "Core.()" [] <$ parseUnit)
+                 <|> (PDataCon (builtin unitConstructor) [] <$ parseUnit)
                  <|> literal
                  <|> (token TLParen *> parsePattern <* token TRParen)
     where
@@ -173,8 +174,8 @@ parseIf = do
     c <- token TIf   *> parseExpr
     a <- token TThen *> parseBlock
     b <- token TElse *> parseBlock
-    pure $ Case () c [ (PDataCon "Core.True"  [], a)
-                     , (PDataCon "Core.False" [], b) ]
+    pure $ Case () c [ (PDataCon (builtin (boolConstructor True)) [], a)
+                     , (PDataCon (builtin (boolConstructor False)) [], b) ]
 
 parseLambda :: Parser ParseState (Expr () ByteString)
 parseLambda = do
@@ -209,7 +210,7 @@ parameters ps body = Lam () (zipWith name [0 ..] ps) (foldr match body (zip [0 .
         Unit    -> unitParam n
         Ignored -> ignoredParam n
 
-    match (n, Unit) e = Case () (Term (Var () (unitParam n))) [(PDataCon "Core.()" [], e)]
+    match (n, Unit) e = Case () (Term (Var () (unitParam n))) [(PDataCon (builtin unitConstructor) [], e)]
     match _         e = e
 
 parseTerm :: Parser ParseState (Expr () ByteString)
@@ -258,7 +259,7 @@ parseHole :: Parser ParseState (Expr () ByteString)
 parseHole = Term (Var () hole) <$ token TWild <* satisfying (\ps -> ps_tokens ps !? ps_pos ps /= Just TArr)
 
 parseConstructor :: Parser ParseState (Expr () ByteString)
-parseConstructor = (\c -> DataCon () c []) <$> (parseConName <|> ("Core.()" <$ parseUnit))
+parseConstructor = (\c -> DataCon () c []) <$> (parseConName <|> (builtin unitConstructor <$ parseUnit))
 
 parseParen :: Parser ParseState (Expr () ByteString)
 parseParen = token TLParen *> parseExpr <* token TRParen

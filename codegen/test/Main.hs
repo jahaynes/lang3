@@ -1,6 +1,7 @@
 module Main (main) where
 
 import qualified ColouringTest
+import qualified CompileTest
 import qualified HostTest
 
 import Test.Tasty (defaultMain, testGroup)
@@ -8,5 +9,6 @@ import Test.Tasty (defaultMain, testGroup)
 main :: IO ()
 main = defaultMain $ testGroup "codegen"
     [ ColouringTest.tests
+    , CompileTest.tests
     , HostTest.tests
     ]

@@ -366,7 +366,7 @@ main = defaultMain $ testGroup "interpreters"
             lib <- libraryDir
             loadPrelude (fromDisk [lib]) >>= \case
                 Left err   -> assertFailure [i|load error: #{err}|]
-                Right core -> [ f | TypeSig f _ _ <- getForeigns (lmModule core), f `M.notMember` host ] @?= []
+                Right core -> [ f | TypeSig f _ _ <- foldMap (getForeigns . lmModule) core, f `M.notMember` host ] @?= []
 
         , testCase "can be declared, without an implementation, if they aren't called" $
             runsTo "foreign beep : (Int, String, ()) ->IO ()\nmain = 3" "3"
@@ -569,6 +569,50 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "comparisons on Ints and Strings" $
             runsTo "main = if \"a\" < \"b\" && \"b\" >= \"b\" && 2 > 1 && 1 <= 1 && (1 >= 2) == False then 1 else 0" "1"
+
+        , testCase "cases between constants, and between two-constant types" $
+            runsTo (C8.unlines
+                [ "Light = Off | On"
+                , "light b = case b of"
+                , "    True -> On"
+                , "    False -> Off"
+                , "dark l = case l of"
+                , "    On -> False"
+                , "    _ -> True"
+                , "both a b = case a of"
+                , "    False -> False"
+                , "    True -> b"
+                , "either a b = case a of"
+                , "    True -> True"
+                , "    _ -> b"
+                , "unless a b = case a of"
+                , "    True -> False"
+                , "    False -> b"
+                , "next o = case o of"
+                , "    LT -> EQ"
+                , "    EQ -> GT"
+                , "    GT -> LT"
+                , "bit b = if b then 1 else 0"
+                , "table : ((Bool, Bool) -> Bool) -> Int"
+                , "table f = bit (f False False) + 2 * bit (f False True) + 4 * bit (f True False) + 8 * bit (f True True)"
+                , "code o = case o of"
+                , "    LT -> 1"
+                , "    EQ -> 2"
+                , "    GT -> 3"
+                , "main = table both + 100 * table either + 10000 * table unless"
+                , "     + 1000000 * bit (dark (light False)) + 2000000 * bit (dark (light True)) + 4000000 * bit (not False) + 8000000 * bit (not True)"
+                , "     + 100000000 * code (next (next LT))"
+                ]) "305021408"
+
+        , testCase "a nested pattern that fails goes on to the next alternative" $
+            runsTo (C8.unlines
+                [ "f m n = case Just m of"
+                , "    Just (Just 1) -> 1"
+                , "    Just Nothing -> 2"
+                , "    Just (Just k) -> k + n"
+                , "    Nothing -> 4"
+                , "main = f (Just 1) 0 + 10 * f Nothing 0 + 100 * f (Just 5) 2"
+                ]) "721"
 
         , testCase "compare, min and max" $
             runsTo (C8.unlines

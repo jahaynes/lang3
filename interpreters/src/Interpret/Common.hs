@@ -14,6 +14,7 @@ module Interpret.Common ( Env
                         ) where
 
 import Core.Expression      (Op (..), Pattern (..))
+import Core.Module          (boolConstructor)
 import Interpret.Arithmetic (intArithmetic, wordArithmetic)
 import Interpret.Eval       (Eval (..))
 import Pretty.Common        (parensIf)
@@ -47,12 +48,12 @@ renderValue = go False
     go _ (VFun n _)      = [i|<function/#{n}>|]
 
 vBool :: IsString s => Bool -> Value s
-vBool b = VData (if b then "True" else "False") []
+vBool b = VData (boolConstructor b) []
 
 asBool :: (Eq s, IsString s, Show s) => Value s -> Eval s Bool
 asBool = \case
-    VData c [] | c == "True"  -> pure True
-               | c == "False" -> pure False
+    VData c [] | c == boolConstructor True  -> pure True
+               | c == boolConstructor False -> pure False
     v -> failWith [i|expected a Bool, got #{renderValue v}|]
 
 lookupVar :: (Ord s, IsString s, Show s) => Env s -> s -> Eval s (Value s)

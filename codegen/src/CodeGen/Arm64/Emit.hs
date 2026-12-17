@@ -123,8 +123,8 @@ binOp sign op d a b =
         Minus -> pure (addition "sub")
         Times -> pure (multiply sign)
         Div   -> pure (op2 "cbnz" (reg b) "1f" <> ins "bl _l3_division_by_zero" <> "1:\n" <> divide sign)
-        And   -> pure (boolean "and")
-        Or    -> pure (boolean "orr")
+        And   -> pure (op3 "and" (reg d) (reg a) (reg b))
+        Or    -> pure (op3 "orr" (reg d) (reg a) (reg b))
         _     -> (\cc -> op2 "cmp" (reg a) (reg b) <> op2 "cset" (reg d) cc) <$> condition sign op
     where
     quotient  = reg scratch
@@ -162,11 +162,6 @@ binOp sign op d a b =
             , op2 "mov" (reg d) quotient
             ]
 
-    boolean o = mconcat
-        [ op2 "cmp" (reg a) "#0", op2 "cset" (reg scratch) "ne"
-        , op2 "cmp" (reg b) "#0", op2 "cset" (reg scratch') "ne"
-        , op3 o (reg d) (reg scratch) (reg scratch')
-        ]
 
 condition :: Signedness -> Op -> Either ByteString Builder
 condition sign = \case

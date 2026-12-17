@@ -3,10 +3,10 @@ module CodeGen.AbstractMachine.Compile ( compileModule
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..))
 import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
-import Core.Expression                        (Op (Equals), Pattern (..), Term (..))
-import Core.Module                            (startPoint, unitConstructor)
+import Core.Expression                        (Op (And, Equals, Minus, Or), Pattern (..), Term (..))
+import Core.Module                            (boolConstructor, startPoint, unitConstructor)
 import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
-import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), renderName)
+import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), Type (..), renderName, typeBool)
 
 import           Control.Monad              (foldM, forM_, unless, when)
 import           Control.Monad.Trans.Class  (lift)
@@ -37,6 +37,7 @@ data Rep
 data Con =
     Con { conTag   :: !Int
         , conArity :: !Int
+        , conCount :: !Int
         , conRep   :: !Rep
         }
 
@@ -70,6 +71,7 @@ compileModule :: [DataDefn Name] -> [HostFunction] -> NModule Ty Name -> Either 
 compileModule dds hosts (NModule fs) = do
     unless (M.member startPoint globals) $
         Left [i|#{renderName (startPoint :: Name)} is not defined|]
+    checkBool dds
     (cons, sharedTags) <- constructors (length closureNames) dds
     let env = Env cons globals (M.fromList (zip closureNames [0 ..]))
     st <- execStateT (runReaderT (compileEntry >> mapM_ compileHost hosts >> mapM_ compileFun fs) env) initial
@@ -84,19 +86,28 @@ compileModule dds hosts (NModule fs) = do
     closureNames = [ n | (n, Global fvs arity) <- M.toList globals, S.null fvs, arity > 0 ]
     initial      = CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty
 
+-- | The machines' comparisons give 0 or 1, as do hosts' functions: the tags
+-- of the prelude's Bool.
+checkBool :: [DataDefn Name] -> Either ByteString ()
+checkBool dds =
+    unless (and [ dcs == expected | DataDefn t _ dcs <- dds, TyCon t == typeBool ]) $
+        Left "the prelude has to define Bool = False | True, in that order"
+    where
+    expected = [ DCon (boolConstructor b) [] | b <- [False, True] ]
+
 constructors :: Int -> [DataDefn Name] -> Either ByteString (Map Name Con, [Int])
 constructors firstShared dds = do
     (cons, shared) <- foldM add (M.empty, []) [ (c, con) | DataDefn _ _ dcs <- dds, (c, con) <- defn dcs ]
     pure (cons, reverse shared)
     where
     defn dcs
-        | all (\(DCon _ fs) -> null fs) dcs = [ (c, Con tag 0 Immediate) | (DCon c _, tag) <- zip dcs [0 ..] ]
-        | otherwise                         = [ (c, Con tag (length fs) Boxed) | (DCon c fs, tag) <- zip dcs [0 ..] ]
+        | all (\(DCon _ fs) -> null fs) dcs = [ (c, Con tag 0 (length dcs) Immediate) | (DCon c _, tag) <- zip dcs [0 ..] ]
+        | otherwise                         = [ (c, Con tag (length fs) (length dcs) Boxed) | (DCon c fs, tag) <- zip dcs [0 ..] ]
 
     add :: (Map Name Con, [Int]) -> (Name, Con) -> Either ByteString (Map Name Con, [Int])
     add (cons, shared) (c, con)
         | M.member c cons = Left [i|constructor #{renderName c} is declared more than once|]
-        | Con tag 0 Boxed <- con =
+        | Con tag 0 _ Boxed <- con =
             let con' = con { conRep = Shared (firstShared + length shared) }
             in Right (M.insert c con' cons, tag : shared)
         | otherwise = Right (M.insert c con cons, shared)
@@ -163,7 +174,9 @@ tailC = \case
         finish (TailCall fn args)
     CCase _ s alts -> do
         r <- atom s
-        alternatives r alts tailN
+        branchless r alts >>= \case
+            Just v  -> finish (Return v)
+            Nothing -> alternatives r S.empty alts tailN
     c -> valueC c >>= finish . Return
 
 valueC :: CExpr Ty Name -> Compile R
@@ -192,17 +205,20 @@ valueC = \case
         pure r
 
     CCase _ s alts -> do
-        sr    <- atom s
-        dst   <- freshReg
-        join  <- freshLabel
-        saved <- getsS bindings
-        alternatives sr alts $ \body -> do
-            v <- valueN body
-            emit (MovR dst v)
-            finish (Jump join)
-        enter join
-        restore saved
-        pure dst
+        sr <- atom s
+        branchless sr alts >>= \case
+            Just v  -> pure v
+            Nothing -> do
+                dst   <- freshReg
+                join  <- freshLabel
+                saved <- getsS bindings
+                alternatives sr S.empty alts $ \body -> do
+                    v <- valueN body
+                    emit (MovR dst v)
+                    finish (Jump join)
+                enter join
+                restore saved
+                pure dst
 
     CBinOp _ op a b -> do
         ra  <- atom a
@@ -430,27 +446,77 @@ mentions ns = goN
         ATerm (Var _ v) -> S.member v ns
         _               -> False
 
+-- | A case on a type of two constants that gives one of two constants, or a
+-- variable, is arithmetic on their tags: not, and, or. The variable already
+-- has its value, so nothing is evaluated that wouldn't have been.
+branchless :: R -> [(Pattern Name, NExpr Ty Name)] -> Compile (Maybe R)
+branchless r alts = do
+    covered <- sequence <$> traverse (covers . fst) alts
+    let arm tag = lookup tag [ (t, e) | (ts, (_, e)) <- zip (concat covered) alts, t <- ts ]
+    arms <- traverse (maybe (pure Nothing) choice . arm) [0, 1]
+    case sequence arms of
+        Just [Left 0,  Left 1]  -> pure (Just r)
+        Just [Left 1,  Left 0]  -> do
+            one <- freshReg
+            emit (Mov one 1)
+            Just <$> bin Minus one r
+        Just [Left 0,  Right x] -> Just <$> bin And r x
+        Just [Right x, Left 1]  -> Just <$> bin Or r x
+        _                       -> pure Nothing
+
+    where
+    covers = \case
+        PWild         -> pure (Just [0, 1])
+        PDataCon c [] -> fmap pure <$> oneOfTwo c
+        _             -> pure Nothing
+
+    choice = \case
+        AExpr (ACon _ c)        -> fmap Left <$> oneOfTwo c
+        AExpr (ATerm (Var _ v)) -> fmap Right <$> getsS (M.lookup v . bindings)
+        _                       -> pure Nothing
+
+    oneOfTwo c = asks $ \env -> case M.lookup c (envCons env) of
+        Just (Con tag _ 2 Immediate) -> Just tag
+        _                            -> Nothing
+
+    bin op a b = do
+        d <- freshReg
+        emit (Bin d Unsigned op a b)
+        pure d
+
+-- | Given the tags earlier alternatives have ruled out.
 -- TODO alternatives are tested one at a time; compile to a decision tree with a Switch (jump table) on tags
-alternatives :: R -> [(Pattern Name, NExpr Ty Name)] -> (NExpr Ty Name -> Compile ()) -> Compile ()
-alternatives _ [] _ =
+alternatives :: R -> Set Int -> [(Pattern Name, NExpr Ty Name)] -> (NExpr Ty Name -> Compile ()) -> Compile ()
+alternatives _ _ [] _ =
     finish (Trap "no case alternative matches")
-alternatives r ((p, body) : rest) arm = do
+alternatives r ruledOut ((p, body) : rest) arm = do
     saved   <- getsS bindings
     failLbl <- freshLabel
-    match r p failLbl (arm body)
-    unless (irrefutable p) $ do
+    cons    <- asks envCons
+    match r ruledOut p failLbl (arm body)
+    unless (irrefutable cons ruledOut p) $ do
         enter failLbl
         restore saved
-        alternatives r rest arm
+        alternatives r (ruledOut <> rulesOut cons p) rest arm
 
-irrefutable :: Pattern s -> Bool
-irrefutable = \case
-    PWild  -> True
-    PVar{} -> True
-    _      -> False
+irrefutable :: Map Name Con -> Set Int -> Pattern Name -> Bool
+irrefutable cons ruledOut = \case
+    PWild         -> True
+    PVar{}        -> True
+    PDataCon c ps -> maybe False (onlyOneLeft ruledOut) (M.lookup c cons) && all (irrefutable cons S.empty) ps
+    _             -> False
 
-match :: R -> Pattern Name -> Label -> Compile () -> Compile ()
-match r pat failLbl andThen =
+rulesOut :: Map Name Con -> Pattern Name -> Set Int
+rulesOut cons = \case
+    PDataCon c ps | all (irrefutable cons S.empty) ps -> foldMap (S.singleton . conTag) (M.lookup c cons)
+    _                                                 -> S.empty
+
+-- | Whether a constructor is the only one of its type that isn't ruled out.
+onlyOneLeft :: Set Int -> Con -> Bool
+onlyOneLeft ruledOut con = S.fromList [0 .. conCount con - 1] S.\\ ruledOut == S.singleton (conTag con)
+
+match :: R -> Set Int -> Pattern Name -> Label -> Compile () -> Compile ()
+match r ruledOut pat failLbl andThen =
     case pat of
 
         PWild -> andThen
@@ -469,14 +535,17 @@ match r pat failLbl andThen =
 
         PDataCon c ps -> do
             con <- constructor c (length ps)
-            l   <- freshReg
-            emit (Mov l (conTag con))
-            case conRep con of
-                Immediate -> testEq r l andThen
-                _ -> do
-                    t <- freshReg
-                    emit (ReadHeap t r 0)
-                    testEq t l (fields ps 1)
+            if onlyOneLeft ruledOut con
+                then fields ps 1
+                else do
+                    l <- freshReg
+                    emit (Mov l (conTag con))
+                    case conRep con of
+                        Immediate -> testEq r l andThen
+                        _ -> do
+                            t <- freshReg
+                            emit (ReadHeap t r 0)
+                            testEq t l (fields ps 1)
 
     where
     testEq a b k = do
@@ -492,7 +561,7 @@ match r pat failLbl andThen =
     fields (p : ps) off = do
         f <- freshReg
         emit (ReadHeap f r off)
-        match f p failLbl (fields ps (off + 1))
+        match f S.empty p failLbl (fields ps (off + 1))
 
 constructor :: Name -> Int -> Compile Con
 constructor c arity =

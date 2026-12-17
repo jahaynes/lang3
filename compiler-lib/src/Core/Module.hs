@@ -7,11 +7,14 @@ module Core.Module ( ClassDefn (..)
                    , Module (..)
                    , ModuleName (..)
                    , TypeSig (..)
+                   , boolConstructor
+                   , builtin
                    , entryPoint
                    , fromPrelude
                    , startPoint
                    , inImportOrder
                    , inModule
+                   , inPrelude
                    , instanceFunName
                    , mainModuleName
                    , moduleLabel
@@ -109,13 +112,18 @@ renderModuleName (ModuleName parts) = BS.intercalate "." parts
 preludeName :: ModuleName
 preludeName = ModuleName ["Core"]
 
+-- | Core, and the modules it's made of: Core.Bool. They aren't given the
+-- prelude, as it imports them.
+inPrelude :: ModuleName -> Bool
+inPrelude (ModuleName parts) = take 1 parts == ["Core"]
+
 mainModuleName :: ModuleName
 mainModuleName = ModuleName ["Main"]
 
 qualify :: ModuleName -> ByteString -> ByteString
 qualify m x
-    | m == preludeName = x
-    | otherwise        = qualifyFunction m x
+    | inPrelude m = x
+    | otherwise   = qualifyFunction m x
 
 -- | The canonical name of a module's function: always qualified, the
 -- prelude's too ("Core.id"). A bare one could be captured by a local of the
@@ -128,6 +136,13 @@ entryPoint = "Main.main"
 
 unitConstructor :: IsString s => s
 unitConstructor = "()"
+
+boolConstructor :: IsString s => Bool -> s
+boolConstructor b = if b then "True" else "False"
+
+-- | How syntax refers to one of the prelude's names, whatever else is in scope.
+builtin :: ByteString -> ByteString
+builtin = qualifyFunction preludeName
 
 fromPrelude :: ByteString -> Bool
 fromPrelude name =

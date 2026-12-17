@@ -1,6 +1,12 @@
-() = ()
+import Core.Bool
 
-Bool = False | True
+export Int String Word
+export () Bool(..) Maybe(..) Ordering(..) Eq(..) Ord(..)
+export not notEquals lessThan greaterThan greaterEquals compare min max
+export toWord toInt fail error undefined
+export putStrLn isEOF readLine getLine
+
+() = ()
 
 class Eq a
     equals : (a, a) -> Bool
@@ -19,9 +25,6 @@ instance Eq Bool
 
 notEquals : Eq a => (a, a) -> Bool
 notEquals x y = equals x y == False
-
-not : Bool -> Bool
-not b = b == False
 
 Maybe a = Nothing | Just a
 

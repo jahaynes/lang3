@@ -121,7 +121,7 @@ tests = testGroup "Loader"
 
         , testCase "which can still be written qualified" $
             mainIs [("A", "not x = x")] "import A\nmain = Core.not True"
-                (App () (var "Core.not") [DataCon () "True" []])
+                (App () (var "Core.Bool.not") [DataCon () "True" []])
 
         , testCase "an import's types and constructors hide the prelude's" $
             load [("M", "Maybe a = Nothing | Just a")]
@@ -139,7 +139,7 @@ tests = testGroup "Loader"
 
         , testCase "an import that doesn't export its definition leaves the prelude's" $
             mainIs [("A", "export f\nf = 1\nnot x = x")] "import A\nmain = not True"
-                (App () (var "Core.not") [DataCon () "True" []])
+                (App () (var "Core.Bool.not") [DataCon () "True" []])
 
         , testCase "only direct imports are in scope" $
             failsWith [("A", "import B\na = b"), ("B", "b = 1")] "import A\nmain = b"
@@ -353,7 +353,7 @@ tests = testGroup "Loader"
             failsWith [("A", "export T\nT = C")] "import A (T(..))\nmain = 1" "A does not export the constructors of type T"
 
         , testCase "all of the prelude stays in scope" $ do
-            mainIs [] "import Core (Maybe)\nmain = not True" (App () (var "Core.not") [DataCon () "True" []])
+            mainIs [] "import Core (Maybe)\nmain = not True" (App () (var "Core.Bool.not") [DataCon () "True" []])
             mainIs [] "import qualified Core as C\nmain = if C.True then 1 else 2"
                 (Case () (DataCon () "True" []) [(PDataCon "True" [], int 1), (PDataCon "False" [], int 2)])
 
@@ -415,7 +415,7 @@ tests = testGroup "Loader"
 
         , testCase "the prelude's names can be" $
             mainIs [("A", "export Maybe(..) not")] "import A\nmain = A.not A.Nothing"
-                (App () (var "Core.not") [DataCon () "Nothing" []])
+                (App () (var "Core.Bool.not") [DataCon () "Nothing" []])
         ]
 
     , testGroup "the Core prelude"
@@ -454,9 +454,28 @@ tests = testGroup "Loader"
         , testCase "the prelude on its own" $
             libraryDir >>= loadPrelude . fromDisk . pure >>= \case
                 Left err -> assertFailure (C8.unpack err)
-                Right m  -> do
-                    lmName m @?= preludeName
-                    [ n | DataDefn n _ _ <- getDataDefns (lmModule m) ] @?= coreTypes
+                Right ms -> do
+                    map lmName ms @?= [ModuleName ["Core", "Bool"], preludeName]
+                    [ n | DataDefn n _ _ <- foldMap (getDataDefns . lmModule) ms ] @?= coreTypes
+
+        , testCase "its modules' types and constructors stay bare too" $
+            mainIs [("Core", "import Core.Bool\nexport Bool(..)"), ("Core.Bool", "Bool = False | True")] "main = if True then 1 else 2"
+                (Case () (DataCon () "True" []) [(PDataCon "True" [], int 1), (PDataCon "False" [], int 2)])
+
+        , testCase "its modules aren't given it, and can use syntax that needs what they import" $
+            loadsFuns [("Core", "import Core.Bool\nimport Core.No\nexport Bool(..) no"), ("Core.Bool", "Bool = False | True"), ("Core.No", "import Core.Bool\nno b = if b then False else True")]
+                "main = no True" ["Core.No.no", "Main.main"]
+
+        , testCase "but not syntax that needs what they don't" $
+            failsWith [("Core", "import Core.No"), ("Core.No", "no b = if b then 1 else 2")] "main = 1"
+                "In Core.No: Core.No needs constructor True, but doesn't define it or import it"
+
+        , testCase "its modules can use the primitive types" $
+            loadsFuns [("Core", "import Core.One\nexport one"), ("Core.One", "one : Int\none = 1")] "main = one"
+                ["Core.One.one", "Main.main"]
+
+        , testCase "one of its modules can be imported too" $
+            mainIs [] "import Core.Bool\nmain = not True" (App () (var "Core.Bool.not") [DataCon () "True" []])
         ]
     ]
 
@@ -522,4 +541,4 @@ int = Term . LitInt
 
 -- | The types the prelude defines.
 coreTypes :: [ByteString]
-coreTypes = ["()", "Bool", "Maybe", "Ordering"]
+coreTypes = ["Bool", "()", "Maybe", "Ordering"]

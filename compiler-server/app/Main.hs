@@ -7,7 +7,7 @@ import CodeGen.AbstractMachine.Pretty         (renderProgramWhere)
 import Interpret.Both                         (Both (..), runBoth)
 import Interpret.Common                       (renderValue)
 import Interpret.Eval                         (Eval, collect)
-import Core.Module                            (fromPrelude, preludeName, renderModuleName)
+import Core.Module                            (fromPrelude, inPrelude, renderModuleName)
 import Loader                                 (LoadedModule (..), loadSource)
 import Pretty.Class                           (prettyAnf, prettyModule)
 import Transform.Anf                          (NFun (..), NModule (..))
@@ -104,7 +104,7 @@ compilePanes = \case
 
 prettyModules :: [LoadedModule] -> ByteString
 prettyModules mods = C8.intercalate "\n" [ [i|-- #{renderModuleName (lmName m)}\n#{prettyModule (lmModule m)}|]
-                                         | m <- mods, lmName m /= preludeName ]
+                                         | m <- mods, not (inPrelude (lmName m)) ]
 
 ownAnf :: NModule t ByteString -> NModule t ByteString
 ownAnf (NModule fs) = NModule [ f | f@(NFun n _ _ _ _) <- fs, not (fromPrelude n) ]

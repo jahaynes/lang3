@@ -7,6 +7,7 @@ module Transform.Anf ( Atom (..)
                      ) where
 
 import Core.Expression (Op, Pattern (..), Term (..), patternVars, shortCircuitsOn)
+import Core.Module     (boolConstructor)
 import Transform.Hoist (HExpr (..), HFun (..), HModule (..))
 import Transform.Names (anfTemp, renamed, withRenames)
 
@@ -113,7 +114,7 @@ asAnfExpr expr k =
                 k (Complex $ CCase ty scrut' alts')
 
         HBinOp ty op a b | Just stop <- shortCircuitsOn op ->
-            asAnfExpr (HCase ty a [ (PDataCon (boolName v) [], if v == stop then HDataCon ty (boolName v) [] else b)
+            asAnfExpr (HCase ty a [ (PDataCon (boolConstructor v) [], if v == stop then HDataCon ty (boolConstructor v) [] else b)
                                   | v <- [True, False] ]) k
 
         HBinOp ty op a b ->
@@ -121,8 +122,6 @@ asAnfExpr expr k =
                 asAtomicExpr b $ \b' ->
                     k (Complex $ CBinOp ty op a' b')
 
-boolName :: IsString s => Bool -> s
-boolName v = if v then "True" else "False"
 
 nAlt :: (Monad m, Ord s, IsString s)
      => (Pattern s, HExpr t s)

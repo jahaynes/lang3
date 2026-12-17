@@ -14,7 +14,7 @@ module Loader ( Fetch
 
 import Core.Expression   (Expr)
 import Core.Module       (Export, Header (..), Import (..), Module, ModuleName (..), inImportOrder, inModule,
-                          mainModuleName, moduleLabel, preludeName, renderModuleName, wholeModule)
+                          inPrelude, mainModuleName, moduleLabel, preludeName, renderModuleName, wholeModule)
 import Parse.LexAndParse (runModuleWithHeader)
 import Rename            (Exports, renameModule)
 
@@ -95,9 +95,13 @@ loadModule fetch rootImports = loadRoot fetch (Header (map wholeModule rootImpor
 loadRoot :: Monad m => Fetch m -> Header ByteString -> Src -> m (Either ByteString [LoadedModule])
 loadRoot fetch header root = runExceptT $ do
     let rootParsed = parsed mainModuleName header root
-    loaded <- foldM (visit [mainModuleName]) (Loaded S.empty []) (importsOf rootParsed)
+    loaded <- foldM (visitWith fetch [mainModuleName]) (Loaded S.empty []) (importsOf rootParsed)
     liftE (renameAll (reverse (rootParsed : order loaded)))
 
+-- | Load a module after its imports, unless it's been loaded. The modules
+-- importing it, directly or not, are given with the nearest first.
+visitWith :: Monad m => Fetch m -> [ModuleName] -> Loaded -> ModuleName -> ExceptT ByteString m Loaded
+visitWith fetch = visit
     where
     visit stack acc name
         | name `elem` stack =
@@ -114,15 +118,11 @@ loadRoot fetch header root = runExceptT $ do
                       , order = p : order acc'
                       }
 
-loadPrelude :: Monad m => Fetch m -> m (Either ByteString LoadedModule)
+-- | The prelude, after the modules it imports.
+loadPrelude :: Monad m => Fetch m -> m (Either ByteString [LoadedModule])
 loadPrelude fetch = runExceptT $ do
-    src          <- ExceptT (fetch preludeName)
-    (header, md) <- liftE (inModule preludeName (runModuleWithHeader src))
-    case headerImports header of
-        []    -> liftE (renameAll [parsed preludeName header md]) >>= \case
-                   [m] -> pure m
-                   _   -> throwE "Internal error: renaming the prelude gave other than one module"
-        imp:_ -> throwE [i|The prelude can't import anything, but imports #{renderModuleName (importModule imp)}|]
+    loaded <- visitWith fetch [] (Loaded S.empty []) preludeName
+    liftE (renameAll (reverse (order loaded)))
 
 parsed :: ModuleName -> Header ByteString -> Src -> Parsed
 parsed name (Header imports exports) = Parsed name (withPrelude name imports) exports
@@ -133,8 +133,8 @@ importsOf (Parsed _ imports _ _) = map importModule imports
 -- | All of the prelude is in scope, whatever else a module imports from it.
 withPrelude :: ModuleName -> [Import ByteString] -> [Import ByteString]
 withPrelude self imports
-    | self == preludeName = imports
-    | otherwise           = wholeModule preludeName : imports
+    | inPrelude self = imports
+    | otherwise      = wholeModule preludeName : imports
 
 renameAll :: [Parsed] -> Either ByteString [LoadedModule]
 renameAll = inImportOrder "renamed" (\p@(Parsed name _ _ _) -> (name, importsOf p)) $

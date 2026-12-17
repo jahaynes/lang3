@@ -4,7 +4,8 @@ import CodeGen                    (codegen)
 import CodeGen.Platform           (Platform (..), buildExecutable)
 import CodeGen.Platforms          (linuxX86_64, thisPlatform)
 import CodeGen.RegisterMachine    (registerMachine)
-import Loader                     (loadSource)
+import Core.Module                (ModuleName (..))
+import Loader                     (loadSource, loadWith)
 import TypeSystem.CheckProgram    (checkProgram)
 
 import CodeGen.PortableHostInterface             (HostFunction (..), HostType (..), hostSymbol)
@@ -133,6 +134,27 @@ tests = testGroup "PortableHostInterface"
     , testCase "more arguments than the target can pass is an error" $
         (() <$) <$> native linuxX86_64 "foreign f : (Int, Int, Int, Int, Int, Int, Int) ->IO ()\nmain () = let u = f 1 2 3 4 5 6 7 in 0"
             >>= (@?= Left "foreign function Main.f takes 7 arguments, but at most 6 can be passed")
+
+    , testCase "not, and, and or give the same Bools natively" $
+        runsTo [] (C8.unlines
+            [ "bit b = if b then 1 else 0"
+            , "both : (Bool, Bool) -> Bool"
+            , "both a b = a && b"
+            , "either : (Bool, Bool) -> Bool"
+            , "either a b = a || b"
+            , "table : ((Bool, Bool) -> Bool) -> Int"
+            , "table f = bit (f False False) + 2 * bit (f False True) + 4 * bit (f True False) + 8 * bit (f True True)"
+            , "main = table both + 100 * table either + 10000 * bit (not False) + 20000 * bit (not True)"
+            ]) "" "11408\n"
+
+    , testCase "the prelude's Bool has to be in the order of what comparisons give" $ do
+        let withBool b = (\mods -> mods >>= checkProgram >>= codegen >>= \_ -> pure ()) <$> loadWith (pure . prelude) "main = 1"
+                where
+                prelude = \case
+                    ModuleName ["Core"] -> Right "import Core.Bool\nexport Int Bool(..)"
+                    _                   -> Right b
+        withBool "Bool = False | True" >>= (@?= Right ())
+        withBool "Bool = True | False" >>= (@?= Left "the prelude has to define Bool = False | True, in that order")
 
     , testCase "a symbol includes its module, so two modules can use one name" $
         map (\n -> hostSymbol (HostFunction n [] HostUnit)) ["Main.f", "List.f", "Data.List.f"]

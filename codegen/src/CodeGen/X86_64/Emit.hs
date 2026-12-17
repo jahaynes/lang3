@@ -120,8 +120,8 @@ binOp sign op d a b =
         Div
             | (d, a) /= (rax, rax) || b == rdx -> failWith "div operands are not in rax with rdx free"
             | otherwise -> pure (op2 "test" (reg b) (reg b) <> ins "jz l3_division_by_zero" <> divide sign)
-        And   -> pure (boolean "and")
-        Or    -> pure (boolean "or")
+        And   -> pure (commutative "and")
+        Or    -> pure (commutative "or")
         _     -> (\cc -> op2 "cmp" (reg a) (reg b) <> setcc cc d) <$> condition sign op
     where
     -- A mov since leaves the flags alone.
@@ -151,12 +151,6 @@ binOp sign op d a b =
         | otherwise = into a <> op2 o (reg d) (reg b)
 
     into x = if d == x then mempty else op2 "mov" (reg d) (reg x)
-
-    boolean o = mconcat
-        [ op2 "test" (reg a) (reg a), ins [i|setne #{byteReg scratch}|]
-        , op2 "test" (reg b) (reg b), ins [i|setne #{byteReg d}|]
-        , op2 o (byteReg d) (byteReg scratch), op2 "movzx" (reg d) (byteReg d)
-        ]
 
 condition :: Signedness -> Op -> Either ByteString Builder
 condition sign = \case
