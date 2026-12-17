@@ -8,7 +8,7 @@ module Rename ( Exports (..)
 
 import Core.Expression  (Expr (..), Term (..), hole, operatorFunction, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), Import (..), InstanceDefn (..), Module (..),
-                         ModuleName (..), TypeSig (..), inPrelude, instanceFunName, preludeName, qualify, qualifyFunction,
+                         ModuleName (..), TypeSig (..), builtin, inPrelude, instanceFunName, preludeName, qualify, qualifyFunction,
                          renderModuleName)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTyCon)
 
@@ -322,7 +322,7 @@ operatorMethods = go
         Case t s alts  -> Case t (go s) [ (p, go e) | (p, e) <- alts ]
         BinOp t op a b ->
             case operatorFunction op of
-                Just f  -> App t (Term (Var () f)) [go a, go b]
+                Just f  -> App t (Term (Var () (builtin f))) [go a, go b]
                 Nothing -> BinOp t op (go a) (go b)
 
 renameExpr :: Env -> Set ByteString -> Expr t ByteString -> Either ByteString (Expr t ByteString)

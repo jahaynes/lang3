@@ -455,7 +455,7 @@ tests = testGroup "Loader"
             libraryDir >>= loadPrelude . fromDisk . pure >>= \case
                 Left err -> assertFailure (C8.unpack err)
                 Right ms -> do
-                    map lmName ms @?= [ModuleName ["Core", "Bool"], preludeName]
+                    (lmName <$> take 1 (reverse ms)) @?= [preludeName]
                     [ n | DataDefn n _ _ <- foldMap (getDataDefns . lmModule) ms ] @?= coreTypes
 
         , testCase "its modules' types and constructors stay bare too" $

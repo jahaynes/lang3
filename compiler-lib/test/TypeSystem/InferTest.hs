@@ -178,12 +178,12 @@ tests = testGroup "Infer"
 
     , testCase "< is a use of Ord's" $
         annotatesTo [("it", "1 < 2")] "it" $
-            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.lessThan"))
+            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.Ord.lessThan"))
                 [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "== is a use of Eq's method" $
         annotatesTo [("it", "1 == 2")] "it" $
-            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.equals"))
+            App typeBool (Term (Var (tyArr [typeInt, typeInt] typeBool) "Core.Eq.equals"))
                 [Term (LitInt 1), Term (LitInt 2)]
 
     , testCase "a function called in a binop is found in the call graph" $

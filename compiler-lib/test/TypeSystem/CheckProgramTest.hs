@@ -259,7 +259,7 @@ coreInstances = [ ("Eq", "Bool"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Str
                 , ("Ord", "Int"), ("Ord", "String"), ("Ord", "Word") ]
 
 coreArities :: [(ByteString, Int)]
-coreArities = [ (c <> "$" <> t <> "$Core." <> method c, 2) | (c, t) <- coreInstances ]
+coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, 2) | (c, t) <- coreInstances ]
     where
     method = \case
         "Eq" -> "equals"

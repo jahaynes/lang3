@@ -21,21 +21,21 @@ import           Data.String.Interpolate (i)
 
 implementations :: (Ord s, IsString s, Show s) => Map s ([Value s] -> Eval s (Value s))
 implementations = M.fromList
-    [ ("Core.toWord", \case
+    [ ("Core.Word.toWord", \case
           [VInt n] -> pure (VWord (fromIntegral n))
           args     -> failWith [i|bad arguments for toWord: #{unwords (map renderValue args)}|])
-    , ("Core.toInt", \case
+    , ("Core.Word.toInt", \case
           [VWord n] | n <= fromIntegral (maxBound :: Int) -> pure (VInt (fromIntegral n))
                     | otherwise                           -> failWith "Int overflow"
           args      -> failWith [i|bad arguments for toInt: #{unwords (map renderValue args)}|])
-    , ("Core.fail", \case
+    , ("Core.Error.fail", \case
           [VString s] -> Failed s
           args        -> failWith [i|bad arguments for fail: #{unwords (map renderValue args)}|])
-    , ("Core.putStrLn", \case
+    , ("Core.IO.putStrLn", \case
           [VString s] -> Output s (pure unit)
           args        -> failWith [i|bad arguments for putStrLn: #{unwords (map renderValue args)}|])
-    , ("Core.isEOF", const (AtEnd (pure . vBool)))
-    , ("Core.readLine", const (Input (maybe (failWith "end of input") (pure . VString))))
+    , ("Core.IO.isEOF", const (AtEnd (pure . vBool)))
+    , ("Core.IO.readLine", const (Input (maybe (failWith "end of input") (pure . VString))))
     ]
 
 hostEnv :: (Ord s, IsString s, Show s) => [TypeSig s] -> Env s

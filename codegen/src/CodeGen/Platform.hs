@@ -5,7 +5,7 @@ module CodeGen.Platform ( Platform (..)
 import CodeGen.PortableHostInterface          (HostFunction (..), hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Program, Reg, hostFunctions)
 import CodeGen.RegisterMachine.Target         (Target)
-import Loader                                 (libraryDir)
+import Loader                                 (runtimeDir)
 
 import           Control.Exception          (finally)
 import           Control.Monad              (filterM)
@@ -23,7 +23,7 @@ import           System.FilePath            ((</>), takeExtension)
 import           System.Process             (rawSystem, readProcessWithExitCode)
 
 -- | Somewhere native code can run, and how to build it. A tool is a command
--- and its first arguments. 'platformRuntime' is files in the library
+-- and its first arguments. 'platformRuntime' is files in the runtime
 -- directory: Core's foreign functions, and whatever else a program needs.
 data Platform =
     Platform { platformName         :: !String
@@ -43,7 +43,7 @@ data Platform =
 -- could well be in one.s.
 buildExecutable :: Platform -> [FilePath] -> [String] -> FilePath -> Program Reg -> IO (Either ByteString ())
 buildExecutable platform files libraries out prog = do
-    lib <- libraryDir
+    lib <- runtimeDir
     let sources     = map (lib </>) (platformRuntime platform) <> files
         numbered    = zip [ [i|#{out}.#{n}.o|] | n <- [1 :: Int ..] ] sources
         temporaries = asmFile : objFile : [ o | (o, f) <- numbered, not (linkable f) ]

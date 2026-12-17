@@ -8,31 +8,31 @@
 #define WEAK __attribute__((weak))
 
 /* A Word wraps, but an Int doesn't. */
-WEAK uint64_t l3_host_Core_toWord(int64_t n)
+WEAK uint64_t l3_host_Core_Word_toWord(int64_t n)
 {
     return (uint64_t)n;
 }
 
-WEAK int64_t l3_host_Core_toInt(uint64_t n)
+WEAK int64_t l3_host_Core_Word_toInt(uint64_t n)
 {
     if (n > INT64_MAX)
         l3_overflow();
     return (int64_t)n;
 }
 
-WEAK void l3_host_Core_fail(const l3_string *message)
+WEAK void l3_host_Core_Error_fail(const l3_string *message)
 {
     l3_fail(message);
 }
 
-WEAK void l3_host_Core_putStrLn(const l3_string *s)
+WEAK void l3_host_Core_IO_putStrLn(const l3_string *s)
 {
     fwrite(s->bytes, 1, (size_t)s->length, stdout);
     putchar('\n');
     fflush(stdout);
 }
 
-WEAK int64_t l3_host_Core_isEOF(int64_t unit)
+WEAK int64_t l3_host_Core_IO_isEOF(int64_t unit)
 {
     (void)unit;
     int c = getchar();
@@ -44,10 +44,10 @@ WEAK int64_t l3_host_Core_isEOF(int64_t unit)
 
 /* The String is built at the top of the heap, as nothing else allocates while
    it's read. A last line doesn't need a newline. */
-WEAK l3_string *l3_host_Core_readLine(int64_t unit)
+WEAK l3_string *l3_host_Core_IO_readLine(int64_t unit)
 {
     static const l3_string end_of_input = { 12, "end of input" };
-    if (l3_host_Core_isEOF(unit))
+    if (l3_host_Core_IO_isEOF(unit))
         l3_fail(&end_of_input);
 
     int64_t    room   = l3_heap_end - l3_hp - 16;

@@ -110,7 +110,7 @@ tests = testGroup "PortableHostInterface"
             "foreign twice : String -> String\nmain () = let u = putStrLn (twice (twice \"abc\")) in 0" "" "abcabcabcabc\n0\n"
 
     , testCase "C can replace one of Core's" $
-        runsTo ["void l3_host_Core_putStrLn(const l3_string *s) { }"]
+        runsTo ["void l3_host_Core_IO_putStrLn(const l3_string *s) { }"]
             "main () = let u = putStrLn \"x\" in 0" "" "0\n"
 
     , testCase "each file can implement some" $

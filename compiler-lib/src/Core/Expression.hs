@@ -51,15 +51,15 @@ data Op = Plus | Minus | Times | Div
     deriving (Bounded, Enum, Eq, Ord, Show)
 
 -- | Outside the prelude, these operators are uses of the prelude's
--- functions. The prelude's own are the primitives they're built from.
+-- functions, whichever of its modules defines them. The prelude's own are the primitives they're built from.
 operatorFunction :: IsString s => Op -> Maybe s
 operatorFunction = \case
-    Equals    -> Just "Core.equals"
-    NotEquals -> Just "Core.notEquals"
-    Lt        -> Just "Core.lessThan"
-    LtEq      -> Just "Core.lessEquals"
-    Gt        -> Just "Core.greaterThan"
-    GtEq      -> Just "Core.greaterEquals"
+    Equals    -> Just "equals"
+    NotEquals -> Just "notEquals"
+    Lt        -> Just "lessThan"
+    LtEq      -> Just "lessEquals"
+    Gt        -> Just "greaterThan"
+    GtEq      -> Just "greaterEquals"
     _         -> Nothing
 
 data Term t s

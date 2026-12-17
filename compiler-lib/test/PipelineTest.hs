@@ -26,9 +26,9 @@ tests = testGroup "Pipeline"
                     (NTerminate (ATerm (Var int "code")))))
 
     , testCase "< at Int is one call and one primitive" $
-        compiledFun "main = if 1 < 2 then 1 else 0" "Core.lessThan$Int" >>= (@?=
-            NFun "Core.lessThan$Int" (MTyArr [int, int] bool) S.empty ["x", "y"]
-                (NLet bool "anf_0" (CExpr (CApp bool (ATerm (Var (MTyArr [int, int] bool) "Ord$Int$Core.lessEquals"))
+        compiledFun "main = if 1 < 2 then 1 else 0" "Core.Ord.lessThan$Int" >>= (@?=
+            NFun "Core.Ord.lessThan$Int" (MTyArr [int, int] bool) S.empty ["x", "y"]
+                (NLet bool "anf_0" (CExpr (CApp bool (ATerm (Var (MTyArr [int, int] bool) "Ord$Int$Core.Ord.lessEquals"))
                                                [ATerm (Var int "y"), ATerm (Var int "x")]))
                     (CExpr (CBinOp bool Equals (ATerm (Var bool "anf_0")) (ACon bool "False")))))
 
@@ -47,7 +47,7 @@ tests = testGroup "Pipeline"
             Left err -> assertFailure (C8.unpack err)
             Right (NModule fs) ->
                 S.fromList [ n | NFun n _ _ _ _ <- fs, not (fromPrelude n) ] @?=
-                    S.fromList [ "Eq$Main.Box$Core.equals", "Main.Size$Int$Main.size"
+                    S.fromList [ "Eq$Main.Box$Core.Eq.equals", "Main.Size$Int$Main.size"
                                , "Main.f", "Main.f$0", "Main.main", startPoint ]
 
     , testGroup "main must be an Int, or a function from () to one"

@@ -9,6 +9,7 @@ module Loader ( Fetch
               , loadWith
               , moduleFilePath
               , preludeName
+              , runtimeDir
               , sourceExtension
               ) where
 
@@ -20,16 +21,18 @@ import Rename            (Exports, renameModule)
 
 import Paths_compiler_lib (getDataDir)
 
-import           Control.Monad              (foldM)
+import           Control.Monad              (filterM, foldM)
 import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
 import           Data.ByteString            (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import           Data.List                  (nub)
+import           Data.Maybe                 (fromMaybe, listToMaybe)
 import           Data.Set                   (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate    (i)
-import           System.Directory           (doesFileExist)
+import           System.Directory           (doesDirectoryExist, doesFileExist, getCurrentDirectory)
+import           System.Environment         (lookupEnv)
 import           System.FilePath            ((<.>), (</>), joinPath, takeDirectory)
 
 type Src = Module (Expr () ByteString) ByteString
@@ -42,8 +45,27 @@ sourceExtension = "l3"
 moduleFilePath :: ModuleName -> FilePath
 moduleFilePath (ModuleName parts) = joinPath (map C8.unpack parts) <.> sourceExtension
 
+-- | The standard library, which is its own repository: LANG3_STDLIB, or a
+-- lang3-stdlib beside the current directory or beside one it's in.
 libraryDir :: IO FilePath
-libraryDir = getDataDir
+libraryDir = lookupEnv "LANG3_STDLIB" >>= \case
+    Just dir -> pure dir
+    Nothing  -> do
+        here  <- getCurrentDirectory
+        found <- filterM doesDirectoryExist (map (</> beside) (ancestors here))
+        pure (fromMaybe (".." </> beside) (listToMaybe found))
+    where
+    beside = "lang3-stdlib"
+
+    ancestors dir | parent == dir = []
+                  | otherwise     = parent : ancestors parent
+        where
+        parent = takeDirectory dir
+
+-- | What native programs are built with: each platform's implementations of
+-- the prelude's foreign functions, and the runtime.
+runtimeDir :: IO FilePath
+runtimeDir = getDataDir
 
 data LoadedModule =
     LoadedModule { lmName    :: !ModuleName
@@ -71,6 +93,9 @@ fromDisk roots name = go roots
     go :: [FilePath] -> IO (Either ByteString ByteString)
     go []     = pure . Left $ [i|Module #{renderModuleName name} not found; looked for:|]
                            <> mconcat [ [i|\n  #{p}|] | p <- tried ]
+                           <> if inPrelude name
+                                  then "\nIt's in the standard library, lang3-stdlib: LANG3_STDLIB can say where that is"
+                                  else ""
     go (r:rs) = do
         let p = r </> rel
         exists <- doesFileExist p

@@ -5,8 +5,7 @@ author:             John Haynes
 maintainer:         john.andrew.haynes@gmail.com
 build-type:         Simple
 data-dir:           lib
-data-files:         **/*.l3
-                    **/*.s
+data-files:         **/*.s
                     **/*.h
                     **/*.c
 

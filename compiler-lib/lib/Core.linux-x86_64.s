@@ -5,30 +5,30 @@
 .text
 
 # A Word wraps, but an Int doesn't.
-.weak l3_host_Core_toWord
-l3_host_Core_toWord:
+.weak l3_host_Core_Word_toWord
+l3_host_Core_Word_toWord:
     mov rax, rdi
     ret
 
-.weak l3_host_Core_toInt
-l3_host_Core_toInt:
+.weak l3_host_Core_Word_toInt
+l3_host_Core_Word_toInt:
     test rdi, rdi
     js l3_overflow
     mov rax, rdi
     ret
 
-.weak l3_host_Core_fail
-l3_host_Core_fail:
+.weak l3_host_Core_Error_fail
+l3_host_Core_Error_fail:
     jmp l3_fail
 
-.weak l3_host_Core_putStrLn
-l3_host_Core_putStrLn:
+.weak l3_host_Core_IO_putStrLn
+l3_host_Core_IO_putStrLn:
     mov rsi, rdi
     mov edi, 1
     jmp l3_write_line
 
-.weak l3_host_Core_isEOF
-l3_host_Core_isEOF:
+.weak l3_host_Core_IO_isEOF
+l3_host_Core_IO_isEOF:
     call fill
     test rax, rax
     setle al
@@ -37,8 +37,8 @@ l3_host_Core_isEOF:
 
 # The String is built at the top of the heap, as nothing else allocates while
 # it's read. A last line doesn't need a newline.
-.weak l3_host_Core_readLine
-l3_host_Core_readLine:
+.weak l3_host_Core_IO_readLine
+l3_host_Core_IO_readLine:
     mov r8, qword ptr [rip + l3_hp]
     lea r9, [r8 + 8]
     cmp r9, qword ptr [rip + l3_heap_end]

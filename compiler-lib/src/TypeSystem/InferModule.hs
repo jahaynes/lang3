@@ -25,7 +25,7 @@ import           Control.Monad.Trans.State.Strict (evalStateT)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Char                        (isAlphaNum)
 import           Data.Containers.ListUtils        (nubOrd)
-import           Data.List                        (group, intercalate, sort)
+import           Data.List                        (group, intercalate, isPrefixOf, isSuffixOf, sort)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                         (Set)
@@ -671,9 +671,11 @@ reduceUses ce who = fmap (nubOrd . concat) . traverse one
     predVars (Pred _ t) = typeVarsInOrder t
 
     describeUse x =
-        case [ op | op <- [minBound .. maxBound], operatorFunction op == Just x ] of
+        case [ op | op <- [minBound .. maxBound], Just f <- [operatorFunction op], isBuiltin f (renderName x) ] of
             op : _ -> C8.unpack (opBS op)
             []     -> renderName x
+
+    isBuiltin f x = "Core." `isPrefixOf` x && ('.' : f) `isSuffixOf` x
 
 -- | Drop each predicate another's superclasses imply: Ord a, not
 -- (Eq a, Ord a).
