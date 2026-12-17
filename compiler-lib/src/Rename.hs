@@ -1,4 +1,5 @@
 module Rename ( Exports (..)
+              , Namespace (..)
               , canonicalExports
               , exportsOf
               , primitiveTypes
@@ -13,16 +14,22 @@ import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), splitTy
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.List               (nub, partition)
+import           Data.Function           (on)
+import           Data.List               (nub, nubBy, partition)
+import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate (i)
 
+-- | The names a module exports, and the module each is defined in: another
+-- one, if it's re-exported.
 data Exports =
-    Exports { exFunctions    :: !(Set ByteString)
-            , exConstructors :: !(Set ByteString)
-            , exTypes        :: !(Set ByteString)
+    Exports { exFunctions    :: !(Map ByteString ModuleName)
+            , exConstructors :: !(Map ByteString ModuleName)
+            , exTypes        :: !(Map ByteString (ModuleName, Set ByteString))
+              -- ^ types with all their constructors, and classes with all their
+              -- methods, whether or not those are exported
             } deriving (Eq, Show)
 
 instance Semigroup Exports where
@@ -31,23 +38,25 @@ instance Semigroup Exports where
 instance Monoid Exports where
     mempty = Exports mempty mempty mempty
 
-canonicalExports :: ModuleName -> Exports -> Exports
-canonicalExports m (Exports fs cs ts) =
-    Exports (S.map (qualifyFunction m) fs) (S.map (qualify m) cs) (S.map (qualify m) ts)
+canonicalExports :: Namespace -> Exports -> Set ByteString
+canonicalExports ns ex = S.fromList [ qualifyIn ns m x | (x, m) <- M.toList (inNamespace ns ex) ]
 
 primitiveTypes :: [ByteString]
 primitiveTypes = ["Int", "String", "Word"]
 
 exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =
-    Exports { exFunctions    = S.fromList ([ f | Fun f _ <- getFunDefns md, f `S.notMember` instanceFuns ]
-                                           <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
-                                           <> [ f | TypeSig f _ _ <- getForeigns md ])
-            , exConstructors = S.fromList [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
-            , exTypes        = S.fromList ([ t | DataDefn t _ _ <- getDataDefns md ]
-                                           <> [ c | ClassDefn _ c _ _ <- getClasses md ] <> prims)
+    Exports { exFunctions    = defined ([ f | Fun f _ <- getFunDefns md, f `S.notMember` instanceFuns ]
+                                        <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
+                                        <> [ f | TypeSig f _ _ <- getForeigns md ])
+            , exConstructors = defined [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
+            , exTypes        = M.fromList ([ (t, (self, S.fromList [ c | DCon c _ <- dcs ])) | DataDefn t _ dcs <- getDataDefns md ]
+                                           <> [ (c, (self, S.fromList (map fst ms))) | ClassDefn _ c _ ms <- getClasses md ]
+                                           <> [ (t, (self, mempty)) | t <- prims ])
             }
     where
+    defined names = M.fromList [ (n, self) | n <- names ]
+
     instanceFuns = S.fromList [ f | InstanceDefn _ _ _ ms <- getInstances md, (_, f) <- ms ]
 
     prims | self == preludeName = primitiveTypes
@@ -67,11 +76,11 @@ qualifyIn = \case
     Constructors -> qualify
     Types        -> qualify
 
-inNamespace :: Namespace -> Exports -> Set ByteString
+inNamespace :: Namespace -> Exports -> Map ByteString ModuleName
 inNamespace = \case
     Functions    -> exFunctions
     Constructors -> exConstructors
-    Types        -> exTypes
+    Types        -> M.map fst . exTypes
 
 data Env =
     Env { envSelf    :: !ModuleName
@@ -80,15 +89,15 @@ data Env =
         }
 
 -- | Resolve and qualify every name in a module. Returns what importers of
--- the module can see: everything it defines, or what its export list names.
--- The module itself sees all its own names.
+-- the module can see: everything it defines, or what its export list names,
+-- imports included. The module itself sees all its own names.
 renameModule :: ModuleName
              -> [(ModuleName, Exports)]
              -> Maybe [Export ByteString]
              -> Module (Expr () ByteString) ByteString
              -> Either ByteString (Exports, Module (Expr () ByteString) ByteString)
 renameModule self imports exportList md = do
-    visible <- maybe (pure own) (restrictExports md own) exportList
+    visible <- maybe (pure own) (restrictExports env) exportList
     dds     <- traverse dataDefn (getDataDefns md)
     sigs    <- traverse typeSig  (getTypeSigs md)
     fos     <- traverse typeSig  (getForeigns md)
@@ -139,28 +148,43 @@ renameModule self imports exportList md = do
     operators | self == preludeName = id
               | otherwise           = operatorMethods
 
-restrictExports :: Module a ByteString -> Exports -> [Export ByteString] -> Either ByteString Exports
-restrictExports md own = fmap mconcat . traverse one
+restrictExports :: Env -> [Export ByteString] -> Either ByteString Exports
+restrictExports env exports = do
+    exs <- traverse one exports
+    mapM_ (unique exs) [Functions, Constructors]
+    pure (mconcat exs)
+
     where
     one = \case
-        ExportFun f
-            | f `S.member` exFunctions own -> Right mempty { exFunctions = S.singleton f }
-            | otherwise                    -> Left [i|Exported function #{f} is not defined|]
-        ExportType t
-            | isType t  -> Right mempty { exTypes = S.singleton t }
-            | otherwise -> Left [i|Exported type #{t} is not defined|]
-        ExportTypeAll t ->
-            case ( [ dcs | DataDefn t' _ dcs <- getDataDefns md, t' == t ]
-                 , [ ms | ClassDefn _ c _ ms <- getClasses md, c == t ] ) of
-                (dcs : _, _) -> Right mempty { exTypes        = S.singleton t
-                                             , exConstructors = S.fromList [ c | DCon c _ <- dcs ] }
-                (_, ms : _)  -> Right mempty { exTypes     = S.singleton t
-                                             , exFunctions = S.fromList (map fst ms) }
-                _
-                    | isType t  -> Left [i|Exported type #{t} has no constructors to export|]
-                    | otherwise -> Left [i|Exported type #{t} is not defined|]
+        ExportFun f     -> (\m -> mempty { exFunctions = M.singleton f m }) <$> exported Functions f
+        ExportType t    -> (\m -> mempty { exTypes = typeFrom m t }) <$> exported Types t
+        ExportTypeAll t -> do
+            m <- exported Types t
+            let types   = typeFrom m t
+                members = foldMap snd types
+                all'    = Exports (visible Functions m members) (visible Constructors m members) types
+            if null (exFunctions all') && null (exConstructors all') && (not (null members) || primitive m t)
+                then Left [i|Exported type #{t} has no constructors to export|]
+                else pure all'
 
-    isType t = t `S.member` exTypes own
+    exported ns x = lookupBare env ns x >>= maybe (Left [i|Exported #{namespaceLabel ns} #{x} is not defined|]) pure
+
+    sources = envOwn env : map snd (envImports env)
+
+    typeFrom m t = foldMap (M.filterWithKey (\t' (m', _) -> t' == t && m' == m) . exTypes) sources
+
+    visible ns m members =
+        foldMap (M.filterWithKey (\x m' -> m' == m && x `S.member` members) . inNamespace ns) sources
+
+    primitive m t = m == preludeName && t `elem` primitiveTypes
+
+    unique exs ns =
+        case [ (x, ms) | (x, ms) <- M.toList (M.unionsWith (<>) (map (M.map S.singleton . inNamespace ns) exs)), S.size ms > 1 ] of
+            []          -> Right ()
+            (x, ms) : _ -> Left $ [i|Exported #{namespaceLabel ns} #{x} could be |] <> anyOf x (S.toList ms)
+
+anyOf :: ByteString -> [ModuleName] -> ByteString
+anyOf x ms = BS.intercalate " or " [ [i|#{renderModuleName m}.#{x}|] | m <- ms ]
 
 splitQualified :: ByteString -> Maybe (ModuleName, ByteString)
 splitQualified n =
@@ -171,28 +195,19 @@ splitQualified n =
 resolve :: Env -> Namespace -> ByteString -> Either ByteString ByteString
 resolve env ns name = snd <$> resolveIn env ns name
 
--- | A name's module, and its qualified name. A module's own names hide the
--- ones it imports, and those hide the prelude's.
+-- | The module a name is defined in, and its qualified name.
 resolveIn :: Env -> Namespace -> ByteString -> Either ByteString (ModuleName, ByteString)
 resolveIn env ns name =
     case splitQualified name of
-        Just (m, x) -> qualified m x
-        Nothing
-            | name `S.member` inNamespace ns (envOwn env) -> Right (envSelf env, qualifyIn ns (envSelf env) name)
-            | otherwise ->
-                case if null imported then prelude else imported of
-                    [m] -> Right (m, qualifyIn ns m name)
-                    []  -> Left [i|Not in scope: #{label} #{name}|]
-                    ms  -> Left $ [i|Ambiguous #{label} #{name}: it could be |]
-                               <> BS.intercalate " or " [ [i|#{renderModuleName m}.#{name}|] | m <- ms ]
+        Just (m, x) -> found x <$> qualified m x
+        Nothing     -> lookupBare env ns name >>= maybe (Left [i|Not in scope: #{label} #{name}|]) (pure . found name)
 
     where
     label = namespaceLabel ns
 
-    (prelude, imported) =
-        partition (== preludeName) [ m | (m, ex) <- envImports env, name `S.member` inNamespace ns ex ]
+    found x m = (m, qualifyIn ns m x)
 
-    qualified :: ModuleName -> ByteString -> Either ByteString (ModuleName, ByteString)
+    qualified :: ModuleName -> ByteString -> Either ByteString ModuleName
     qualified m x
         | m == envSelf env = from (envOwn env) "define"
         | otherwise =
@@ -200,10 +215,24 @@ resolveIn env ns name =
                 Nothing -> Left [i|Module #{renderModuleName m} is not imported, in #{name}|]
                 Just ex -> from ex "export"
         where
-        from :: Exports -> ByteString -> Either ByteString (ModuleName, ByteString)
-        from ex verb
-            | x `S.member` inNamespace ns ex = Right (m, qualifyIn ns m x)
-            | otherwise = Left [i|#{renderModuleName m} does not #{verb} #{label} #{x}|]
+        from :: Exports -> ByteString -> Either ByteString ModuleName
+        from ex verb = maybe (Left [i|#{renderModuleName m} does not #{verb} #{label} #{x}|]) pure
+                             (M.lookup x (inNamespace ns ex))
+
+-- | The module an unqualified name is defined in. A module's own names hide
+-- the ones it imports, and those hide the prelude's.
+lookupBare :: Env -> Namespace -> ByteString -> Either ByteString (Maybe ModuleName)
+lookupBare env ns name
+    | Just m <- M.lookup name (inNamespace ns (envOwn env)) = pure (Just m)
+    | otherwise =
+        case nubBy ((==) `on` snd) (if null imported then prelude else imported) of
+            []       -> pure Nothing
+            [(_, m)] -> pure (Just m)
+            ms       -> Left $ [i|Ambiguous #{namespaceLabel ns} #{name}: it could be |] <> anyOf name (map fst ms)
+
+    where
+    (prelude, imported) =
+        partition ((== preludeName) . fst) [ (from, m) | (from, ex) <- envImports env, Just m <- [M.lookup name (inNamespace ns ex)] ]
 
 renameType :: Env -> Type ByteString -> Either ByteString (Type ByteString)
 renameType env = go

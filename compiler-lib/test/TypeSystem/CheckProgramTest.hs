@@ -58,6 +58,18 @@ tests = testGroup "CheckProgram"
         , testCase "arities count a definition's parameters, not its type's" $
             ifaceOf [("A", "f x y = x + y\ng = f\nh = 1")] "A" >>= \iface ->
                 ifaceArities iface @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
+
+        , testCase "hold what the module re-exports" $
+            ifaceOf [("A", "id x = x\nf n = n + 1\nT a = C a"), ("B", "import A\nexport id T(..)")] "B" >>= \iface -> do
+                fmap render (ifaceFunctions iface)    @?= M.fromList [("A.id", "forall a0. a0 -> a0")]
+                fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0. a0 -> A.T a0")]
+                ifaceTypes iface                      @?= M.fromList [("A.T", 1)]
+                ifaceArities iface                    @?= M.fromList (("A.id", 1) : coreArities)
+                M.keys (ifaceGenerics iface)          @?= ["A.id"]
+
+        , testCase "a re-exported type is the same type" $
+            agrees [("A", "T = C Int"), ("B", "import A\nexport T(..)"), ("D", "import A\nget t = case t of\n  C n -> n")]
+                   "import B\nimport D\nmain = get (C 1)"
         ]
 
     , testGroup "foreign functions"

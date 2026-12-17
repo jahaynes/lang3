@@ -547,6 +547,16 @@ main = defaultMain $ testGroup "interpreters"
                 , "main = sizeAll (Cons (Pair 1 (Cons 2 Nil)) Nil) + size (Box 0) + tag 3 4 + size 5"
                 ]) "1012"
 
+        , testCase "a class, a type and a generic function through a module re-exporting them" $
+            runsWith (C8.unlines
+                [ "import Facade"
+                , "Box = Box Int"
+                , "instance Size Box"
+                , "    size b = 1000"
+                , "    tag x y = y"
+                , "main = sizeOne (Box 1) + size (Cons 3 Nil)"
+                ]) "1003"
+
         , testCase "comparisons on Ints and Strings" $
             runsTo "main = if \"a\" < \"b\" && \"b\" >= \"b\" && 2 > 1 && 1 <= 1 && (1 >= 2) == False then 1 else 0" "1"
 
@@ -768,6 +778,11 @@ fetch = \case
         , "export sizeOne"
         , "sizeOne : Size a => a -> Int"
         , "sizeOne x = size (Cons x Nil)"
+        ]
+    ModuleName ["Facade"] -> pure . Right $ C8.unlines
+        [ "import Data.Sz"
+        , "import Mid"
+        , "export Size(..) List(..) sizeOne"
         ]
     name -> libraryDir >>= \lib -> fromDisk [lib] name
 

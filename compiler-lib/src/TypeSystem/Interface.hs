@@ -10,7 +10,7 @@ module TypeSystem.Interface ( Interface (..)
 import Core.Expression             (Expr, lambdaParams)
 import Core.FreeVars               (freeVars)
 import Core.Module                 (Fun (..), Module (..), ModuleName, TypeSig (..), renderModuleName)
-import Rename                      (Exports (..), canonicalExports)
+import Rename                      (Exports, Namespace (..), canonicalExports)
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), classEnvOf, methodScheme)
 import TypeSystem.Common           (canonical)
@@ -71,9 +71,14 @@ interfaceOf :: ModuleName
             -> Either ByteString Interface
 interfaceOf name exports deps md = do
 
-    let Exports funsOut consOut typesOut = canonicalExports name exports
+    let funsOut  = canonicalExports Functions exports
+        consOut  = canonicalExports Constructors exports
+        typesOut = canonicalExports Types exports
+
+        reexported field = M.restrictKeys (foldMap field deps)
 
         types = M.fromList [ (t, length ps) | DataDefn t ps _ <- getDataDefns md, t `S.member` typesOut ]
+                `M.union` reexported ifaceTypes typesOut
 
     ctors <- M.unions <$> traverse constructorTypes
                               [ DataDefn t ps [ dc | dc@(DCon c _) <- dcs, c `S.member` consOut ]
@@ -104,8 +109,9 @@ interfaceOf name exports deps md = do
         funs = M.fromList [ (n, canonical (context n) (typeOf e)) | Fun n e <- getFunDefns md, n `S.member` funsOut ]
                `M.union` methods
                `M.union` foreigns
+               `M.union` reexported ifaceFunctions funsOut
 
-        ctors' = M.map (\(Forall _ _ t) -> canonical [] t) ctors
+        ctors' = M.map (\(Forall _ _ t) -> canonical [] t) ctors `M.union` reexported ifaceConstructors consOut
 
         available = M.fromList [ (n, e) | Fun n e <- getFunDefns md, isGeneric e ] `M.union` importedGenerics
 
@@ -115,8 +121,7 @@ interfaceOf name exports deps md = do
 
         usedByGenerics = foldMap freeVars (M.elems generics)
 
-        arities = M.restrictKeys ownArities funsOut
-                  `M.union` M.restrictKeys (ownArities `M.union` importedArities) (usedByGenerics <> instanceFuns)
+        arities = M.restrictKeys (ownArities `M.union` importedArities) (funsOut <> usedByGenerics <> instanceFuns)
 
         hash = fingerprintString (show ( M.toList types, M.toList ctors', M.toList funs, M.toList arities
                                        , M.toList generics, M.toList classes, M.toList instances ))
