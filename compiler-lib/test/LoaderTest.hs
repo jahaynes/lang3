@@ -5,6 +5,7 @@ import Core.Module
 import Loader            (LoadedModule (..), fromDisk, libraryDir, loadPrelude, loadSource, loadWith,
                           moduleFilePath)
 import Parse.LexAndParse (runModule, runModuleWithHeader, runModuleWithImports)
+import Rename            (Exports (..))
 import TypeSystem.Types  (DCon (..), DataDefn (..), Type (..), tyArr)
 
 import           Data.ByteString         (ByteString)
@@ -209,6 +210,10 @@ tests = testGroup "Loader"
                 (Header [ModuleName ["A"]]
                         (Just [ExportFun "f", ExportTypeAll "Maybe", ExportType "Set", ExportFun "g"]))
 
+        , testCase "() exports the type and its constructor, and isn't taken for a T(..)" $
+            headerIs "export () T () U(..) f\nf = 1"
+                (Header [] (Just [ExportTypeAll "()", ExportType "T", ExportTypeAll "()", ExportTypeAll "U", ExportFun "f"]))
+
         , testCase "no export line exports everything" $
             headerIs "f = 1" (Header [] Nothing)
 
@@ -313,6 +318,12 @@ tests = testGroup "Loader"
 
         , testCase "without an export list, imports aren't re-exported" $
             failsWith [("A", "f = 1"), ("B", "import A\ng = 1")] "import B\nmain = f" "Not in scope: function f"
+
+        , testCase "() can be" $
+            loadModules [("A", "export ()")] "import A\nmain = 1" >>= \case
+                Left err  -> assertFailure (C8.unpack err)
+                Right lms -> [ (M.keys (exTypes ex), M.keys (exConstructors ex)) | LoadedModule (ModuleName ["A"]) _ ex _ <- lms ]
+                    @?= [(["()"], ["()"])]
 
         , testCase "the prelude's names can be" $
             mainIs [("A", "export Maybe(..) not")] "import A\nmain = A.not A.Nothing"

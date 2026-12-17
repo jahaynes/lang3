@@ -66,6 +66,7 @@ parseHeader = do
         notAtLineStarts (notAtLineStart parseExport)
 
     parseExport = (ExportFun <$> parseLowerStart)
+              <|> (ExportTypeAll "()" <$ parseUnit)
               <|> (do t <- parseUpperStart
                       (ExportTypeAll t <$ (token TLParen *> token TDot *> token TDot *> token TRParen))
                           <|> pure (ExportType t))
