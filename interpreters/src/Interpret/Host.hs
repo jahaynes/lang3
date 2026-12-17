@@ -19,7 +19,7 @@ import qualified Data.Map.Lazy as M
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
-implementations :: (Ord s, IsString s, Show s) => Map s ([Value s] -> Eval s (Value s))
+implementations :: (Ord s, IsString s, Semigroup s, Show s) => Map s ([Value s] -> Eval s (Value s))
 implementations = M.fromList
     [ ("Core.Word.toWord", \case
           [VInt n] -> pure (VWord (fromIntegral n))
@@ -31,6 +31,9 @@ implementations = M.fromList
     , ("Core.Error.fail", \case
           [VString s] -> Failed s
           args        -> failWith [i|bad arguments for fail: #{unwords (map renderValue args)}|])
+    , ("Core.String.append", \case
+          [VString a, VString b] -> pure (VString (a <> b))
+          args                   -> failWith [i|bad arguments for append: #{unwords (map renderValue args)}|])
     , ("Core.IO.putStrLn", \case
           [VString s] -> Output s (pure unit)
           args        -> failWith [i|bad arguments for putStrLn: #{unwords (map renderValue args)}|])
@@ -38,7 +41,7 @@ implementations = M.fromList
     , ("Core.IO.readLine", const (Input (maybe (failWith "end of input") (pure . VString))))
     ]
 
-hostEnv :: (Ord s, IsString s, Show s) => [TypeSig s] -> Env s
+hostEnv :: (Ord s, IsString s, Semigroup s, Show s) => [TypeSig s] -> Env s
 hostEnv foreigns = M.fromList [ (n, VFun (arity t) (hostCall n)) | TypeSig n _ t <- foreigns ]
 
 -- | For the machines, whose values are Ints: a String is its index among the
@@ -64,7 +67,7 @@ hostMachine strs f args = zipWithM value (hostParams f) args >>= hostCall (hostN
 lookupString :: IntMap ByteString -> Int -> Eval ByteString ByteString
 lookupString strs ix = maybe (failWith [i|no string #{ix}|]) pure (IM.lookup ix strs)
 
-hostCall :: (Ord s, IsString s, Show s) => s -> [Value s] -> Eval s (Value s)
+hostCall :: (Ord s, IsString s, Semigroup s, Show s) => s -> [Value s] -> Eval s (Value s)
 hostCall n args =
     case M.lookup n implementations of
         Nothing -> failWith [i|foreign function #{renderName n} has no implementation in the interpreters|]

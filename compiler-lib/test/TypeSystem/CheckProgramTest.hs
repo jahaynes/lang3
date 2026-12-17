@@ -256,14 +256,18 @@ ifaceOf mods name = do
 -- | Every module sees the prelude's instances.
 coreInstances :: [(ByteString, ByteString)]
 coreInstances = [ ("Eq", "Bool"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "String"), ("Eq", "Word")
-                , ("Ord", "Int"), ("Ord", "String"), ("Ord", "Word") ]
+                , ("Monoid", "String")
+                , ("Ord", "Int"), ("Ord", "String"), ("Ord", "Word")
+                , ("Semigroup", "String") ]
 
 coreArities :: [(ByteString, Int)]
-coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, 2) | (c, t) <- coreInstances ]
+coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, if c == "Monoid" then 0 else 2) | (c, t) <- coreInstances ]
     where
     method = \case
-        "Eq" -> "=="
-        _    -> "<="
+        "Eq"     -> "=="
+        "Monoid" -> "empty"
+        "Ord"    -> "<="
+        _        -> "<>"
 
 hashOf :: ByteString -> IO String
 hashOf a = show . ifaceHash <$> ifaceOf [("A", a)] "A"

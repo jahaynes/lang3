@@ -47,6 +47,19 @@ tests = testGroup "PortableHostInterface"
             , "main () = echo 0"
             ]) "a\n\nb" "a\n\nb\n3\n"
 
+    , testCase "Strings are joined" $
+        runsTo [] (C8.unlines
+            [ "wrap : String -> String"
+            , "wrap s = \"<\" <> s <> empty <> \">\""
+            , "main : () ->IO Int"
+            , "main () = case getLine () of"
+            , "    Nothing -> 0"
+            , "    Just l ->"
+            , "        putStrLn (wrap l <> wrap \"\" <> wrap (wrap l))"
+            , "        main ()"
+            ]) "\na\nseven77\neight888\nnine99999\n"
+               "<><><<>>\n<a><><<a>>\n<seven77><><<seven77>>\n<eight888><><<eight888>>\n<nine99999><><<nine99999>>\n0\n"
+
     , testCase "readLine fails at the end of the input" $
         run [] "main () = let a = readLine () in 0" "" >>= (@?= Right (ExitFailure 1, ""))
 

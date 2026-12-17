@@ -136,7 +136,13 @@ tests = testGroup "Parse.Expression"
         parsesTo "a ** b ^ c" (call "**" (var "a") (call "^" (var "b") (var "c")))
         parsesTo "a == b ++ c" (call "==" (var "a") (call "++" (var "b") (var "c")))
         parsesTo "a <> b ++ c" (call "<>" (var "a") (call "++" (var "b") (var "c")))
+        parsesTo "a <+> b <> c" (call "<+>" (var "a") (call "<>" (var "b") (var "c")))
         parsesTo "a <> b == c" (call "==" (call "<>" (var "a") (var "b")) (var "c"))
+
+    , testCase "<> and ^ group to the right, and others to the left" $ do
+        parsesTo "a <> b <> c" (call "<>" (var "a") (call "<>" (var "b") (var "c")))
+        parsesTo "a ^ b ^ c" (call "^" (var "a") (call "^" (var "b") (var "c")))
+        parsesTo "a <+> b <+> c" (call "<+>" (call "<+>" (var "a") (var "b")) (var "c"))
 
     , testCase "a symbol in brackets is a function" $ do
         parsesTo "(==)" (var "==")

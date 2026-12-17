@@ -623,6 +623,34 @@ main = defaultMain $ testGroup "interpreters"
                 , "main = code (compare 1 2) + 10 * code (compare 2 2) + 100 * code (compare \"b\" \"a\") + 1000 * max 3 7 + 10000 * min 3 7"
                 ]) "37321"
 
+        , testCase "joining Strings" $
+            runsTo "main = if \"ab\" <> \"\" <> \"c\" <> empty == \"abc\" then 1 else 0" "1"
+
+        , testCase "lists" $
+            runsTo (C8.unlines
+                [ "import Collections.List"
+                , "b2i : Bool -> Int"
+                , "b2i b = if b then 1 else 0"
+                , "main ="
+                , "    let xs = Cons 1 (Cons 2 (Cons 3 Nil))"
+                , "    let ys = filter (\\x. x /= 2) (xs <> map (\\x. x * 10) xs)"
+                , "    let joined = concat (Cons \"a\" (Cons \"b\" (Cons \"c\" Nil)))"
+                , "    let digits = foldl (\\n x. n * 100 + x) 0 (reverse ys)"
+                , "    digits * 10 + length (concat (Cons xs (Cons empty (Cons xs Nil)))) + b2i (joined == \"abc\")"
+                , "        + b2i (xs < ys) + b2i (Cons 1 Nil < xs) + b2i (xs == reverse (reverse xs)) - 1"
+                ]) "30201003019"
+
+        , testCase "map and filter call in order" $
+            given [] (C8.unlines
+                [ "import Collections.List"
+                , "say : String ->IO String"
+                , "say s ="
+                , "    putStrLn s"
+                , "    s <> \"!\""
+                , "main : () ->IO Int"
+                , "main () = length (map say (map say (Cons \"a\" (Cons \"b\" Nil))))"
+                ]) ["a", "b", "a!", "b!"] "2"
+
         , testCase "a user's Ord instance" $
             runsTo (C8.unlines
                 [ "List a = Nil | Cons a (List a)"

@@ -21,6 +21,29 @@ l3_host_Core_Word_toInt:
 l3_host_Core_Error_fail:
     jmp l3_fail
 
+.weak l3_host_Core_String_append
+l3_host_Core_String_append:
+    mov r8, rsi
+    mov r9, qword ptr [rdi]
+    mov r10, qword ptr [rsi]
+    lea rdx, [r9 + r10]
+    mov rax, qword ptr [rip + l3_hp]
+    lea rcx, [rdx + 15]
+    and rcx, -8
+    add rcx, rax
+    cmp rcx, qword ptr [rip + l3_heap_end]
+    ja l3_out_of_memory
+    mov qword ptr [rip + l3_hp], rcx
+    mov qword ptr [rax], rdx
+    lea rsi, [rdi + 8]
+    lea rdi, [rax + 8]
+    mov rcx, r9
+    rep movsb
+    lea rsi, [r8 + 8]
+    mov rcx, r10
+    rep movsb
+    ret
+
 .weak l3_host_Core_IO_putStrLn
 l3_host_Core_IO_putStrLn:
     mov rsi, rdi

@@ -4,6 +4,7 @@
 #include "lang3.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define WEAK __attribute__((weak))
 
@@ -23,6 +24,14 @@ WEAK int64_t l3_host_Core_Word_toInt(uint64_t n)
 WEAK void l3_host_Core_Error_fail(const l3_string *message)
 {
     l3_fail(message);
+}
+
+WEAK l3_string *l3_host_Core_String_append(const l3_string *a, const l3_string *b)
+{
+    l3_string *s = l3_new_string(a->length + b->length);
+    memcpy(s->bytes, a->bytes, (size_t)a->length);
+    memcpy(s->bytes + a->length, b->bytes, (size_t)b->length);
+    return s;
 }
 
 WEAK void l3_host_Core_IO_putStrLn(const l3_string *s)

@@ -52,13 +52,14 @@ andThen :: Pattern ByteString -> Expr () ByteString -> Expr () ByteString -> Exp
 andThen p e rest = Case () e [(p, rest)]
 
 -- | How tightly a symbol binds, loosest first, which is up to its first
--- character. Comparisons don't chain.
-data Level = Disjunction | Conjunction | Comparison | Other | Addition | Multiplication | Power
+-- character, or two for <>. Comparisons don't chain.
+data Level = Disjunction | Conjunction | Comparison | Other | Joining | Addition | Multiplication | Power
     deriving Eq
 
 level :: ByteString -> Level
 level s
     | s `elem` ["==", "/=", "<", "<=", ">", ">="] = Comparison
+    | "<>" `C8.isPrefixOf` s = Joining
     | otherwise = case C8.take 1 s of
         "|" -> Disjunction
         "&" -> Conjunction
@@ -76,10 +77,11 @@ parseExpr = disjunction
     where
     disjunction    = leftAssoc conjunction    (parseInfix Disjunction)
     conjunction    = leftAssoc comparison     (parseInfix Conjunction)
-    other          = leftAssoc addition       (parseInfix Other)
+    other          = leftAssoc joining        (parseInfix Other)
+    joining        = rightAssoc addition      (parseInfix Joining)
     addition       = leftAssoc multiplication (parseInfix Addition <|> minus)
     multiplication = leftAssoc power          (parseInfix Multiplication)
-    power          = leftAssoc parseApply     (parseInfix Power)
+    power          = rightAssoc parseApply    (parseInfix Power)
 
     comparison = do
         x <- other
@@ -111,6 +113,13 @@ leftAssoc operand symbol = do
     x  <- operand
     ys <- many ((,) <$> symbol <*> operand)
     pure $ foldl' (\e (f, y) -> f e y) x ys
+
+rightAssoc :: Parser ParseState (Expr () ByteString)
+           -> Parser ParseState Infix
+           -> Parser ParseState (Expr () ByteString)
+rightAssoc operand symbol = do
+    x <- operand
+    (symbol <*> pure x <*> rightAssoc operand symbol) <|> pure x
 
 parseApply :: Parser ParseState (Expr () ByteString)
 parseApply = parseCase <|> parseApp

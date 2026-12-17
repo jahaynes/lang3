@@ -12,7 +12,7 @@ import qualified Data.Map.Lazy as M
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
-runCore :: (Ord s, IsString s, Show s) => Module (Expr t s) s -> Eval s (Value s)
+runCore :: (Ord s, IsString s, Semigroup s, Show s) => Module (Expr t s) s -> Eval s (Value s)
 runCore md =
     reference globals mempty entryPoint >>= \case
         f@VFun{} -> applyExact f [VData unitConstructor []]
