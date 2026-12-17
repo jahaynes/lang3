@@ -10,6 +10,7 @@ runtimeMessages :: [(Builder, ByteString)]
 runtimeMessages =
     [ ("l3_msg_division_by_zero", "division by zero")
     , ("l3_msg_out_of_memory", "out of memory")
+    , ("l3_msg_overflow", "Int overflow")
     ]
 
 -- | The globals are for the host's functions: lang3.h declares them for C.
@@ -18,7 +19,7 @@ runtimeMessages =
 runtime :: Builder -> Builder
 runtime entry = [i|
 .weak _start, exit, fflush
-.globl main, l3_hp, l3_heap_end, l3_out_of_memory, l3_fail, l3_write_line
+.globl main, l3_hp, l3_heap_end, l3_out_of_memory, l3_overflow, l3_fail, l3_write_line
 _start:
 main:
     mov eax, 9
@@ -87,6 +88,10 @@ l3_halt:
 
 l3_division_by_zero:
     lea rsi, [rip + l3_msg_division_by_zero]
+    jmp l3_trap
+
+l3_overflow:
+    lea rsi, [rip + l3_msg_overflow]
     jmp l3_trap
 
 l3_out_of_memory:

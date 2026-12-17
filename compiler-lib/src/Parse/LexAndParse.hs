@@ -56,6 +56,7 @@ lexAndParseWith :: Parser ParseState a
 lexAndParseWith p source = do
     let lineStarts = findLineStarts source
     (positions, tokens) <- runLexer source
+    checkLiterals tokens
     let pr = runParser p $ ParseState { ps_tokens     = tokens
                                       , ps_pos        = 0
                                       , ps_positions  = positions
@@ -63,6 +64,22 @@ lexAndParseWith p source = do
                                       , ps_blocks     = mempty
                                       }
     pure (tokens, pr)
+
+-- | The smallest Int has to follow its minus sign. The parser would reject an
+-- Int that's too big, but couldn't say why.
+checkLiterals :: Vector Token -> Either ByteString ()
+checkLiterals tokens = mapM_ check (V.zip (V.cons TEq tokens) tokens)
+    where
+    check = \case
+        (prev, TLitInt n) | n > largestAfter prev ->
+            Left [i|Int literal #{n} is out of range: an Int is from #{minBound :: Int} to #{maxBound :: Int}|]
+        (_, TLitWord n) | n > toInteger (maxBound :: Word) ->
+            Left [i|Word literal #{n}w is out of range: a Word is from 0w to #{maxBound :: Word}w|]
+        _ -> Right ()
+
+    largestAfter prev
+        | prev `elem` [TNegate, TMinus, TAmbiguous] = negate (toInteger (minBound :: Int))
+        | otherwise                                 = toInteger (maxBound :: Int)
 
 data LineState =
     LineState { newLines  :: ![Int]

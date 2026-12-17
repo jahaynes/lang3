@@ -97,10 +97,17 @@ tests = testGroup "Parse.Expression"
         parsesTo "x + -1"
             (BinOp () Plus (var "x") (int (-1)))
 
+    , testCase "int literals are in range" $ do
+        parsesTo "9223372036854775807"  (int maxBound)
+        parsesTo "x + -9223372036854775808" (BinOp () Plus (var "x") (int minBound))
+        bodyIs ["    f", "    -9223372036854775808"] (thenDo (var "f") (int minBound))
+        mapM_ outOfRange ["9223372036854775808", "f 9223372036854775808", "-9223372036854775809", "x - 18446744073709551617"]
+
     , testCase "word literals" $ do
         parsesTo "x - 5w" (BinOp () Minus (var "x") (word 5))
         parsesTo "5w -1w" (BinOp () Minus (word 5) (word 1))
         parsesTo "18446744073709551615w" (word maxBound)
+        mapM_ outOfRange ["18446744073709551616w", "case x of\n  18446744073709551616w -> 1"]
         parsesTo "f 5 w" (App () (var "f") [int 5, var "w"])
         parsesTo "case x of\n  0w -> 1\n  _ -> 2" (Case () (var "x") [(PLitWord 0, int 1), (PWild, int 2)])
 
@@ -380,6 +387,12 @@ rejects src =
     case runUntypedExpr src of
         Left _  -> pure ()
         Right e -> assertFailure [i|expected a parse error, got #{e}|]
+
+outOfRange :: ByteString -> Assertion
+outOfRange src =
+    case runUntypedExpr src of
+        Left err | "is out of range" `C8.isInfixOf` err -> pure ()
+        result -> assertFailure [i|expected an out of range literal, got #{show result}|]
 
 parsesTo :: ByteString -> Expr () ByteString -> Assertion
 parsesTo src expected =

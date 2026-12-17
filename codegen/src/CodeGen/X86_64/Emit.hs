@@ -106,14 +106,17 @@ terminator ctx = \case
     Halt r         -> op2 "mov" "rdi" (reg r) <> ins "jmp l3_halt"
     Trap msg       -> op2 "lea" "rsi" [i|[rip + l3_msg_#{fromMaybe 0 (M.lookup msg (trapIndex ctx))}]|] <> ins "jmp l3_trap"
 
+-- | An Int that overflows is an error, and a Word wraps. Division rounds down,
+-- where idiv rounds towards zero, and traps if the quotient overflows: that's
+-- only when dividing by -1, so that negates instead.
 binOp :: Signedness -> Op -> Reg -> Reg -> Reg -> Either ByteString Builder
 binOp sign op d a b =
     case op of
-        Plus  -> pure (commutative "add")
-        Times -> pure (commutative "imul")
+        Plus  -> pure (commutative "add" <> checked)
+        Times -> pure (commutative "imul" <> checked)
         Minus
-            | d == b && d /= a -> pure (op2 "mov" (reg scratch) (reg a) <> op2 "sub" (reg scratch) (reg b) <> op2 "mov" (reg d) (reg scratch))
-            | otherwise        -> pure (into a <> op2 "sub" (reg d) (reg b))
+            | d == b && d /= a -> pure (op2 "mov" (reg scratch) (reg a) <> op2 "sub" (reg scratch) (reg b) <> op2 "mov" (reg d) (reg scratch) <> checked)
+            | otherwise        -> pure (into a <> op2 "sub" (reg d) (reg b) <> checked)
         Div
             | (d, a) /= (rax, rax) || b == rdx -> failWith "div operands are not in rax with rdx free"
             | otherwise -> pure (op2 "test" (reg b) (reg b) <> ins "jz l3_division_by_zero" <> divide sign)
@@ -121,17 +124,26 @@ binOp sign op d a b =
         Or    -> pure (boolean "or")
         _     -> (\cc -> op2 "cmp" (reg a) (reg b) <> setcc cc d) <$> condition sign op
     where
+    -- A mov since leaves the flags alone.
+    checked = if sign == Signed then ins "jo l3_overflow" else mempty
+
     divide = \case
         Unsigned -> ins "xor edx, edx" <> ins [i|div #{reg b}|]
         Signed   -> mconcat
-            [ ins "cqo"
+            [ op2 "cmp" (reg b) "-1"
+            , ins "jne 1f"
+            , ins "neg rax"
+            , checked
+            , ins "jmp 2f"
+            , "1:\n"
+            , ins "cqo"
             , ins [i|idiv #{reg b}|]
             , ins "test rdx, rdx"
-            , ins "jz 1f"
+            , ins "jz 2f"
             , op2 "xor" "rdx" (reg b)
-            , ins "jns 1f"
+            , ins "jns 2f"
             , ins "dec rax"
-            , "1:\n"
+            , "2:\n"
             ]
 
     commutative o

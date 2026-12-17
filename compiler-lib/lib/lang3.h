@@ -28,6 +28,7 @@ extern char *l3_hp, *l3_heap_end;
 /* Stop the program. */
 _Noreturn void l3_fail(const l3_string *message);
 _Noreturn void l3_out_of_memory(void);
+_Noreturn void l3_overflow(void);
 
 /* A String on the lang3 heap, for its bytes to be filled in. */
 static inline l3_string *l3_new_string(int64_t length)

@@ -25,7 +25,8 @@ implementations = M.fromList
           [VInt n] -> pure (VWord (fromIntegral n))
           args     -> failWith [i|bad arguments for toWord: #{unwords (map renderValue args)}|])
     , ("Core.toInt", \case
-          [VWord n] -> pure (VInt (fromIntegral n))
+          [VWord n] | n <= fromIntegral (maxBound :: Int) -> pure (VInt (fromIntegral n))
+                    | otherwise                           -> failWith "Int overflow"
           args      -> failWith [i|bad arguments for toInt: #{unwords (map renderValue args)}|])
     , ("Core.fail", \case
           [VString s] -> Failed s

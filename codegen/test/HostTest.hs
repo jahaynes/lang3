@@ -74,6 +74,22 @@ tests = testGroup "PortableHostInterface"
             , "main = f (toWord (-1)) 2w"
             ]) "" "31\n"
 
+    , testCase "an Int that overflows is an error" $
+        mapM_ (\src -> runWithErrors [] (bounds <> src) "" >>= (@?= (src, Right (ExitFailure 1, "", "Int overflow\n"))) . (,) src)
+            [ "main = big + 1", "main = 1 + big", "main = small - 1", "main = big - small", "main = big * 2", "main = small * small"
+            , "main = small * (-1)", "main = -1 * small", "main = small / (-1)", "main = toInt 9223372036854775808w"
+            , "f x = x + x\nmain = f big", "f x y = y - x\nmain = f big small" ]
+
+    , testCase "an Int can reach its bounds" $
+        mapM_ (\(e, n) -> runsTo [] (bounds <> "main = " <> e) "" (n <> "\n"))
+            [ ("big + small", "-1"), ("small + 1 - 1", "-9223372036854775808"), ("big - big", "0"), ("-1 - small", "9223372036854775807")
+            , ("small * 1", "-9223372036854775808"), ("4611686018427387904 * (-2)", "-9223372036854775808"), ("big * (-1)", "-9223372036854775807")
+            , ("big / (-1)", "-9223372036854775807"), ("7 / (-1)", "-7"), ("small / 1", "-9223372036854775808"), ("(-7) / 2", "-4"), ("7 / (-2)", "-4"), ("(-7) / (-2)", "3")
+            , ("toInt 9223372036854775807w", "9223372036854775807"), ("toInt (toWord (-1) + 2w)", "1") ]
+
+    , testCase "a Word wraps" $
+        runsTo [] "f x y = x - y + 18446744073709551615w * 2w\nmain = toInt (f 1w 2w + 5w)" "" "2\n"
+
     , testCase "dividing a Word by zero fails" $
         runWithErrors [] "f : Word -> Word\nf x = 1w / x\nmain = toInt (f 0w)" ""
             >>= (@?= Right (ExitFailure 1, "", "division by zero\n"))
@@ -122,6 +138,9 @@ tests = testGroup "PortableHostInterface"
         map (\n -> hostSymbol (HostFunction n [] HostUnit)) ["Main.f", "List.f", "Data.List.f"]
             @?= ["l3_host_Main_f", "l3_host_List_f", "l3_host_Data_List_f"]
     ]
+
+bounds :: ByteString
+bounds = "big = 9223372036854775807\nsmall = -9223372036854775808\n"
 
 -- | These run on whichever platform the tests do.
 platform :: Platform

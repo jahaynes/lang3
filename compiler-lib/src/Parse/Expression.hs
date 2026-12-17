@@ -236,16 +236,15 @@ parseLiteral = Term <$> parseLitString
     parseLitInt = pos <|> neg
 
         where
-        pos = parseSatisfy "integer" isInt
-        neg = do
-            parseNegate
-            ji <- parseSatisfy "integer" isInt
-            case ji of
-                LitInt i -> pure $ LitInt (-i)
-                _        -> error "isInt returned non-int"
+        pos = parseSatisfy "integer" (literal id)
+        neg = parseNegate *> parseSatisfy "integer" (literal negate)
 
-        isInt (TLitInt i) = Just (LitInt $ fromIntegral i)  -- TODO - right place for cast?
-        isInt           _ = Nothing
+        -- The smallest Int is only in range once it's negated.
+        literal sign = \case
+            TLitInt n | inRange (sign n) -> Just (LitInt (fromInteger (sign n)))
+            _                            -> Nothing
+
+        inRange n = n >= toInteger (minBound :: Int) && n <= toInteger (maxBound :: Int)
 
         parseNegate :: Parser ParseState ()
         parseNegate = token TNegate

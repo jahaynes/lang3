@@ -7,7 +7,7 @@
 
 #define WEAK __attribute__((weak))
 
-/* Both keep the bits. */
+/* A Word wraps, but an Int doesn't. */
 WEAK uint64_t l3_host_Core_toWord(int64_t n)
 {
     return (uint64_t)n;
@@ -15,6 +15,8 @@ WEAK uint64_t l3_host_Core_toWord(int64_t n)
 
 WEAK int64_t l3_host_Core_toInt(uint64_t n)
 {
+    if (n > INT64_MAX)
+        l3_overflow();
     return (int64_t)n;
 }
 

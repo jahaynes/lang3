@@ -1,5 +1,7 @@
 module Interpret.Arithmetic ( binOp
+                            , intArithmetic
                             , strOp
+                            , wordArithmetic
                             ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Signedness (..))
@@ -8,24 +10,45 @@ import Interpret.Eval                         (Eval (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
 type Run a = Eval ByteString a
 
+-- | An Int that overflows is an error.
+intArithmetic :: IsString s => Op -> Maybe (Int -> Int -> Eval s Int)
+intArithmetic = \case
+    Plus  -> Just (checked (+))
+    Minus -> Just (checked (-))
+    Times -> Just (checked (*))
+    Div   -> Just (\x y -> if y == 0 then Failed "division by zero" else checked div x y)
+    _     -> Nothing
+    where
+    checked f x y
+        | exact == toInteger n = pure n
+        | otherwise            = Failed "Int overflow"
+        where
+        exact = f (toInteger x) (toInteger y)
+        n     = fromInteger exact
+
+-- | A Word wraps.
+wordArithmetic :: IsString s => Op -> Maybe (Word -> Word -> Eval s Word)
+wordArithmetic = \case
+    Plus  -> Just (\x y -> pure (x + y))
+    Minus -> Just (\x y -> pure (x - y))
+    Times -> Just (\x y -> pure (x * y))
+    Div   -> Just (\x y -> if y == 0 then Failed "division by zero" else pure (x `div` y))
+    _     -> Nothing
+
 -- | On a machine's registers, so a Word is given as the Int with its bits.
 binOp :: Signedness -> Op -> Int -> Int -> Run Int
 binOp sign op x y =
-    case op of
-        Plus      -> pure (x + y)
-        Minus     -> pure (x - y)
-        Times     -> pure (x * y)
-        Div       | y == 0    -> failWith "division by zero"
-                  | otherwise -> pure $ case sign of
-                                     Signed   -> x `div` y
-                                     Unsigned -> fromIntegral (word x `div` word y)
-        And       -> pure (bool (x /= 0 && y /= 0))
-        Or        -> pure (bool (x /= 0 || y /= 0))
-        _         -> pure (bool (comparison op order))
+    case (sign, op) of
+        (_, And) -> pure (bool (x /= 0 && y /= 0))
+        (_, Or)  -> pure (bool (x /= 0 || y /= 0))
+        (Signed, _)   | Just f <- intArithmetic op  -> f x y
+        (Unsigned, _) | Just f <- wordArithmetic op -> fromIntegral <$> f (word x) (word y)
+        _        -> pure (bool (comparison op order))
     where
     order = case sign of
         Signed   -> compare x y

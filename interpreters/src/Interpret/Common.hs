@@ -13,10 +13,11 @@ module Interpret.Common ( Env
                         , vBool
                         ) where
 
-import Core.Expression  (Op (..), Pattern (..))
-import Interpret.Eval   (Eval (..))
-import Pretty.Common    (parensIf)
-import TypeSystem.Types (renderName)
+import Core.Expression      (Op (..), Pattern (..))
+import Interpret.Arithmetic (intArithmetic, wordArithmetic)
+import Interpret.Eval       (Eval (..))
+import Pretty.Common        (parensIf)
+import TypeSystem.Types     (renderName)
 
 import           Data.Map.Lazy           (Map)
 import qualified Data.Map.Lazy as M
@@ -89,17 +90,8 @@ evalOp op a b =
 
     case (op, a, b) of
 
-        (Plus,  VInt x, VInt y) -> pure $ VInt (x + y)
-        (Minus, VInt x, VInt y) -> pure $ VInt (x - y)
-        (Times, VInt x, VInt y) -> pure $ VInt (x * y)
-        (Div,   VInt _, VInt 0) -> failWith "division by zero"
-        (Div,   VInt x, VInt y) -> pure $ VInt (x `div` y)
-
-        (Plus,  VWord x, VWord y) -> pure $ VWord (x + y)
-        (Minus, VWord x, VWord y) -> pure $ VWord (x - y)
-        (Times, VWord x, VWord y) -> pure $ VWord (x * y)
-        (Div,   VWord _, VWord 0) -> failWith "division by zero"
-        (Div,   VWord x, VWord y) -> pure $ VWord (x `div` y)
+        (_, VInt x,  VInt y)  | Just f <- intArithmetic op  -> VInt <$> f x y
+        (_, VWord x, VWord y) | Just f <- wordArithmetic op -> VWord <$> f x y
 
         (Equals,    _, _) -> vBool <$> valueEq a b
         (NotEquals, _, _) -> vBool . not <$> valueEq a b

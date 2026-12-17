@@ -4,10 +4,16 @@
 .intel_syntax noprefix
 .text
 
-# Both keep the bits.
-.weak l3_host_Core_toWord, l3_host_Core_toInt
+# A Word wraps, but an Int doesn't.
+.weak l3_host_Core_toWord
 l3_host_Core_toWord:
+    mov rax, rdi
+    ret
+
+.weak l3_host_Core_toInt
 l3_host_Core_toInt:
+    test rdi, rdi
+    js l3_overflow
     mov rax, rdi
     ret
 

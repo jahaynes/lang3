@@ -42,6 +42,12 @@ _Noreturn void l3_division_by_zero(void)
     l3_fail(&message);
 }
 
+_Noreturn void l3_overflow(void)
+{
+    static const l3_string message = { 12, "Int overflow" };
+    l3_fail(&message);
+}
+
 int64_t l3_strcmp(const l3_string *a, const l3_string *b)
 {
     int64_t shorter = a->length < b->length ? a->length : b->length;

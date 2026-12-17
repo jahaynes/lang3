@@ -113,13 +113,15 @@ terminator ctx = \case
     where
     leave = ins "mov sp, x29" <> ins "ldp x29, x30, [sp], #16"
 
--- | Division rounds down, where sdiv rounds towards zero.
+-- | An Int that overflows is an error, and a Word wraps. Division rounds down,
+-- where sdiv rounds towards zero, and wraps if the quotient overflows: that's
+-- only when dividing the smallest Int by -1.
 binOp :: Signedness -> Op -> Reg -> Reg -> Reg -> Either ByteString Builder
 binOp sign op d a b =
     case op of
-        Plus  -> pure (op3 "add" (reg d) (reg a) (reg b))
-        Minus -> pure (op3 "sub" (reg d) (reg a) (reg b))
-        Times -> pure (op3 "mul" (reg d) (reg a) (reg b))
+        Plus  -> pure (addition "add")
+        Minus -> pure (addition "sub")
+        Times -> pure (multiply sign)
         Div   -> pure (op2 "cbnz" (reg b) "1f" <> ins "bl _l3_division_by_zero" <> "1:\n" <> divide sign)
         And   -> pure (boolean "and")
         Or    -> pure (boolean "orr")
@@ -128,10 +130,30 @@ binOp sign op d a b =
     quotient  = reg scratch
     remainder = reg scratch'
 
+    addition o = case sign of
+        Unsigned -> op3 o (reg d) (reg a) (reg b)
+        Signed   -> op3 (o <> "s") (reg d) (reg a) (reg b) <> overflowUnless "vc"
+
+    -- It fits if the high half is only the low half's sign.
+    multiply = \case
+        Unsigned -> op3 "mul" (reg d) (reg a) (reg b)
+        Signed   -> mconcat
+            [ op3 "smulh" (reg scratch) (reg a) (reg b)
+            , op3 "mul" (reg d) (reg a) (reg b)
+            , op2 "cmp" (reg scratch) [i|#{reg d}, asr \#63|]
+            , overflowUnless "eq"
+            ]
+
+    overflowUnless cc = ins ("b." <> cc <> " 1f") <> ins "bl _l3_overflow" <> "1:\n"
+
     divide = \case
         Unsigned -> op3 "udiv" (reg d) (reg a) (reg b)
         Signed   -> mconcat
-            [ op3 "sdiv" quotient (reg a) (reg b)
+            [ op2 "cmn" (reg b) "#1"
+            , ins "b.ne 1f"
+            , op2 "negs" (reg scratch) (reg a)
+            , overflowUnless "vc"
+            , op3 "sdiv" quotient (reg a) (reg b)
             , ins [i|msub #{remainder}, #{quotient}, #{reg b}, #{reg a}|]
             , op2 "cbz" remainder "1f"
             , op3 "eor" remainder remainder (reg b)

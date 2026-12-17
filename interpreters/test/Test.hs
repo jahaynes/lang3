@@ -46,8 +46,24 @@ main = defaultMain $ testGroup "interpreters"
         runsTo "Box a = Box a\nmain = let y = 3w in case Box (\\x. x + y) of\n  Box f -> toInt (f 4w)" "7"
         runsTo "twice : (Word -> Word, Word) -> Word\ntwice f x = f (f x)\nmain = toInt (twice (\\x. x * 3w) 2w)" "18"
 
-    , testCase "toInt and toWord keep the bits" $
-        runsTo "main = toInt (toWord (-5))" "-5"
+    , testCase "an Int that overflows is an error" $
+        mapM_ (failsWith "Int overflow" . (bounds <>))
+            [ "main = big + 1", "main = 1 + big", "main = small - 1", "main = big - small", "main = big * 2", "main = small * small"
+            , "main = small * (-1)", "main = -1 * small", "main = small / (-1)", "main = toInt 9223372036854775808w"
+            , "f x = x + x\nmain = f big", "f x y = y - x\nmain = f big small" ]
+
+    , testCase "an Int can reach its bounds" $
+        mapM_ (\(e, n) -> runsTo (bounds <> "main = " <> e) n)
+            [ ("big + small", "-1"), ("small + 1 - 1", "-9223372036854775808"), ("big - big", "0"), ("-1 - small", "9223372036854775807")
+            , ("small * 1", "-9223372036854775808"), ("4611686018427387904 * (-2)", "-9223372036854775808"), ("big * (-1)", "-9223372036854775807")
+            , ("big / (-1)", "-9223372036854775807"), ("7 / (-1)", "-7"), ("small / 1", "-9223372036854775808"), ("(-7) / 2", "-4"), ("7 / (-2)", "-4"), ("(-7) / (-2)", "3")
+            , ("toInt 9223372036854775807w", "9223372036854775807"), ("toInt (toWord (-1) + 2w)", "1") ]
+
+    , testCase "a Word wraps" $ do
+        runsTo "main = case 0w - 1w of\n  18446744073709551615w -> 1\n  _ -> 0" "1"
+        runsTo "main = toInt (18446744073709551615w + 3w)" "2"
+        runsTo "main = toInt (9223372036854775809w * 2w)" "2"
+        runsTo "main = if toWord (-5) + 5w == 0w then 1 else 0" "1"
 
     , testCase "a program can have its own Word" $
         runsTo "Word = Word Int\nf : Word -> Int\nf w = case w of\n  Word n -> n\nmain = f (Word 3)" "3"
@@ -764,6 +780,9 @@ runsWith src expected =
 -- | put does no IO: its signature just says it does some.
 put :: ByteString
 put = "put : Int ->{IO} Int\nput n = n\n"
+
+bounds :: ByteString
+bounds = "big = 9223372036854775807\nsmall = -9223372036854775808\n"
 
 runsTo :: ByteString -> String -> Assertion
 runsTo src = prints src []
