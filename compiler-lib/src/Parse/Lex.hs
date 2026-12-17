@@ -9,6 +9,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import           Data.Char                   (isAlphaNum, isDigit, isLower, isSpace, isUpper)
 import           Data.Foldable               (toList)
+import           Data.Functor                ((<&>))
 import           Data.Vector                 (Vector)
 import qualified Data.Vector as V
 
@@ -39,7 +40,8 @@ lexer = do
 
 parseToken :: Parser LexState Token
 parseToken = keyword
-         <|> operator
+         <|> bracket
+         <|> symbol
          <|> litWord
          <|> litInt
          <|> (TLitString <$> litString)
@@ -64,33 +66,24 @@ parseToken = keyword
           <|> positioned TOf       (string "of"       <* notFollowedBy isAlphaNum)
           <|> positioned TWild     (string "_"        <* notFollowedBy isAlphaNum)
 
-    operator :: Parser LexState Token
-    operator = positioned TEqEq     (string "==")
-           <|> positioned TGtEq     (string ">=")
-           <|> positioned TGt       (string ">")
-           <|> positioned TLtEq     (string "<=")
-           <|> positioned TLt       (string "<")
-           <|> positioned TFatArr   (string "=>")
-           <|> positioned TEq       (string "=")
-           <|> positioned TComma    (string ",")
-           <|> positioned TColon    (string ":")
-           <|> positioned TPlusPlus (string "++")
-           <|> positioned TPlus     (string "+")
-           <|> positioned TArr      (string "->")
-           <|> positioned TMinus    (string "-")
-           <|> positioned TDollar   (string "$")
-           <|> positioned TMul      (string "*")
-           <|> positioned TNotEq    (string "/=")
-           <|> positioned TDiv      (string "/")
-           <|> positioned TLambda   (string "\\")
-           <|> positioned TDot      (string ".")
-           <|> positioned TLParen   (string "(")
-           <|> positioned TRParen   (string ")")
-           <|> positioned TLBrace   (string "{")
-           <|> positioned TRBrace   (string "}")
-           <|> positioned TAnd      (string "&&")
-           <|> positioned TOr       (string "||")
-           <|> positioned TPipe     (string "|")
+    bracket :: Parser LexState Token
+    bracket = positioned TComma  (string ",")
+          <|> positioned TLambda (string "\\")
+          <|> positioned TDot    (string ".")
+          <|> positioned TLParen (string "(")
+          <|> positioned TRParen (string ")")
+          <|> positioned TLBrace (string "{")
+          <|> positioned TRBrace (string "}")
+
+    symbol :: Parser LexState Token
+    symbol = symbolRun <&> \case
+        "="  -> TEq
+        ":"  -> TColon
+        "|"  -> TPipe
+        "->" -> TArr
+        "=>" -> TFatArr
+        "-"  -> TMinus
+        run  -> TSymbol run
 
     litWord :: Parser LexState Token
     litWord = TLitWord <$> integer <* string "w" <* notFollowedBy isAlphaNum
@@ -127,69 +120,32 @@ whitespace = spaces <* many (comment *> spaces)
 getPosition :: Parser LexState Int
 getPosition = Parser $ \ps -> Right (ps, ls_pos ps)
 
+-- | Whether each minus subtracts or negates, from the token before it.
 disambiguateNegation :: Vector Token -> Vector Token
-disambiguateNegation = disam . pairs . V.cons TAmbiguous
+disambiguateNegation tokens = V.zipWith minus (V.cons TAmbiguous tokens) tokens
 
     where
-    pairs :: Vector a -> Vector (a, a)
-    pairs xs = V.zip (V.init xs) (V.tail xs)
+    minus prev = \case
+        TMinus | endsExpression prev   -> TMinus
+               | beforeExpression prev -> TNegate
+               | otherwise             -> TAmbiguous
+        t                              -> t
 
-    disam :: Vector (Token, Token) -> Vector Token
-    disam = V.map g
-        where
-        g (prev, TMinus) = f prev
-        g (   _,      t) = t
+    endsExpression = \case
+        TRParen       -> True
+        TLitInt _     -> True
+        TLitWord _    -> True
+        TLitString _  -> True
+        TLowerStart _ -> True
+        TUpperStart _ -> True
+        TQualLower _  -> True
+        TQualUpper _  -> True
+        TWild         -> True
+        _             -> False
 
-        f TIn     = TNegate
-        f TIf     = TNegate
-        f TThen   = TNegate
-        f TElse   = TNegate
-        f TDot    = TNegate
-        f TLParen = TNegate
-        f TEqEq   = TNegate
-        f TNotEq  = TNegate
-        f TGt     = TNegate
-        f TGtEq   = TNegate
-        f TLt     = TNegate
-        f TLtEq   = TNegate
-        f TEq     = TNegate
-        f TPlus   = TNegate
-        f TMinus  = TNegate
-        f TMul    = TNegate
-        f TDiv    = TNegate
-        f TNegate = TNegate
-        f TAnd    = TNegate
-        f TOr     = TNegate
-        f TCase   = TNegate
-        f TOf     = TNegate
-        f TArr    = TNegate
-
-        f TRParen         = TMinus
-        f (TLitInt _)     = TMinus
-        f (TLitWord _)    = TMinus
-        f (TLowerStart _) = TMinus
-        f (TQualLower _)  = TMinus
-
-        f TImport         = TAmbiguous
-        f TExport         = TAmbiguous
-        f TForeign        = TAmbiguous
-        f TClass          = TAmbiguous
-        f TInstance       = TAmbiguous
-        f TFatArr         = TAmbiguous
-        f TComma          = TNegate
-        f TLet            = TAmbiguous
-        f TLambda         = TAmbiguous
-        f (TLitString _)  = TMinus
-        f (TUpperStart _) = TMinus
-        f (TQualUpper _)  = TMinus
-        f TPipe           = TAmbiguous
-        f TColon          = TAmbiguous
-        f TAmbiguous      = TAmbiguous
-        f TPlusPlus       = TAmbiguous
-        f TLBrace         = TAmbiguous
-        f TRBrace         = TAmbiguous
-        f TDollar         = TAmbiguous -- check
-        f TWild           = TMinus
+    beforeExpression = \case
+        TSymbol _ -> True
+        t         -> t `elem` [TMinus, TEq, TArr, TDot, TLParen, TComma, TIn, TIf, TThen, TElse, TCase, TOf]
 
 pDropWhile :: (Char -> Bool) -> Parser LexState ()
 pDropWhile p = Parser $ \ls -> f ls (ls_pos ls)
@@ -263,9 +219,22 @@ integer = read . C8.unpack <$> digits
 digits :: Parser LexState ByteString
 digits = takeWhile1 "digits" isDigit
 
+-- | All the symbol characters in a row, except that a longer run can't end
+-- with a minus, so x=-1 is x = -1, or have a comment in it.
+symbolRun :: Parser LexState ByteString
+symbolRun = takeSome "a symbol" (C8.dropWhileEnd (== '-') . fst . BS.breakSubstring "--" . C8.takeWhile isSymbolChar)
+        <|> ("-" <$ string "-")
+
+isSymbolChar :: Char -> Bool
+isSymbolChar = (`elem` ("!#%&*+-/:<=>?@^|~" :: String))
+
 takeWhile1 :: ByteString -> (Char -> Bool) -> Parser LexState ByteString
-takeWhile1 what p = Parser $ \ls ->
-    let some = C8.takeWhile p . BS.drop (ls_pos ls) $ ls_source ls
+takeWhile1 what p = takeSome what (C8.takeWhile p)
+
+-- | What a function takes from the start of the remaining input.
+takeSome :: ByteString -> (ByteString -> ByteString) -> Parser LexState ByteString
+takeSome what start = Parser $ \ls ->
+    let some = start . BS.drop (ls_pos ls) $ ls_source ls
     in
     if BS.null some
         then Left ("Expected " <> what)

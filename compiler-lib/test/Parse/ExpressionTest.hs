@@ -111,6 +111,26 @@ tests = testGroup "Parse.Expression"
         parsesTo "f 5 w" (App () (var "f") [int 5, var "w"])
         parsesTo "case x of\n  0w -> 1\n  _ -> 2" (Case () (var "x") [(PLitWord 0, int 1), (PWild, int 2)])
 
+    , testCase "symbols don't need spaces" $ do
+        parsesTo "a<=b" (BinOp () LtEq (var "a") (var "b"))
+        parsesTo "a<b&&c||d" (BinOp () Or (BinOp () And (BinOp () Lt (var "a") (var "b")) (var "c")) (var "d"))
+        parsesTo "\\x.x+1" (Lam () ["x"] (BinOp () Plus (var "x") (int 1)))
+        parsesTo "case a of 1->-1" (Case () (var "a") [(PLitInt 1, int (-1))])
+
+    , testCase "a minus at the end of a symbol is its own" $ do
+        parsesTo "let x=-1 in x" (Let [((), "x", int (-1))] (var "x"))
+        parsesTo "x*-1" (BinOp () Times (var "x") (int (-1)))
+        parsesTo "x==-1" (BinOp () Equals (var "x") (int (-1)))
+
+    , testCase "a comment ends a symbol" $ do
+        parsesTo "x --> y" (var "x")
+        parsesTo "x +-- one\n  1" (BinOp () Plus (var "x") (int 1))
+
+    , testCase "an unknown symbol is an error, read whole" $ do
+        runUntypedExpr "a <+> b" @?= Left "Unknown symbol <+>"
+        runUntypedExpr "a =! b"  @?= Left "Unknown symbol =!"
+        runUntypedExpr "a === b" @?= Left "Unknown symbol ==="
+
     , testCase "negative literal scrutinee" $
         parsesTo "case -1 of\n  -1 -> 5\n  _ -> 6"
             (Case () (int (-1)) [(PLitInt (-1), int 5), (PWild, int 6)])

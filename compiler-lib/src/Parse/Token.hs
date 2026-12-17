@@ -36,28 +36,13 @@ data Token = TImport
            | TQualLower ByteString
            | TQualUpper ByteString
 
-           | TEqEq
-           | TNotEq
-           | TGt
-           | TGtEq
-           | TLt
-           | TLtEq
-
-           | TOr
-           | TAnd
+           | TSymbol ByteString
 
            | TEq
            | TColon
            | TArr
            | TFatArr
            | TComma
-
-           | TPlusPlus
-           | TPlus
-           | TMul
-           | TDiv
-
-           | TDollar
 
            | TMinus
            | TNegate

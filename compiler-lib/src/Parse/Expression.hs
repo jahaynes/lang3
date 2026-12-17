@@ -1,4 +1,5 @@
-module Parse.Expression ( parseBlock
+module Parse.Expression ( knownSymbols
+                        , parseBlock
                         , parseExpr
                         , parseConName
                         , parseLowerStart
@@ -53,43 +54,39 @@ parseExpr :: Parser ParseState (Expr () ByteString)
 parseExpr = parseBoolOr
 
 parseBoolOr :: Parser ParseState (Expr () ByteString)
-parseBoolOr = leftAssoc parseBoolAnd $ parseSatisfy "boolOr" $ \case
-    TOr -> Just Or
-    _   -> Nothing
+parseBoolOr = leftAssoc parseBoolAnd (parseSymbol disjunction)
 
 parseBoolAnd :: Parser ParseState (Expr () ByteString)
-parseBoolAnd = leftAssoc parseComp $ parseSatisfy "boolAnd" $ \case
-    TAnd -> Just And
-    _    -> Nothing
+parseBoolAnd = leftAssoc parseComp (parseSymbol conjunction)
 
 parseComp :: Parser ParseState (Expr () ByteString)
 parseComp = do
     x <- parseSum
-    (BinOp () <$> compOp <*> pure x <*> parseSum) <|> pure x
-
-    where
-    compOp :: Parser ParseState Op
-    compOp = parseSatisfy "compOp" $ \case
-                 TEqEq  -> Just Equals
-                 TNotEq -> Just NotEquals
-                 TLt    -> Just Lt
-                 TLtEq  -> Just LtEq
-                 TGt    -> Just Gt
-                 TGtEq  -> Just GtEq
-                 _      -> Nothing
+    (BinOp () <$> parseSymbol comparison <*> pure x <*> parseSum) <|> pure x
 
 parseSum :: Parser ParseState (Expr () ByteString)
-parseSum = leftAssoc parseProduct (plus <|> minus)
+parseSum = leftAssoc parseProduct (parseSymbol addition <|> minus)
 
     where
-    plus  = Plus  <$ token TPlus
     minus = Minus <$ satisfying (not . startsBlockLine) <* token TMinus
 
 parseProduct :: Parser ParseState (Expr () ByteString)
-parseProduct = leftAssoc parseApply $ parseSatisfy "mulOp" $ \case
-    TMul -> Just Times
-    TDiv -> Just Div
-    _    -> Nothing
+parseProduct = leftAssoc parseApply (parseSymbol multiplication)
+
+disjunction, conjunction, comparison, addition, multiplication :: [(ByteString, Op)]
+disjunction    = [("||", Or)]
+conjunction    = [("&&", And)]
+comparison     = [("==", Equals), ("/=", NotEquals), ("<", Lt), ("<=", LtEq), (">", Gt), (">=", GtEq)]
+addition       = [("+", Plus)]
+multiplication = [("*", Times), ("/", Div)]
+
+knownSymbols :: [ByteString]
+knownSymbols = map fst (concat [disjunction, conjunction, comparison, addition, multiplication])
+
+parseSymbol :: [(ByteString, Op)] -> Parser ParseState Op
+parseSymbol symbols = parseSatisfy "symbol" $ \case
+    TSymbol s -> lookup s symbols
+    _         -> Nothing
 
 leftAssoc :: Parser ParseState (Expr () ByteString)
           -> Parser ParseState Op
