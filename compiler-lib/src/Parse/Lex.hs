@@ -172,9 +172,9 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TComma          = TNegate
         f TLet            = TAmbiguous
         f TLambda         = TAmbiguous
-        f (TLitString _)  = TAmbiguous
-        f (TUpperStart _) = TAmbiguous
-        f (TQualUpper _)  = TAmbiguous
+        f (TLitString _)  = TMinus
+        f (TUpperStart _) = TMinus
+        f (TQualUpper _)  = TMinus
         f TPipe           = TAmbiguous
         f TColon          = TAmbiguous
         f TAmbiguous      = TAmbiguous
@@ -183,7 +183,7 @@ disambiguateNegation = disam . pairs . V.cons TAmbiguous
         f TRBrace         = TAmbiguous
         f TDollar         = TAmbiguous -- check
         f TCase           = TAmbiguous -- check
-        f TWild           = TAmbiguous
+        f TWild           = TMinus
 
 pDropWhile :: (Char -> Bool) -> Parser LexState ()
 pDropWhile p = Parser $ \ls -> f ls (ls_pos ls)
