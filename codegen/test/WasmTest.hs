@@ -1,0 +1,263 @@
+module WasmTest ( tests ) where
+
+import CodeGen                 (codegenUnits)
+import CodeGen.Wasm            (buildWasm)
+import Core.Module             (ModuleName (..))
+import Loader                  (LoadedModule, fromDisk, libraryDir, loadSource, loadWith)
+import TypeSystem.CheckProgram (checkProgram)
+
+import           Control.Exception       (bracket)
+import           Data.ByteString         (ByteString)
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as C8
+import           Data.String.Interpolate (i)
+import           System.Directory        (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
+import           System.Exit             (ExitCode (..))
+import           System.FilePath         ((</>))
+import           System.IO               (hClose, openTempFile)
+import           System.Process          (readProcessWithExitCode)
+
+import Test.Tasty       (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+
+tests :: TestTree
+tests = testGroup "WebAssembly"
+
+    [ testCase "arithmetic" $
+        runsTo "main = (1 + 2) * 10 - 8 / 2" "" "26\n"
+
+    , testCase "exits with its result, as a native program does" $
+        run "main = 3" "" >>= (@?= Right (ExitFailure 3, "3\n", ""))
+
+    , testCase "Core's are implemented" $
+        runsTo (C8.unlines
+            [ "echo n = case getLine () of"
+            , "    Nothing -> n"
+            , "    Just l -> let u = putStrLn l in echo (n + 1)"
+            , "main () = echo 0"
+            ]) "a\n\nb" "a\n\nb\n3\n"
+
+    , testCase "Strings are joined" $
+        runsTo (C8.unlines
+            [ "wrap : String -> String"
+            , "wrap s = \"<\" <> s <> empty <> \">\""
+            , "main : () ->IO Int"
+            , "main () = case getLine () of"
+            , "    Nothing -> 0"
+            , "    Just l ->"
+            , "        putStrLn (wrap l <> wrap \"\" <> wrap (wrap l))"
+            , "        main ()"
+            ]) "\na\nseven77\n"
+               "<><><<>>\n<a><><<a>>\n<seven77><><<seven77>>\n0\n"
+
+    , testCase "Strings compare by their bytes" $
+        runsTo (C8.unlines
+            [ "bit b = if b then 1 else 0"
+            , "f : (String, String) -> Int"
+            , "f a b = bit (a == b) + 2 * bit (a < b) + 4 * bit (a <= b) + 8 * bit (a > b) + 16 * bit (a >= b) + 32 * bit (a /= b)"
+            , "main = f \"abc\" \"abd\" + 100 * f \"ab\" \"a\" + 10000 * f \"x\" \"x\" + 1000000 * f \"\195\169\" \"a\""
+            ]) "" "56215638\n"
+
+    , testCase "readLine fails at the end of the input" $
+        run "main () = let a = readLine () in 0" "" >>= (@?= Right (ExitFailure 1, "", "end of input\n"))
+
+    , testCase "error prints its message to stderr and fails" $
+        run "main : () ->IO Int\nmain () =\n    putStrLn \"a\"\n    error \"boom\"" ""
+            >>= (@?= Right (ExitFailure 1, "a\n", "boom\n"))
+
+    , testCase "Word arithmetic and comparisons are unsigned" $
+        runsTo (C8.unlines
+            [ "check : (Bool, Int) -> Int"
+            , "check b n = if b then n else 0"
+            , "f : (Word, Word) -> Int"
+            , "f x y = check (x > y) 1 + check (x >= y) 2 + check (y < x) 4 + check (y <= x) 8 + check (x / y == 9223372036854775807w) 16"
+            , "main = f (toWord (-1)) 2w"
+            ]) "" "31\n"
+
+    , testCase "an Int that overflows is an error" $
+        mapM_ (\src -> run (bounds <> src) "" >>= (@?= (src, Right (ExitFailure 1, "", "Int overflow\n"))) . (,) src)
+            [ "main = big + 1", "main = 1 + big", "main = small - 1", "main = big - small", "main = big * 2", "main = small * small"
+            , "main = small * (-1)", "main = -1 * small", "main = small / (-1)", "main = toInt 9223372036854775808w"
+            , "f x = x + x\nmain = f big", "f x y = y - x\nmain = f big small" ]
+
+    , testCase "an Int can reach its bounds" $
+        mapM_ (\(e, n) -> runsTo (bounds <> "main = " <> e) "" (n <> "\n"))
+            [ ("big + small", "-1"), ("small + 1 - 1", "-9223372036854775808"), ("big - big", "0"), ("-1 - small", "9223372036854775807")
+            , ("small * 1", "-9223372036854775808"), ("4611686018427387904 * (-2)", "-9223372036854775808"), ("big * (-1)", "-9223372036854775807")
+            , ("big / (-1)", "-9223372036854775807"), ("7 / (-1)", "-7"), ("small / 1", "-9223372036854775808"), ("(-7) / 2", "-4"), ("7 / (-2)", "-4"), ("(-7) / (-2)", "3")
+            , ("toInt 9223372036854775807w", "9223372036854775807"), ("toInt (toWord (-1) + 2w)", "1") ]
+
+    , testCase "a Word wraps" $
+        runsTo "f x y = x - y + 18446744073709551615w * 2w\nmain = toInt (f 1w 2w + 5w)" "" "2\n"
+
+    , testCase "dividing by zero fails" $ do
+        run "f : Word -> Word\nf x = 1w / x\nmain = toInt (f 0w)" "" >>= (@?= Right (ExitFailure 1, "", "division by zero\n"))
+        run "f : Int -> Int\nf x = 1 / x\nmain = f 0" "" >>= (@?= Right (ExitFailure 1, "", "division by zero\n"))
+
+    , testCase "not, and, and or give the same Bools" $
+        runsTo (C8.unlines
+            [ "bit b = if b then 1 else 0"
+            , "both : (Bool, Bool) -> Bool"
+            , "both a b = a && b"
+            , "either : (Bool, Bool) -> Bool"
+            , "either a b = a || b"
+            , "table : ((Bool, Bool) -> Bool) -> Int"
+            , "table f = bit (f False False) + 2 * bit (f False True) + 4 * bit (f True False) + 8 * bit (f True True)"
+            , "main = table both + 100 * table either + 10000 * bit (not False) + 20000 * bit (not True)"
+            ]) "" "11408\n"
+
+    , testCase "closures, partial application and data" $
+        runsTo (C8.unlines
+            [ "List a = Nil | Cons a (List a)"
+            , "map : (a -> b, List a) -> List b"
+            , "map f xs = case xs of"
+            , "    Nil -> Nil"
+            , "    Cons x rest -> Cons (f x) (map f rest)"
+            , "sum xs = case xs of"
+            , "    Nil -> 0"
+            , "    Cons x rest -> x + sum rest"
+            , "add : (Int, Int) -> Int"
+            , "add a b = a + b"
+            , "main = let k = 10 in sum (map (add k) (map (\\x. x * k) (Cons 1 (Cons 2 (Cons 3 Nil)))))"
+            ]) "" "90\n"
+
+    , testCase "a cyclic list from a recursive let" $
+        runsTo (C8.unlines
+            [ "List a = Nil | Cons a (List a)"
+            , "take n xs = if n == 0 then 0 else case xs of"
+            , "    Nil -> 0"
+            , "    Cons x rest -> x + take (n - 1) rest"
+            , "main = let ones = Cons 1 ones in take 5 ones"
+            ]) "" "5\n"
+
+    , testCase "a deep loop of tail calls, direct and through closures, doesn't use up the stack" $
+        runsTo (C8.unlines
+            [ "loop : (Int, Int) -> Int"
+            , "loop n acc = if n == 0 then acc else loop (n - 1) (acc + 1)"
+            , "even : Int -> Bool"
+            , "even n = if n == 0 then True else odd (n - 1)"
+            , "odd : Int -> Bool"
+            , "odd n = if n == 0 then False else even (n - 1)"
+            , "apply : ((Int, Int) -> Int, Int, Int) -> Int"
+            , "apply f n acc = f n acc"
+            , "count : (Int, Int) -> Int"
+            , "count n acc = if n == 0 then acc else apply count (n - 1) (acc + 2)"
+            , "main = loop 10000000 0 + (if even 10000001 then 1 else 2) + count 10000000 0"
+            ]) "" "30000002\n"
+
+    , testCase "a program's foreign functions are given in JS" $
+        embedded "foreign greet : (String, Int) ->IO String\nforeign big : Word -> Bool\nmain () =\n    putStrLn (greet \"ab\" 3)\n    if big 18446744073709551615w then 1 else 0"
+            "{ Main: { greet: (s, n) => s.repeat(Number(n)) + '!', big: w => w > 2n ** 63n } }"
+            >>= (@?= Right "ababab!\n1\n")
+
+    , testCase "and can replace Core's" $
+        embedded "main () =\n    putStrLn \"x\"\n    2"
+            "{ 'Core.IO': { putStrLn: s => console.log(`[${s}]`) } }"
+            >>= (@?= Right "[x]\n2\n")
+
+    , testCase "without one, it doesn't load" $
+        embedded "foreign beep : Int ->IO ()\nmain () =\n    beep 1\n    0" "{}"
+            >>= (@?= Right "foreign function Main.beep has no implementation\n")
+
+    , testCase "but needs none it doesn't use" $
+        runsTo "foreign beep : Int ->IO ()\nf : () ->IO ()\nf () = beep 1\nmain = 0" "" "0\n"
+
+    , testGroup "each module is a .wasm"
+
+        [ testCase "which call each other, and share strings, closures and the heap" $
+            withLib mainOne (\dir -> (,) <$> traverse (doesFileExist . (dir </>)) ["runtime.wasm", "Lib.wasm", "Main.wasm"]
+                                          <*> readProcessWithExitCode "node" [dir </> "main.mjs"] "")
+                >>= (@?= Right ([True, True, True], (ExitFailure 25, "25\n", "")))
+
+        -- Pad, loaded first, moves where Lib's strings, statics and functions go.
+        , testCase "and is the same wherever it's loaded" $ do
+            one <- withLib mainOne (\dir -> B.readFile (dir </> "Lib.wasm"))
+            two <- withLib mainTwo (\dir -> (,) <$> B.readFile (dir </> "Lib.wasm") <*> readProcessWithExitCode "node" [dir </> "main.mjs"] "")
+            case (one, two) of
+                (Right a, Right (b, ran)) -> (a == b, ran) @?= (True, (ExitFailure 116, "116\n", ""))
+                _                         -> assertFailure (show (one, two))
+        ]
+    ]
+    where
+    mainOne = "import Lib\n\nmain = if greeting == \"hello\" then twice inc 1 + four + (adder 10) 5 + size (shout \"hi\") else 0\n"
+    mainTwo = "import Pad\nimport Lib\n\nmain = size (shout \"hey\") + (adder 100) 5 + four + (if pad == greeting then 1000 else twice inc 1) + padded - 2\n"
+
+bounds :: ByteString
+bounds = "big = 9223372036854775807\nsmall = -9223372036854775808\n"
+
+runsTo :: ByteString -> ByteString -> ByteString -> Assertion
+runsTo src input output = run src input >>= (@?= Right output) . fmap (\(_, printed, _) -> printed)
+
+-- | Given this input, run by node, what a program prints, and to stderr.
+run :: ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))
+run src input = built src $ \dir -> do
+    (code, printed, errors) <- readProcessWithExitCode "node" [dir </> "main.mjs"] (C8.unpack input)
+    pure (code, C8.pack printed, C8.pack errors)
+
+-- | What a JS program prints that calls main with these foreign functions,
+-- then prints its result, or the message it fails with.
+embedded :: ByteString -> ByteString -> IO (Either ByteString ByteString)
+embedded src host = built src $ \dir -> do
+    writeFile (dir </> "embed.mjs") [i|import { main } from "./main.mjs"\ntry { console.log(String(await main(#{C8.unpack host}))) } catch (e) { console.log(e.message) }\n|]
+    (_, printed, errors) <- readProcessWithExitCode "node" [dir </> "embed.mjs"] ""
+    pure (C8.pack (printed <> errors))
+
+-- | Built with a module Lib.
+withLib :: ByteString -> (FilePath -> IO a) -> IO (Either ByteString a)
+withLib src = builtFrom $ do
+    lib <- libraryDir
+    loadWith (\case
+                  ModuleName ["Lib"] -> pure (Right libSrc)
+                  ModuleName ["Pad"] -> pure (Right padSrc)
+                  name               -> fromDisk [lib] name) src
+    where
+    padSrc = C8.unlines
+        [ "export pad padded"
+        , ""
+        , "pad = \"something that moves what loads after it\""
+        , ""
+        , "bump x = x + 1"
+        , ""
+        , "applyTo : (Int -> Int) -> Int"
+        , "applyTo f = f 1"
+        , ""
+        , "padded = applyTo bump"
+        ]
+
+    libSrc = C8.unlines
+        [ "export twice inc greeting four adder shout size"
+        , ""
+        , "twice : (a -> a, a) -> a"
+        , "twice f x = f (f x)"
+        , ""
+        , "inc x = x + 1"
+        , ""
+        , "greeting = \"hello\""
+        , ""
+        , "four = twice inc 2"
+        , ""
+        , "adder n = \\x. x + n"
+        , ""
+        , "shout : String -> String"
+        , "shout s = s <> \"!\""
+        , ""
+        , "size : String -> Int"
+        , "size s = if s == \"hi!\" then 3 else 4"
+        ]
+
+built :: ByteString -> (FilePath -> IO a) -> IO (Either ByteString a)
+built src = builtFrom (loadSource [] src)
+
+builtFrom :: IO (Either ByteString [LoadedModule]) -> (FilePath -> IO a) -> IO (Either ByteString a)
+builtFrom load k =
+    bracket scratchDirectory removeDirectoryRecursive $ \dir -> do
+        let out = dir </> "out"
+        loaded <- load
+        case loaded >>= checkProgram >>= codegenUnits of
+            Left err   -> pure (Left err)
+            Right prog -> buildWasm out prog >>= either (pure . Left) (const (Right <$> k out))
+    where
+    scratchDirectory = do
+        (path, h) <- getTemporaryDirectory >>= \tmp -> openTempFile tmp "lang3"
+        hClose h >> removeFile path >> createDirectory path
+        pure path

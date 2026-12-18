@@ -3,6 +3,7 @@ module Main (main) where
 import qualified ColouringTest
 import qualified CompileTest
 import qualified HostTest
+import qualified WasmTest
 
 import Test.Tasty (defaultMain, testGroup)
 
@@ -11,4 +12,5 @@ main = defaultMain $ testGroup "codegen"
     [ ColouringTest.tests
     , CompileTest.tests
     , HostTest.tests
+    , WasmTest.tests
     ]

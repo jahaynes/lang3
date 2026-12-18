@@ -2,11 +2,12 @@ module Pipeline ( compile
                 , compileChecked
                 , compileProgram
                 , compileModule
+                , compileModules
                 , compileTyped
                 ) where
 
 import Core.Expression                (Expr, Term (..))
-import Core.Module                    (Module (..), TypeSig (..), entryPoint, startPoint, unitConstructor)
+import Core.Module                    (Module (..), ModuleName, TypeSig (..), entryPoint, mainModuleName, startPoint, unitConstructor)
 import Link                           (link)
 import Loader                         (LoadedModule)
 import Transform.Anf                  (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..), anf)
@@ -33,13 +34,22 @@ compileProgram :: [LoadedModule] -> Either ByteString (NModule (MType ByteString
 compileProgram = checkProgram >=> compileChecked
 
 compileChecked :: [CheckedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
-compileChecked checked = do
-    checkInstanceOrigins (map cmInterface checked)
-    withStart <$> (traverse compileOne checked >>= link foreigns)
-    where
-    foreigns = S.fromList [ f | c <- checked, TypeSig f _ _ <- getForeigns (cmTyped c) ]
+compileChecked checked = compileModules checked >>= link (foreignsOf checked) . map snd
 
+-- | Each module on its own, with copies of what it specialises, checked as a
+-- whole program; Main also has the program's start.
+compileModules :: [CheckedModule] -> Either ByteString [(ModuleName, NModule (MType ByteString) ByteString)]
+compileModules checked = do
+    checkInstanceOrigins (map cmInterface checked)
+    ms <- traverse compileOne checked
+    NModule fs <- link (foreignsOf checked) ms
+    pure [ (cmName c, if cmName c == mainModuleName then NModule (gs <> [start fs]) else m)
+         | (c, m@(NModule gs)) <- zip checked ms ]
+    where
     compileOne c = monomorphiseChecked c >>= compileModule (nullaryFunctions (cmImported c))
+
+foreignsOf :: [CheckedModule] -> Set ByteString
+foreignsOf checked = S.fromList [ f | c <- checked, TypeSig f _ _ <- getForeigns (cmTyped c) ]
 
 compileModule :: Set ByteString
               -> Module (Expr (MType ByteString) ByteString) ByteString
@@ -62,11 +72,11 @@ compileMono = compileModule mempty
 -- function, and terminates with its result. An entry point defined as
 -- another function (main = run) is a call that returns the one to call.
 withStart :: NModule (MType ByteString) ByteString -> NModule (MType ByteString) ByteString
-withStart (NModule fs) = NModule (fs <> [start])
-    where
-    start = NFun startPoint int S.empty []
-                (run (NTerminate (ATerm (Var int "code"))))
+withStart (NModule fs) = NModule (fs <> [start fs])
 
+start :: [NFun (MType ByteString) ByteString] -> NFun (MType ByteString) ByteString
+start fs = NFun startPoint int S.empty [] (run (NTerminate (ATerm (Var int "code"))))
+    where
     run = case [ (t, ps) | NFun n t _ ps _ <- fs, n == entryPoint ] of
         (t@MTyArr{}, []) : _ -> call t "main" t entryPoint [] . call int "code" t "main" [unit]
         (t@MTyArr{}, _)  : _ -> call int "code" t entryPoint [unit]

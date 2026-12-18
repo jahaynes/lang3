@@ -1,11 +1,12 @@
-module CodeGen.AbstractMachine.Compile ( compileModule
+module CodeGen.AbstractMachine.Compile ( compileUnits
+                                       , mergeUnits
                                        ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..))
 import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
 import Core.Expression                        (Op (And, Equals, Minus, Or), Pattern (..), Term (..))
-import Core.Module                            (boolConstructor, startPoint, unitConstructor)
-import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
+import Core.Module                            (ModuleName, boolConstructor, startPoint, unitConstructor)
+import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..))
 import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), Type (..), renderName, typeBool)
 
 import           Control.Monad              (foldM, forM_, unless, when)
@@ -21,6 +22,7 @@ import qualified Data.Map.Strict as M
 import           Data.Set                   (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate    (i)
+import qualified Data.Vector as V
 
 type Name = ByteString
 
@@ -32,7 +34,7 @@ data Global =
 data Rep
     = Immediate
     | Boxed
-    | Shared !Int
+    | Shared
 
 data Con =
     Con { conTag   :: !Int
@@ -44,7 +46,6 @@ data Con =
 data Env =
     Env { envCons    :: !(Map Name Con)
         , envGlobals :: !(Map Name Global)
-        , envStatics :: !(Map Name Int)
         }
 
 data CState =
@@ -57,6 +58,7 @@ data CState =
            , blocks    :: ![Block Label]
            , functions :: !(Map Label (Function Label))
            , strings   :: !(Map ByteString Int)
+           , statics   :: !(Map (Static Label) Int)
            }
 
 type Compile a =
@@ -67,24 +69,67 @@ data Shell
     | DataShell !R ![(Name, NExpr Ty Name)] ![Atom Ty Name]
     | CopyShell !R !(NExpr Ty Name)
 
-compileModule :: [DataDefn Name] -> [HostFunction] -> NModule Ty Name -> Either ByteString (Program Label)
-compileModule dds hosts (NModule fs) = do
+-- | The runtime's own functions, the program's entry and the trap, and a
+-- unit for each module.
+compileUnits :: [DataDefn Name] -> [(ModuleName, [HostFunction], [NFun Ty Name])] -> Either ByteString (Map Label (Function Label), [Unit Label])
+compileUnits dds ms = do
     unless (M.member startPoint globals) $
         Left [i|#{renderName (startPoint :: Name)} is not defined|]
     checkBool dds
-    (cons, sharedTags) <- constructors (length closureNames) dds
-    let env = Env cons globals (M.fromList (zip closureNames [0 ..]))
-    st <- execStateT (runReaderT (compileEntry >> mapM_ compileHost hosts >> mapM_ compileFun fs) env) initial
-    pure Program { programFunctions = functions st
+    cons <- constructors dds
+    let env = Env cons globals
+    runtime <- run env compileEntry
+    units   <- traverse (\(m, hosts, fs) -> unit m <$> run env (mapM_ compileHost hosts >> mapM_ compileFun fs)) ms
+    pure (functions runtime, units)
+    where
+    globals = M.fromList [ (n, Global fvs (length ps)) | (_, _, fs) <- ms, NFun n _ fvs ps _ <- fs ]
+           <> M.fromList [ (hostName f, Global S.empty (length (hostParams f))) | (_, hosts, _) <- ms, f <- hosts ]
+
+    run env c = execStateT (runReaderT c env) (CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty M.empty)
+
+    unit m st = Unit { unitModule    = m
+                     , unitFunctions = functions st
+                     , unitStatics   = numbered (statics st)
+                     , unitStrings   = numbered (strings st)
+                     }
+
+    numbered = map fst . sortOn snd . M.toList
+
+-- | One numbering of the units' statics and strings. A function more than one
+-- unit has, a copy of a specialisation, is compiled the same in each.
+mergeUnits :: Map Label (Function Label) -> [Unit Label] -> Either ByteString (Program Label)
+mergeUnits runtime units = do
+    fs <- foldM add runtime (concatMap (\u -> map (renumber u) (M.elems (unitFunctions u))) units)
+    pure Program { programFunctions = fs
                  , programEntry     = Entry
-                 , programStatics   = map (StaticClosure . Fun) closureNames <> map StaticData sharedTags
-                 , programStrings   = map fst (sortOn snd (M.toList (strings st)))
+                 , programStatics   = inOrder staticIx
+                 , programStrings   = inOrder stringIx
                  }
     where
-    globals      = M.fromList [ (n, Global fvs (length ps)) | NFun n _ fvs ps _ <- fs ]
-                <> M.fromList [ (hostName f, Global S.empty (length (hostParams f))) | f <- hosts ]
-    closureNames = [ n | (n, Global fvs arity) <- M.toList globals, S.null fvs, arity > 0 ]
-    initial      = CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty
+    staticIx = firstSeen (concatMap unitStatics units)
+    stringIx = firstSeen (concatMap unitStrings units)
+
+    firstSeen :: Ord a => [a] -> Map a Int
+    firstSeen = foldl' (\m x -> M.insertWith (\_ old -> old) x (M.size m) m) M.empty
+
+    inOrder = map fst . sortOn snd . M.toList
+
+    renumber u f = f { funBlocks = [ b { blockBody = map instr (blockBody b) } | b <- funBlocks f ] }
+        where
+        ss = V.fromList (map (staticIx M.!) (unitStatics u))
+        ts = V.fromList (map (stringIx M.!) (unitStrings u))
+
+        instr = \case
+            LoadStatic r ix -> LoadStatic r (ss V.! ix)
+            LoadStr r ix    -> LoadStr r (ts V.! ix)
+            x               -> x
+
+    add :: Map Label (Function Label) -> Function Label -> Either ByteString (Map Label (Function Label))
+    add fs f = case M.lookup (funLabel f) fs of
+        Nothing -> Right (M.insert (funLabel f) f fs)
+        Just f'
+            | f == f'   -> Right fs
+            | otherwise -> Left [i|Internal error: units compile #{show (funLabel f)} differently|]
 
 -- | The machines' comparisons give 0 or 1, as do hosts' functions: the tags
 -- of the prelude's Bool.
@@ -95,22 +140,17 @@ checkBool dds =
     where
     expected = [ DCon (boolConstructor b) [] | b <- [False, True] ]
 
-constructors :: Int -> [DataDefn Name] -> Either ByteString (Map Name Con, [Int])
-constructors firstShared dds = do
-    (cons, shared) <- foldM add (M.empty, []) [ (c, con) | DataDefn _ _ dcs <- dds, (c, con) <- defn dcs ]
-    pure (cons, reverse shared)
+constructors :: [DataDefn Name] -> Either ByteString (Map Name Con)
+constructors dds = foldM add M.empty [ (c, con) | DataDefn _ _ dcs <- dds, (c, con) <- defn dcs ]
     where
     defn dcs
         | all (\(DCon _ fs) -> null fs) dcs = [ (c, Con tag 0 (length dcs) Immediate) | (DCon c _, tag) <- zip dcs [0 ..] ]
-        | otherwise                         = [ (c, Con tag (length fs) (length dcs) Boxed) | (DCon c fs, tag) <- zip dcs [0 ..] ]
+        | otherwise                         = [ (c, Con tag (length fs) (length dcs) (if null fs then Shared else Boxed)) | (DCon c fs, tag) <- zip dcs [0 ..] ]
 
-    add :: (Map Name Con, [Int]) -> (Name, Con) -> Either ByteString (Map Name Con, [Int])
-    add (cons, shared) (c, con)
+    add :: Map Name Con -> (Name, Con) -> Either ByteString (Map Name Con)
+    add cons (c, con)
         | M.member c cons = Left [i|constructor #{renderName c} is declared more than once|]
-        | Con tag 0 _ Boxed <- con =
-            let con' = con { conRep = Shared (firstShared + length shared) }
-            in Right (M.insert c con' cons, tag : shared)
-        | otherwise = Right (M.insert c con cons, shared)
+        | otherwise       = Right (M.insert c con cons)
 
 compileEntry :: Compile ()
 compileEntry = do
@@ -295,7 +335,7 @@ atom = \case
     where
     nullary con =
         case conRep con of
-            Shared ix -> loadStatic ix
+            Shared -> loadStatic (StaticData (conTag con))
             _ -> do
                 r <- freshReg
                 emit (Mov r (conTag con))
@@ -315,13 +355,14 @@ globalValue v =
 
 staticClosure :: Name -> Compile R
 staticClosure f =
-    asks (M.lookup f . envStatics) >>= \case
-        Nothing -> failWith [i|#{renderName f} has no static closure|]
-        Just ix -> loadStatic ix
+    asks (M.lookup f . envGlobals) >>= \case
+        Just (Global fvs arity) | S.null fvs, arity > 0 -> loadStatic (StaticClosure (Fun f))
+        _ -> failWith [i|#{renderName f} has no static closure|]
 
-loadStatic :: Int -> Compile R
-loadStatic ix = do
-    r <- freshReg
+loadStatic :: Static Label -> Compile R
+loadStatic s = do
+    ix <- number s statics (\t st -> st { statics = t })
+    r  <- freshReg
     emit (LoadStatic r ix)
     pure r
 
@@ -587,13 +628,16 @@ isString = \case
     _                   -> False
 
 intern :: ByteString -> Compile Int
-intern s = do
-    table <- getsS strings
-    case M.lookup s table of
+intern s = number s strings (\t st -> st { strings = t })
+
+number :: Ord k => k -> (CState -> Map k Int) -> (Map k Int -> CState -> CState) -> Compile Int
+number k table set = do
+    t <- getsS table
+    case M.lookup k t of
         Just ix -> pure ix
         Nothing -> do
-            let ix = M.size table
-            modifyS (\st -> st { strings = M.insert s ix table })
+            let ix = M.size t
+            modifyS (set (M.insert k ix t))
             pure ix
 
 localVar :: Name -> Compile R

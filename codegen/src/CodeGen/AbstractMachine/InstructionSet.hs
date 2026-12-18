@@ -8,10 +8,12 @@ module CodeGen.AbstractMachine.InstructionSet ( Block (..)
                                               , Signedness (..)
                                               , Static (..)
                                               , Terminator (..)
+                                              , Unit (..)
                                               ) where
 
 import CodeGen.PortableHostInterface (HostFunction)
 import Core.Expression               (Op)
+import Core.Module                   (ModuleName)
 
 import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
@@ -75,7 +77,7 @@ data Function l =
 data Static l
     = StaticClosure !l
     | StaticData !Int
-        deriving (Eq, Show, Functor, Foldable, Traversable)
+        deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
 
 data Program l =
     Program { programFunctions :: !(Map l (Function l))
@@ -83,3 +85,12 @@ data Program l =
             , programStatics   :: ![Static l]
             , programStrings   :: ![ByteString]
             } deriving Show
+
+-- | One module's part of a program. Its statics and strings are numbered on
+-- their own, and anything it calls that it doesn't define is another's.
+data Unit l =
+    Unit { unitModule    :: !ModuleName
+         , unitFunctions :: !(Map l (Function l))
+         , unitStatics   :: ![Static l]
+         , unitStrings   :: ![ByteString]
+         } deriving Show

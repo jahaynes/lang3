@@ -1,9 +1,10 @@
 module Main (main) where
 
-import CodeGen                 (codegen)
+import CodeGen                 (codegen, codegenUnits)
 import CodeGen.Platform        (Platform (..), buildExecutable)
 import CodeGen.Platforms       (platforms, thisPlatform)
 import CodeGen.RegisterMachine (registerMachine)
+import CodeGen.Wasm            (buildWasm)
 import Loader                  (loadFile, sourceExtension)
 import TypeSystem.CheckProgram (checkProgram)
 
@@ -20,16 +21,27 @@ data Opts =
     Opts { roots   :: [FilePath]
          , output  :: Maybe FilePath
          , asmOnly :: Bool
-         , target  :: Maybe Platform
+         , target  :: Maybe Backend
          , files   :: [FilePath]
          , libs    :: [String]
          }
 
+-- | WebAssembly is a directory: see CodeGen.Wasm.
+data Backend
+    = Native Platform
+    | Wasm
+
 main :: IO ()
-main = getArgs >>= parseArgs (Opts [] Nothing False thisPlatform [] []) >>= \case
+main = getArgs >>= parseArgs (Opts [] Nothing False (Native <$> thisPlatform) [] []) >>= \case
+
+    Just (opts, path) | Just Wasm <- target opts -> do
+        orDie "wasm" (if null (files opts) && null (libs opts) && not (asmOnly opts) then Right () else Left "takes only the .l3 file: foreign functions are given in JS, to main")
+        mods <- orDie "load" =<< loadFile (roots opts) path
+        units <- orDie "codegen" (checkProgram mods >>= codegenUnits)
+        buildWasm (maybe (dropExtension path) id (output opts)) units >>= orDie "build"
 
     Just (opts, path) -> do
-        platform <- orDie "target" (maybe (Left [i|none for this machine: give one of #{names} with --target|]) Right (target opts))
+        platform <- orDie "target" (maybe (Left [i|none for this machine: give one of #{names} with --target|]) Right (nativeTarget opts))
         mods <- orDie "load" =<< loadFile (roots opts) path
         prog <- orDie "codegen" (checkProgram mods >>= codegen >>= registerMachine (platformTarget platform))
         let out = maybe (dropExtension path) id (output opts)
@@ -40,15 +52,20 @@ main = getArgs >>= parseArgs (Opts [] Nothing False thisPlatform [] []) >>= \cas
     Nothing -> hPutStrLn stderr [i|usage: l3c [-I DIR]... [-o OUT] [-S] [--target #{names}] FILE.l3 [FILE.c|.s|.o|.a]... [-LDIR]... [-lLIB]...|] >> exitFailure
 
     where
-    names = intercalate "|" (map platformName platforms)
+    names = intercalate "|" (map platformName platforms <> ["wasm"])
+
+    nativeTarget opts = case target opts of
+        Just (Native p) -> Just p
+        _               -> Nothing
 
     parseArgs :: Opts -> [String] -> IO (Maybe (Opts, FilePath))
     parseArgs opts = \case
         "-I" : dir : rest -> parseArgs opts { roots = roots opts <> [dir] } rest
         "-o" : out : rest -> parseArgs opts { output = Just out } rest
         "-S" : rest       -> parseArgs opts { asmOnly = True } rest
+        "--target" : "wasm" : rest -> parseArgs opts { target = Just Wasm } rest
         "--target" : name : rest | Just p <- find ((== name) . platformName) platforms ->
-            parseArgs opts { target = Just p } rest
+            parseArgs opts { target = Just (Native p) } rest
         lib@('-' : c : _ : _) : rest | c `elem` ("lL" :: String) ->
             parseArgs opts { libs = libs opts <> [lib] } rest
         file : rest

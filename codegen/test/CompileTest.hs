@@ -1,9 +1,10 @@
 module CompileTest ( tests ) where
 
-import CodeGen                                (codegen)
-import CodeGen.AbstractMachine.InstructionSet (Block (..), Function (..), Instr (..), Label (..), Program (..), Terminator (..))
+import CodeGen                                (codegen, codegenUnits)
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Function (..), Instr (..), Label (..), Program (..), Static (..), Terminator (..), Unit (..))
 import Core.Expression                        (Op (..))
-import Loader                                 (loadSource)
+import Core.Module                            (ModuleName (..), mainModuleName)
+import Loader                                 (fromDisk, libraryDir, loadSource, loadWith)
 import TypeSystem.CheckProgram                (checkProgram)
 
 import           Data.ByteString         (ByteString)
@@ -50,7 +51,47 @@ tests = testGroup "Compile"
         , testCase "or an earlier one only matches some of its fields" $
             traps "Main.f" "f m = case m of\n    Just 1 -> 1\n    Nothing -> 0\nmain = f (Just 1)" 1
         ]
+
+    , testGroup "each module is a unit"
+
+        [ testCase "and Main's has the start" $
+            withUnits $ \us -> do
+                [ unitModule u | u <- us, unitModule u `elem` [lib, mainModuleName] ] @?= [lib, mainModuleName]
+                [ () | u <- us, unitModule u == mainModuleName, M.member (Fun "$start") (unitFunctions u) ] @?= [()]
+
+        , testCase "with a copy of what it specialises, which the program has once" $
+            withUnits $ \us -> do
+                let copied = M.keys (M.intersection (functionsOf lib us) (functionsOf mainModuleName us))
+                null copied @?= False
+                [ l | l@(Fun n) <- copied, not ("Lib.twice" `C8.isPrefixOf` n) ] @?= []
+
+        , testCase "numbering its own statics and strings, which the program has once" $
+            withUnits $ \us -> do
+                [ (unitStatics u, unitStrings u) | u <- us, unitModule u `elem` [lib, mainModuleName] ]
+                    @?= replicate 2 ([StaticClosure (Fun "Lib.inc")], ["hello"])
+                prog <- withProgram pure
+                length (filter (== StaticClosure (Fun "Lib.inc")) (programStatics prog)) @?= 1
+                length (filter (== "hello") (programStrings prog)) @?= 1
+        ]
     ]
+    where
+    lib = ModuleName ["Lib"]
+
+    functionsOf m us = M.unions [ unitFunctions u | u <- us, unitModule u == m ]
+
+    withUnits k = twoModules >>= either (assertFailure . C8.unpack) (k . snd) . (>>= codegenUnits)
+
+    withProgram k = twoModules >>= either (assertFailure . C8.unpack) k . (>>= codegen)
+
+    twoModules = do
+        dir <- libraryDir
+        let fetch name
+                | name == lib = pure (Right libSrc)
+                | otherwise   = fromDisk [dir] name
+        fmap (>>= checkProgram) (loadWith fetch mainSrc)
+
+    libSrc  = "export twice inc greeting four\n\ntwice : (a -> a, a) -> a\ntwice f x = f (f x)\n\ninc x = x + 1\n\ngreeting = \"hello\"\n\nfour = twice inc 2\n"
+    mainSrc = "import Lib\n\nmain = if greeting == \"hello\" then twice inc 1 + four else 0\n"
 
 -- | A function is one block, with these operators.
 arithmetic :: ByteString -> ByteString -> [Op] -> Assertion
