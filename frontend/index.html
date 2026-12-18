@@ -28,24 +28,24 @@
     <main>
       <textarea id="source" name="source" spellcheck="false" autofocus
                 autocomplete="off" autocapitalize="off">
-id : a -> a
-id x = x
-
-const : (a, b) -> a
-const x y = x
+import Collections.List (List(..), foldl, length)
+import Collections.Map (Map, insert, lookup, size)
 
 adder : Int -> Int -> Int
 adder n = \x. x + n
 
-orZero : (Bool, Int) -> Int
-orZero b n = if b then n else 0
+sum : List Int -> Int
+sum xs = foldl (+) 0 xs
+
+orZero : Maybe Int -> Int
+orZero m = case m of
+  Nothing -> 0
+  Just n -> n
 
 main =
-  let twice f x = f (f x) in
-  let compose f g x = f (g x) in
-  let add3 = adder 3 in
-  let double = \x. x * 2 in
-  twice (compose double add3) (id 1) + const 10 True + orZero (add3 1 == 4) 100
+  let xs = map (adder 3) (Cons 1 (Cons 2 (Cons 3 Nil))) in
+  let scores = insert 1 10 (insert 2 20 (insert 3 30 empty)) in
+  sum xs + length xs + size scores + orZero (lookup 2 scores) + orZero (lookup 7 scores)
 </textarea>
       <div class="column">
         <section><h2>parsed</h2><pre id="output"></pre></section>
