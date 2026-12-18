@@ -3,6 +3,7 @@ module Interpret.RegisterMachine ( runRegisterMachine
 
 import CodeGen.AbstractMachine.InstructionSet (Label, Static (..))
 import CodeGen.AbstractMachine.Pretty         (renderLabel)
+import CodeGen.PortableHostInterface          (HostFunction (..))
 import CodeGen.RegisterMachine.InstructionSet
 import CodeGen.RegisterMachine.Target         (Fixed (..), Target (..))
 import Interpret.Arithmetic                   (binOp, strOp)
@@ -22,21 +23,22 @@ data Frame =
     Frame !Label !(IntMap Int) !(IntMap Int) ![Instr Reg Label] !(Terminator Reg Label)
 
 data Machine =
-    Machine { fun     :: !Label
-            , regs    :: !(IntMap Int)
-            , slots   :: !(IntMap Int)
-            , args    :: !(IntMap Int)
-            , calls   :: ![Frame]
-            , heap    :: !(IntMap Int)
-            , heapTop :: !Int
-            , strs    :: !(IntMap ByteString)
+    Machine { fun      :: !Label
+            , regs     :: !(IntMap Int)
+            , slots    :: !(IntMap Int)
+            , args     :: !(IntMap Int)
+            , hostArgs :: !(IntMap Int)
+            , calls    :: ![Frame]
+            , heap     :: !(IntMap Int)
+            , heapTop  :: !Int
+            , strs     :: !(IntMap ByteString)
             }
 
 type Run a = Eval ByteString a
 
 runRegisterMachine :: Target -> Program Reg -> Run Int
 runRegisterMachine t prog = do
-    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) IM.empty IM.empty IM.empty [] IM.empty 1 strings, [])) (programStatics prog)
+    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) IM.empty IM.empty IM.empty IM.empty [] IM.empty 1 strings, [])) (programStatics prog)
     let (m0, addrs) = start
         statics     = V.fromList (reverse addrs)
     enter statics m0 (programEntry prog)
@@ -119,12 +121,16 @@ runRegisterMachine t prog = do
             case IM.lookup addr (heap m) of
                 Nothing -> failWith [i|read from unallocated address #{addr}|]
                 Just v  -> pure (set m d v)
+        HostArg k s      -> (\v -> m { hostArgs = IM.insert k v (hostArgs m) }) <$> reg m s
         Host f us cs
-            | us /= take (length us) (targetHostArgs t) || cs /= targetHostClobbers t ->
+            | us /= take (length (hostParams f)) (targetHostArgs t) || cs /= targetHostClobbers t ->
                 failWith [i|#{renderLabel (fun m)}: a host call's registers are not the target's|]
             | otherwise  -> do
-                (strs', result) <- traverse (reg m) us >>= hostMachine (strs m) f
-                let m' = m { strs = strs', regs = destroy cs (regs m) }
+                inRegs  <- traverse (reg m) us
+                onStack <- traverse (\k -> maybe (failWith [i|#{renderLabel (fun m)}: host argument #{k} was not passed|]) pure (IM.lookup k (hostArgs m)))
+                                    [0 .. length (hostParams f) - length us - 1]
+                (strs', result) <- hostMachine (strs m) f (inRegs <> onStack)
+                let m' = m { strs = strs', regs = destroy cs (regs m), hostArgs = IM.empty }
                 pure (maybe m' (set m' (targetHostResult t)) result)
         ArgOut k s       -> (\v -> m { args = IM.insert k v (args m) }) <$> reg m s
         ArgIn d k        -> maybe (failWith [i|argument #{k} was not passed|]) (pure . set m d) (IM.lookup k (args m))

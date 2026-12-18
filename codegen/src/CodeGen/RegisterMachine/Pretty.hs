@@ -33,6 +33,7 @@ instr reg = \case
     Alloc d n          -> [i|alloc #{reg d} #{n}|]
     WriteHeap d o s    -> [i|write #{reg d}[#{o}] #{reg s}|]
     ReadHeap d s o     -> [i|read #{reg d} #{reg s}[#{o}]|]
+    HostArg k s        -> [i|hostarg #{k} #{reg s}|]
     Host f us cs       -> [i|host #{hostName f} #{regs reg us}#{clobbers reg cs}|]
     ArgOut k s         -> [i|argout #{k} #{reg s}|]
     ArgIn d k          -> [i|argin #{reg d} #{k}|]

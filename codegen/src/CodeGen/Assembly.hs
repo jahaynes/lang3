@@ -1,4 +1,5 @@
 module CodeGen.Assembly ( argArea
+                        , hostArgArea
                         , ins
                         , mangle
                         , stringData
@@ -45,3 +46,7 @@ argArea prog = maximum (0 : [ k + 1 | f <- toList (programFunctions prog), b <- 
         ArgOut k _ -> [k]
         ArgIn _ k  -> [k]
         _          -> []
+
+-- | How many of a function's host call arguments go on the stack, at most.
+hostArgArea :: Function r l -> Int
+hostArgArea f = maximum (0 : [ k + 1 | b <- funBlocks f, HostArg k _ <- blockBody b ])

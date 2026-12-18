@@ -46,6 +46,7 @@ data Instr r l
     | Alloc !r !Int
     | WriteHeap !r !Int !r
     | ReadHeap !r !r !Int
+    | HostArg !Int !r
     | Host !HostFunction ![r] ![r]
     | ArgOut !Int !r
     | ArgIn !r !Int
@@ -102,6 +103,7 @@ instrDefs = \case
     Alloc d _        -> [d]
     WriteHeap{}      -> []
     ReadHeap d _ _   -> [d]
+    HostArg{}        -> []
     Host _ _ cs      -> cs
     ArgOut{}         -> []
     ArgIn d _        -> [d]
@@ -121,6 +123,7 @@ instrUses = \case
     Alloc{}          -> []
     WriteHeap d _ s  -> [d, s]
     ReadHeap _ s _   -> [s]
+    HostArg _ s      -> [s]
     Host _ us _      -> us
     ArgOut _ s       -> [s]
     ArgIn{}          -> []
@@ -166,6 +169,7 @@ mapInstr f = \case
     Alloc d n          -> Alloc (f d) n
     WriteHeap d o s    -> WriteHeap (f d) o (f s)
     ReadHeap d s o     -> ReadHeap (f d) (f s) o
+    HostArg k s        -> HostArg k (f s)
     Host h us cs       -> Host h (map f us) (map f cs)
     ArgOut k s         -> ArgOut k (f s)
     ArgIn d k          -> ArgIn (f d) k

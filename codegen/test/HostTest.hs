@@ -144,9 +144,15 @@ tests = testGroup "PortableHostInterface"
             "foreign say : Int ->IO ()\nmain () = let u = say 7 in 1 / 0" ""
             >>= (@?= Right (ExitFailure 1, "7\n"))
 
-    , testCase "more arguments than the target can pass is an error" $
-        (() <$) <$> native linuxX86_64 "foreign f : (Int, Int, Int, Int, Int, Int, Int) ->IO ()\nmain () = let u = f 1 2 3 4 5 6 7 in 0"
-            >>= (@?= Left "foreign function Main.f takes 7 arguments, but at most 6 can be passed")
+    , testCase "arguments past the registers go on the stack, as C's do" $
+        runsTo ["int64_t l3_host_Main_f(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h,\n"
+                <> "                       const l3_string *s, int64_t t, int64_t k)\n"
+                <> "{ return (((((((((a * 10 + b) * 10 + c) * 10 + d) * 10 + e) * 10 + f) * 10 + g) * 10 + h) * 10 + s->length) * 10 + t) * 10 + k; }"]
+            (C8.unlines
+                [ "foreign f : (Int, Int, Int, Int, Int, Int, Int, Int, String, Bool, Int) -> Int"
+                , "g x = f x 2 3 4 5 6 7 8 \"ab\" True 9"
+                , "main = g 1 - f 0 0 0 0 0 0 0 0 \"\" False 1"
+                ]) "" "12345678218\n"
 
     , testCase "not, and, and or give the same Bools natively" $
         runsTo [] (C8.unlines

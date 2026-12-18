@@ -23,8 +23,9 @@ anywhere = Fixed [] Nothing []
 -- | 'targetRegisters' are the allocatable registers. An internal call takes
 -- its arguments in 'targetArgs' (the rest go through the argument area),
 -- returns in 'targetResult', and destroys 'targetCallClobbers'. A call to
--- the host takes its arguments in 'targetHostArgs', all of them, returns
--- in 'targetHostResult', and destroys 'targetHostClobbers', which include it.
+-- the host takes its arguments in 'targetHostArgs' (the rest go on the
+-- stack, as C's do), returns in 'targetHostResult', and destroys
+-- 'targetHostClobbers', which include it.
 data Target =
     Target { targetRegisters    :: ![Reg]
            , targetArgs         :: ![Reg]

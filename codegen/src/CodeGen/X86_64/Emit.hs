@@ -2,7 +2,7 @@ module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
-import CodeGen.Assembly                       (argArea, ins, mangle, stringData, trapMessages)
+import CodeGen.Assembly                       (argArea, hostArgArea, ins, mangle, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
 import CodeGen.X86_64.Runtime                 (runtime, runtimeMessages)
@@ -46,19 +46,20 @@ emitAssembly prog = do
     ctx   = Ctx (M.fromList (zip traps [0 ..]))
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
-function ctx (Function lbl bs slots) = do
+function ctx f@(Function lbl bs slots) = do
     first <- traverse (blockCode ctx) entry
     body  <- traverse (block ctx) rest
     pure $ mconcat
         [ "\n", sym lbl, ":\n"
         , ins "push rbp"
         , ins "mov rbp, rsp"
-        , if slots > 0 then ins [i|sub rsp, #{16 * ((8 * slots + 15) `div` 16)}|] else mempty
+        , if frame > 0 then ins [i|sub rsp, #{frame}|] else mempty
         , mconcat first
         , mconcat body
         ]
     where
     (entry, rest) = partition ((== lbl) . blockLabel) bs
+    frame         = 16 * ((8 * (slots + hostArgArea f) + 15) `div` 16)
 
 block :: Ctx -> Block Reg Label -> Either ByteString Builder
 block ctx b = ((sym (blockLabel b) <> ":\n") <>) <$> blockCode ctx b
@@ -91,6 +92,7 @@ instr = \case
         ]
     WriteHeap d o s      -> pure (op2 "mov" (field d o) (reg s))
     ReadHeap d s o       -> pure (op2 "mov" (reg d) (field s o))
+    HostArg k s          -> pure (op2 "mov" [i|qword ptr [rsp + #{8 * k}]|] (reg s))
     Host f _ _           -> pure (ins [i|call #{hostSymbol f}|])
     ArgOut k s           -> pure (op2 "mov" (arg k) (reg s))
     ArgIn d k            -> pure (op2 "mov" (reg d) (arg k))

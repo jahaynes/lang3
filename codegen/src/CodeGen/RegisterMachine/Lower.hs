@@ -53,7 +53,8 @@ instr t = \case
     A.ReadHeap d s o   -> [ReadHeap (v d) (v s) o]
     A.Host d f xs      ->
         let args = zip (map Physical (targetHostArgs t)) (map v xs)
-        in map (uncurry Move) args
+        in [ HostArg k (v x) | (k, x) <- zip [0 ..] (drop (length (targetHostArgs t)) xs) ]
+        <> map (uncurry Move) args
         <> [Host f (map fst args) (map Physical (targetHostClobbers t))]
         <> [ Move (v r) (Physical (targetHostResult t)) | Just r <- [d] ]
     A.Call d f xs      ->

@@ -3,7 +3,7 @@ module CodeGen.Arm64.Emit ( emitAssembly
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
 import CodeGen.Arm64.Target                   (regName, scratch, scratch')
-import CodeGen.Assembly                       (argArea, ins, mangle, stringData, trapMessages)
+import CodeGen.Assembly                       (argArea, hostArgArea, ins, mangle, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
 import Core.Expression                        (Op (..))
@@ -48,28 +48,29 @@ emitAssembly prog = do
     ctx   = Ctx (M.fromList (zip traps [0 ..]))
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
-function ctx (Function lbl bs slots) = do
-    first <- traverse (blockCode ctx) entry
-    body  <- traverse (\b -> ((sym (blockLabel b) <> ":\n") <>) <$> blockCode ctx b) rest
+function ctx f@(Function lbl bs slots) = do
+    first <- traverse (blockCode ctx out) entry
+    body  <- traverse (\b -> ((sym (blockLabel b) <> ":\n") <>) <$> blockCode ctx out b) rest
     pure $ mconcat
         [ "\n.p2align 2\n", sym lbl, ":\n"
         , ins "stp x29, x30, [sp, #-16]!"
         , ins "mov x29, sp"
-        , if slots > 0 then loadInt scratch frame <> op3 "sub" "sp" "sp" (reg scratch) else mempty
+        , if frame > 0 then loadInt scratch frame <> op3 "sub" "sp" "sp" (reg scratch) else mempty
         , mconcat first
         , mconcat body
         ]
     where
     (entry, rest) = partition ((== lbl) . blockLabel) bs
-    frame         = 16 * ((8 * slots + 15) `div` 16)
+    out           = hostArgArea f
+    frame         = 16 * ((8 * (slots + out) + 15) `div` 16)
 
-blockCode :: Ctx -> Block Reg Label -> Either ByteString Builder
-blockCode ctx (Block _ body exit) = do
-    body' <- traverse instr body
+blockCode :: Ctx -> Int -> Block Reg Label -> Either ByteString Builder
+blockCode ctx out (Block _ body exit) = do
+    body' <- traverse (instr out) body
     pure (mconcat body' <> terminator ctx exit)
 
-instr :: Instr Reg Label -> Either ByteString Builder
-instr = \case
+instr :: Int -> Instr Reg Label -> Either ByteString Builder
+instr out = \case
     Mov d n              -> pure (loadInt d n)
     Move d s             -> pure (op2 "mov" (reg d) (reg s))
     Bin d s op a b _     -> binOp s op d a b
@@ -95,11 +96,12 @@ instr = \case
         ]
     WriteHeap d o s      -> pure (memory "str" s (reg d) o)
     ReadHeap d s o       -> pure (memory "ldr" d (reg s) o)
+    HostArg k s          -> pure (memory "str" s "sp" k)
     Host f _ _           -> pure (ins [i|bl _#{hostSymbol f}|])
     ArgOut k s           -> pure (loadAddr scratch "args" <> memory "str" s (reg scratch) k)
     ArgIn d k            -> pure (loadAddr scratch "args" <> memory "ldr" d (reg scratch) k)
-    Spill k s            -> pure (memory "str" s "sp" k)
-    Reload d k           -> pure (memory "ldr" d "sp" k)
+    Spill k s            -> pure (memory "str" s "sp" (out + k))
+    Reload d k           -> pure (memory "ldr" d "sp" (out + k))
 
 terminator :: Ctx -> Terminator Reg Label -> Builder
 terminator ctx = \case
