@@ -94,6 +94,7 @@ wholeModule m = Import m Nothing (Just (m, Nothing))
 data Export s = ExportFun !s            -- ^ f
               | ExportType !s           -- ^ T: the type, but not its constructors
               | ExportTypeAll !s        -- ^ T(..): the type and all its constructors
+              | ExportTypeWith !s ![s]  -- ^ T(A, B): the type and the constructors named
                   deriving (Eq, Show)
 
 data TypeSig s =

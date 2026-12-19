@@ -96,8 +96,13 @@ parseExport :: Parser ParseState (Export ByteString)
 parseExport = (ExportFun <$> parseFunctionName)
           <|> (ExportTypeAll "()" <$ parseUnit)
           <|> (do t <- parseUpperStart
-                  (ExportTypeAll t <$ (token TLParen *> token TDot *> token TDot *> token TRParen))
-                      <|> pure (ExportType t))
+                  (token TLParen *> members t <* token TRParen) <|> pure (ExportType t))
+
+    where
+    members t = (ExportTypeAll t <$ (token TDot *> token TDot))
+            <|> (ExportTypeWith t <$> ((:) <$> member <*> (V.toList <$> many (token TComma *> member))))
+
+    member = parseUpperStart <|> parseFunctionName
 
 parseDefn :: Parser ParseState (ModuleElement ByteString)
 parseDefn = atLineStart $ (ModuleClass    <$> parseClassDefn)

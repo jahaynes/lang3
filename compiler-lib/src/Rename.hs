@@ -121,6 +121,10 @@ importScope (Import m bare qual, ex) = do
             m' <- find Types t
             maybe (Left [i|#{renderModuleName m} does not export the constructors of type #{t}|]) pure
                   (withMembers [ex] m' t)
+        ExportTypeWith t xs -> do
+            m' <- find Types t
+            either (\x -> Left [i|#{renderModuleName m} does not export #{x} as part of #{t}|]) pure
+                   (withNamed [ex] m' t xs)
 
     find :: Namespace -> ByteString -> Either ByteString ModuleName
     find ns x = maybe (Left [i|#{renderModuleName m} does not export #{namespaceLabel ns} #{x}|]) pure
@@ -211,6 +215,9 @@ restrictExports env exports = do
         ExportTypeAll t -> do
             m <- exported Types t
             maybe (Left [i|Exported type #{t} has no constructors to export|]) pure (withMembers sources m t)
+        ExportTypeWith t xs -> do
+            m <- exported Types t
+            either (\x -> Left [i|Exported #{x} is not in scope as part of #{t}|]) pure (withNamed sources m t xs)
 
     exported ns x = lookupBare env ns x >>= maybe (Left [i|Exported #{namespaceLabel ns} #{x} is not defined|]) pure
 
@@ -228,16 +235,32 @@ typeFrom sources m t = foldMap (M.filterWithKey (\t' (m', _) -> t' == t && m' ==
 -- seen, unless it has some and none can.
 withMembers :: [Exports] -> ModuleName -> ByteString -> Maybe Exports
 withMembers sources m t
-    | null functions && null constructors && (not (null members) || primitive) = Nothing
-    | otherwise = Just (Exports functions constructors types)
+    | null functions && null constructors && (not (null (foldMap snd types)) || primitive) = Nothing
+    | otherwise = Just visible
 
     where
-    types        = typeFrom sources m t
-    members      = foldMap snd types
-    functions    = visible Functions
-    constructors = visible Constructors
-    visible ns   = foldMap (M.filterWithKey (\x m' -> m' == m && x `S.member` members) . inNamespace ns) sources
-    primitive    = m == preludeName && t `elem` primitiveTypes
+    visible@(Exports functions constructors types) = visibleMembers sources m t
+    primitive = m == preludeName && t `elem` primitiveTypes
+
+-- | A type and the named ones of its constructors, or a class and the named
+-- ones of its methods; or the first name that isn't one that can be seen.
+withNamed :: [Exports] -> ModuleName -> ByteString -> [ByteString] -> Either ByteString Exports
+withNamed sources m t xs =
+    case filter (\x -> x `M.notMember` functions && x `M.notMember` constructors) xs of
+        x : _ -> Left x
+        []    -> Right (Exports (named functions) (named constructors) types)
+
+    where
+    Exports functions constructors types = visibleMembers sources m t
+    named = M.filterWithKey (\x _ -> x `elem` xs)
+
+visibleMembers :: [Exports] -> ModuleName -> ByteString -> Exports
+visibleMembers sources m t = Exports (visible Functions) (visible Constructors) types
+
+    where
+    types      = typeFrom sources m t
+    members    = foldMap snd types
+    visible ns = foldMap (M.filterWithKey (\x m' -> m' == m && x `S.member` members) . inNamespace ns) sources
 
 anyOf :: ByteString -> [ModuleName] -> ByteString
 anyOf x ms = BS.intercalate " or " [ [i|#{renderModuleName m}.#{x}|] | m <- ms ]

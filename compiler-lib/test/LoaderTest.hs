@@ -230,6 +230,10 @@ tests = testGroup "Loader"
             headerIs "export () T () U(..) f\nf = 1"
                 (Header [] (Just [ExportTypeAll "()", ExportType "T", ExportTypeAll "()", ExportTypeAll "U", ExportFun "f"]))
 
+        , testCase "T(A, B) exports the type and the members named, and T (+) is two exports" $
+            headerIs "export T(A, B) U ((+), f) V (+)\nf = 1"
+                (Header [] (Just [ExportTypeWith "T" ["A", "B"], ExportTypeWith "U" ["+", "f"], ExportType "V", ExportFun "+"]))
+
         , testCase "no export line exports everything" $
             headerIs "f = 1" (Header [] Nothing)
 
@@ -307,6 +311,8 @@ tests = testGroup "Loader"
             parses "Data.Map (Map)"                             (Import m (Just [ExportType "Map"]) Nothing)
             parses "Data.Map ()"                                (Import m (Just []) Nothing)
             parses "Data.Map (Map(..), (),\n  insert)"          (Import m (Just [ExportTypeAll "Map", ExportTypeAll "()", ExportFun "insert"]) Nothing)
+            parses "Data.Map (Map(Tip, Bin), size)"             (Import m (Just [ExportTypeWith "Map" ["Tip", "Bin"], ExportFun "size"]) Nothing)
+            parses "Data.Map (Ord((<), compare))"              (Import m (Just [ExportTypeWith "Ord" ["<", "compare"]]) Nothing)
             parses "Data.Map (Map) qualified as M"              (Import m (Just [ExportType "Map"]) (Just (as, Nothing)))
             parses "Data.Map (Map) qualified as M (contains)"   (Import m (Just [ExportType "Map"]) (Just (as, Just [ExportFun "contains"])))
 
@@ -324,6 +330,8 @@ tests = testGroup "Loader"
             loadsFuns [option] "import A (Option)\nf : Option Int -> Int\nf x = 1\nmain = 1" ["Main.f", "Main.main"]
             failsWith [option] "import A (Option)\nmain = None" "Not in scope: constructor None"
             mainIs [option] "import A (Option(..))\nmain = None" (DataCon () "A.None" [])
+            mainIs [option] "import A (Option(Some))\nmain = Some 1" (DataCon () "A.Some" [int 1])
+            failsWith [option] "import A (Option(Some))\nmain = None" "Not in scope: constructor None"
 
         , testCase "a name that's both a type and a constructor is both" $
             loadsFuns [("A", "Box = Box Int")] "import A (Box)\nf : Box -> Int\nf b = case b of\n  Box n -> n\nmain = f (Box 1)"
@@ -367,6 +375,8 @@ tests = testGroup "Loader"
             failsWith [ab] "import A (Nope)\nmain = 1" "A does not export type or constructor Nope"
             failsWith [ab] "import A qualified as B (nope)\nmain = 1" "A does not export function nope"
             failsWith [("A", "export T\nT = C")] "import A (T(..))\nmain = 1" "A does not export the constructors of type T"
+            failsWith [("A", "export T\nT = C")] "import A (T(C))\nmain = 1" "A does not export C as part of T"
+            failsWith [option, ("B", "T = C")] "import A (Option(Some))\nimport B (T(Some))\nmain = 1" "B does not export Some as part of T"
 
         , testCase "all of the prelude stays in scope" $ do
             mainIs [] "import Core (Maybe)\nmain = not True" (App () (var "Core.Bool.not") [DataCon () "True" []])
@@ -398,6 +408,12 @@ tests = testGroup "Loader"
             loadsFuns [option, ("B", "import A\nexport Option")] "import B\nf : Option Int -> Int\nf x = 1\nmain = 1"
                 ["Main.f", "Main.main"]
             failsWith [option, ("B", "import A\nexport Option")] "import B\nmain = None" "Not in scope: constructor None"
+
+        , testCase "T(A) re-exports the type and the constructors named" $ do
+            mainIs [option, ("B", "import A\nexport Option(Some)")] "import B\nmain = B.Some 1" (DataCon () "A.Some" [int 1])
+            failsWith [option, ("B", "import A\nexport Option(Some)")] "import B\nmain = None" "Not in scope: constructor None"
+            failsWith [option, ("B", "import A (Option)\nexport Option(Some)")] "import B\nmain = 1"
+                "In B: Exported Some is not in scope as part of Option"
 
         , testCase "a type imported without its constructors can't export them" $
             failsWith [("A", "export T\nT = C"), ("B", "import A\nexport T(..)")] "import B\nmain = 1"
