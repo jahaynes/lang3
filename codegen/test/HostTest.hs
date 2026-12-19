@@ -43,32 +43,56 @@ tests = testGroup "PortableHostInterface"
         runsTo [] (C8.unlines
             [ "echo n = case getLine () of"
             , "    Nothing -> n"
-            , "    Just l -> let u = putStrLn l in echo (n + 1)"
+            , "    Just l -> let u = putLine l in echo (n + 1)"
             , "main () = echo 0"
             ]) "a\n\nb" "a\n\nb\n3\n"
 
-    , testCase "Strings are joined" $
+    , testCase "Bytes are joined" $
         runsTo [] (C8.unlines
-            [ "wrap : String -> String"
+            [ "wrap : Bytes -> Bytes"
             , "wrap s = \"<\" <> s <> empty <> \">\""
             , "main : () ->IO Int"
             , "main () = case getLine () of"
             , "    Nothing -> 0"
             , "    Just l ->"
-            , "        putStrLn (wrap l <> wrap \"\" <> wrap (wrap l))"
+            , "        putLine (wrap l <> wrap \"\" <> wrap (wrap l))"
             , "        main ()"
             ]) "\na\nseven77\neight888\nnine99999\n"
                "<><><<>>\n<a><><<a>>\n<seven77><><<seven77>>\n<eight888><><<eight888>>\n<nine99999><><<nine99999>>\n0\n"
+
+    , testCase "Bytes have a length, and a byte at each index" $
+        runsTo [] (C8.unlines
+            [ "import Core.Bytes (byteAt, length)"
+            , "total : (Bytes, Int) -> Word"
+            , "total s k = if k >= length s then 0w else byteAt s k + total s (k + 1)"
+            , "main = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
+            ]) "" "3461\n"
+
+    , testCase "and with libc" $
+        runsTo ["void l3_host_Main_f(int64_t unit) { }"] (C8.unlines
+            [ "import Core.Bytes (byteAt, length)", "foreign f : () -> ()"
+            , "total : (Bytes, Int) -> Word"
+            , "total s k = if k >= length s then 0w else byteAt s k + total s (k + 1)"
+            , "main = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
+            ]) "" "3461\n"
+
+    , testCase "an index out of range fails" $ do
+        runWithErrors [] "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)" ""
+            >>= (@?= Right (ExitFailure 1, "", "byteAt: index out of range\n"))
+        runWithErrors [] "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" (0 - 1))" ""
+            >>= (@?= Right (ExitFailure 1, "", "byteAt: index out of range\n"))
+        runWithErrors ["void l3_host_Main_f(int64_t unit) { }"] "import Core.Bytes (byteAt)\nforeign f : () -> ()\nmain = toInt (byteAt \"ab\" 2)" ""
+            >>= (@?= Right (ExitFailure 1, "", "byteAt: index out of range\n"))
 
     , testCase "readLine fails at the end of the input" $
         run [] "main () = let a = readLine () in 0" "" >>= (@?= Right (ExitFailure 1, ""))
 
     , testCase "error prints its message to stderr and fails" $
-        runWithErrors [] "main : () ->IO Int\nmain () =\n    putStrLn \"a\"\n    error \"boom\"" ""
+        runWithErrors [] "main : () ->IO Int\nmain () =\n    putLine \"a\"\n    error \"boom\"" ""
             >>= (@?= Right (ExitFailure 1, "a\n", "boom\n"))
 
     , testCase "error fails with libc too" $
-        runWithErrors ["void l3_host_Main_f(int64_t unit) { }"] "foreign f : () -> ()\nmain : () ->IO Int\nmain () =\n    f ()\n    putStrLn \"a\"\n    undefined" ""
+        runWithErrors ["void l3_host_Main_f(int64_t unit) { }"] "foreign f : () -> ()\nmain : () ->IO Int\nmain () =\n    f ()\n    putLine \"a\"\n    undefined" ""
             >>= (@?= Right (ExitFailure 1, "a\n", "undefined\n"))
 
     , testCase "C can take and return an Int" $
@@ -112,19 +136,19 @@ tests = testGroup "PortableHostInterface"
         runsTo ["int64_t l3_host_Main_flip(int64_t b) { return !b; }"]
             "foreign flip : Bool -> Bool\nmain = if flip False && flip (1 == 1) == False then 1 else 0" "" "1\n"
 
-    , testCase "C can take and return a String" $
+    , testCase "C can take and return a Bytes" $
         runsTo [C8.unlines
-            [ "l3_string *l3_host_Main_twice(const l3_string *s) {"
-            , "    l3_string *r = l3_new_string(2 * s->length);"
+            [ "l3_bytes *l3_host_Main_twice(const l3_bytes *s) {"
+            , "    l3_bytes *r = l3_new_bytes(2 * s->length);"
             , "    for (int64_t k = 0; k < r->length; k++) r->bytes[k] = s->bytes[k % s->length];"
             , "    return r;"
             , "}"
             ]]
-            "foreign twice : String -> String\nmain () = let u = putStrLn (twice (twice \"abc\")) in 0" "" "abcabcabcabc\n0\n"
+            "foreign twice : Bytes -> Bytes\nmain () = let u = putLine (twice (twice \"abc\")) in 0" "" "abcabcabcabc\n0\n"
 
     , testCase "C can replace one of Core's" $
-        runsTo ["void l3_host_Core_IO_putStrLn(const l3_string *s) { }"]
-            "main () = let u = putStrLn \"x\" in 0" "" "0\n"
+        runsTo ["void l3_host_Core_IO_putLine(const l3_bytes *s) { }"]
+            "main () = let u = putLine \"x\" in 0" "" "0\n"
 
     , testCase "each file can implement some" $
         runsTo [ "int64_t l3_host_Main_f(int64_t unit) { return 1; }", "int64_t l3_host_Main_g(int64_t unit) { return 2; }" ]
@@ -136,7 +160,7 @@ tests = testGroup "PortableHostInterface"
             , "#include <stdlib.h>"
             , "void l3_host_Main_half(int64_t n) { char *s = malloc(64); snprintf(s, 64, \"%.2f\", n / 2.0); printf(\"%s\\n\", s); free(s); }"
             ]]
-            "foreign half : Int ->IO ()\nmain () = let a = putStrLn \"a\" in let b = half 3 in let c = putStrLn \"c\" in let d = half 5 in 0"
+            "foreign half : Int ->IO ()\nmain () = let a = putLine \"a\" in let b = half 3 in let c = putLine \"c\" in let d = half 5 in 0"
             "" "a\n1.50\nc\n2.50\n0\n"
 
     , testCase "C's output isn't lost when a program fails" $
@@ -146,10 +170,10 @@ tests = testGroup "PortableHostInterface"
 
     , testCase "arguments past the registers go on the stack, as C's do" $
         runsTo ["int64_t l3_host_Main_f(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h,\n"
-                <> "                       const l3_string *s, int64_t t, int64_t k)\n"
+                <> "                       const l3_bytes *s, int64_t t, int64_t k)\n"
                 <> "{ return (((((((((a * 10 + b) * 10 + c) * 10 + d) * 10 + e) * 10 + f) * 10 + g) * 10 + h) * 10 + s->length) * 10 + t) * 10 + k; }"]
             (C8.unlines
-                [ "foreign f : (Int, Int, Int, Int, Int, Int, Int, Int, String, Bool, Int) -> Int"
+                [ "foreign f : (Int, Int, Int, Int, Int, Int, Int, Int, Bytes, Bool, Int) -> Int"
                 , "g x = f x 2 3 4 5 6 7 8 \"ab\" True 9"
                 , "main = g 1 - f 0 0 0 0 0 0 0 0 \"\" False 1"
                 ]) "" "12345678218\n"

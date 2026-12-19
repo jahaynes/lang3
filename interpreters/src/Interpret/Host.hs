@@ -6,7 +6,7 @@ module Interpret.Host ( hostEnv
 
 import CodeGen.PortableHostInterface (HostFunction (..), HostType (..))
 import Core.Module                   (TypeSig (..), unitConstructor)
-import Interpret.Common              (Env, Value (..), asBool, failWith, renderValue, vBool)
+import Interpret.Common              (ByteSequence (..), Env, Value (..), asBool, failWith, renderValue, vBool)
 import Interpret.Eval                (Eval (..))
 import TypeSystem.Types              (arity, renderName)
 
@@ -19,7 +19,7 @@ import qualified Data.Map.Lazy as M
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
-implementations :: (Ord s, IsString s, Semigroup s, Show s) => Map s ([Value s] -> Eval s (Value s))
+implementations :: (Ord s, IsString s, ByteSequence s, Show s) => Map s ([Value s] -> Eval s (Value s))
 implementations = M.fromList
     [ ("Core.Word.toWord", \case
           [VInt n] -> pure (VWord (fromIntegral n))
@@ -29,22 +29,28 @@ implementations = M.fromList
                     | otherwise                           -> failWith "Int overflow"
           args      -> failWith [i|bad arguments for toInt: #{unwords (map renderValue args)}|])
     , ("Core.Error.fail", \case
-          [VString s] -> Failed s
+          [VBytes s]  -> Failed s
           args        -> failWith [i|bad arguments for fail: #{unwords (map renderValue args)}|])
-    , ("Core.String.append", \case
-          [VString a, VString b] -> pure (VString (a <> b))
+    , ("Core.Bytes.append", \case
+          [VBytes a, VBytes b]   -> pure (VBytes (a <> b))
           args                   -> failWith [i|bad arguments for append: #{unwords (map renderValue args)}|])
-    , ("Core.IO.putStrLn", \case
-          [VString s] -> Output s (pure unit)
-          args        -> failWith [i|bad arguments for putStrLn: #{unwords (map renderValue args)}|])
+    , ("Core.Bytes.length", \case
+          [VBytes s] -> pure (VInt (byteLength s))
+          args       -> failWith [i|bad arguments for length: #{unwords (map renderValue args)}|])
+    , ("Core.Bytes.byteAt", \case
+          [VBytes s, VInt k] -> maybe (failWith "byteAt: index out of range") (pure . VWord) (byteAt s k)
+          args               -> failWith [i|bad arguments for byteAt: #{unwords (map renderValue args)}|])
+    , ("Core.IO.putLine", \case
+          [VBytes s]  -> Output s (pure unit)
+          args        -> failWith [i|bad arguments for putLine: #{unwords (map renderValue args)}|])
     , ("Core.IO.isEOF", const (AtEnd (pure . vBool)))
-    , ("Core.IO.readLine", const (Input (maybe (failWith "end of input") (pure . VString))))
+    , ("Core.IO.readLine", const (Input (maybe (failWith "end of input") (pure . VBytes))))
     ]
 
-hostEnv :: (Ord s, IsString s, Semigroup s, Show s) => [TypeSig s] -> Env s
+hostEnv :: (Ord s, IsString s, ByteSequence s, Show s) => [TypeSig s] -> Env s
 hostEnv foreigns = M.fromList [ (n, VFun (arity t) (hostCall n)) | TypeSig n _ t <- foreigns ]
 
--- | For the machines, whose values are Ints: a String is its index among the
+-- | For the machines, whose values are Ints: Bytes are their index among the
 -- strings so far, which a result can add to. There's no result for ().
 hostMachine :: IntMap ByteString -> HostFunction -> [Int] -> Eval ByteString (IntMap ByteString, Maybe Int)
 hostMachine strs f args = zipWithM value (hostParams f) args >>= hostCall (hostName f) >>= result
@@ -52,7 +58,7 @@ hostMachine strs f args = zipWithM value (hostParams f) args >>= hostCall (hostN
     value = \case
         HostBool   -> pure . vBool . (/= 0)
         HostInt    -> pure . VInt
-        HostString -> fmap VString . lookupString strs
+        HostBytes  -> fmap VBytes . lookupString strs
         HostUnit   -> const (pure unit)
         HostWord   -> pure . VWord . fromIntegral
 
@@ -60,14 +66,14 @@ hostMachine strs f args = zipWithM value (hostParams f) args >>= hostCall (hostN
         (HostBool,   VData _ _) -> (\b -> (strs, Just (fromEnum b))) <$> asBool v
         (HostInt,    VInt n)    -> pure (strs, Just n)
         (HostWord,   VWord n)   -> pure (strs, Just (fromIntegral n))
-        (HostString, VString s) -> let ix = IM.size strs in pure (IM.insert ix s strs, Just ix)
+        (HostBytes,  VBytes s) -> let ix = IM.size strs in pure (IM.insert ix s strs, Just ix)
         (HostUnit,   VData _ _) -> pure (strs, Nothing)
         _                       -> failWith [i|bad result from #{renderName (hostName f)}: #{renderValue v}|]
 
 lookupString :: IntMap ByteString -> Int -> Eval ByteString ByteString
 lookupString strs ix = maybe (failWith [i|no string #{ix}|]) pure (IM.lookup ix strs)
 
-hostCall :: (Ord s, IsString s, Semigroup s, Show s) => s -> [Value s] -> Eval s (Value s)
+hostCall :: (Ord s, IsString s, ByteSequence s, Show s) => s -> [Value s] -> Eval s (Value s)
 hostCall n args =
     case M.lookup n implementations of
         Nothing -> failWith [i|foreign function #{renderName n} has no implementation in the interpreters|]

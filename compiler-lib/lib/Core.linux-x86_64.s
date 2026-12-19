@@ -21,8 +21,8 @@ l3_host_Core_Word_toInt:
 l3_host_Core_Error_fail:
     jmp l3_fail
 
-.weak l3_host_Core_String_append
-l3_host_Core_String_append:
+.weak l3_host_Core_Bytes_append
+l3_host_Core_Bytes_append:
     mov r8, rsi
     mov r9, qword ptr [rdi]
     mov r10, qword ptr [rsi]
@@ -44,8 +44,24 @@ l3_host_Core_String_append:
     rep movsb
     ret
 
-.weak l3_host_Core_IO_putStrLn
-l3_host_Core_IO_putStrLn:
+.weak l3_host_Core_Bytes_length
+l3_host_Core_Bytes_length:
+    mov rax, qword ptr [rdi]
+    ret
+
+# The index is unsigned in the comparison, so a negative one is out of range.
+.weak l3_host_Core_Bytes_byteAt
+l3_host_Core_Bytes_byteAt:
+    cmp rsi, qword ptr [rdi]
+    jae 1f
+    movzx eax, byte ptr [rdi + rsi + 8]
+    ret
+1:
+    lea rdi, [rip + out_of_range]
+    jmp l3_fail
+
+.weak l3_host_Core_IO_putLine
+l3_host_Core_IO_putLine:
     mov rsi, rdi
     mov edi, 1
     jmp l3_write_line
@@ -58,7 +74,7 @@ l3_host_Core_IO_isEOF:
     movzx eax, al
     ret
 
-# The String is built at the top of the heap, as nothing else allocates while
+# The line is built at the top of the heap, as nothing else allocates while
 # it's read. A last line doesn't need a newline.
 .weak l3_host_Core_IO_readLine
 l3_host_Core_IO_readLine:
@@ -120,6 +136,11 @@ fill:
 end_of_input:
     .quad 12
     .ascii "end of input"
+
+.balign 8
+out_of_range:
+    .quad 26
+    .ascii "byteAt: index out of range"
 
 .bss
 .balign 8

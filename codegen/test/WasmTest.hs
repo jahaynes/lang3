@@ -33,36 +33,48 @@ tests = testGroup "WebAssembly"
         runsTo (C8.unlines
             [ "echo n = case getLine () of"
             , "    Nothing -> n"
-            , "    Just l -> let u = putStrLn l in echo (n + 1)"
+            , "    Just l -> let u = putLine l in echo (n + 1)"
             , "main () = echo 0"
             ]) "a\n\nb" "a\n\nb\n3\n"
 
-    , testCase "Strings are joined" $
+    , testCase "Bytes are joined" $
         runsTo (C8.unlines
-            [ "wrap : String -> String"
+            [ "wrap : Bytes -> Bytes"
             , "wrap s = \"<\" <> s <> empty <> \">\""
             , "main : () ->IO Int"
             , "main () = case getLine () of"
             , "    Nothing -> 0"
             , "    Just l ->"
-            , "        putStrLn (wrap l <> wrap \"\" <> wrap (wrap l))"
+            , "        putLine (wrap l <> wrap \"\" <> wrap (wrap l))"
             , "        main ()"
             ]) "\na\nseven77\n"
                "<><><<>>\n<a><><<a>>\n<seven77><><<seven77>>\n0\n"
 
-    , testCase "Strings compare by their bytes" $
+    , testCase "Bytes compare by their bytes" $
         runsTo (C8.unlines
             [ "bit b = if b then 1 else 0"
-            , "f : (String, String) -> Int"
+            , "f : (Bytes, Bytes) -> Int"
             , "f a b = bit (a == b) + 2 * bit (a < b) + 4 * bit (a <= b) + 8 * bit (a > b) + 16 * bit (a >= b) + 32 * bit (a /= b)"
             , "main = f \"abc\" \"abd\" + 100 * f \"ab\" \"a\" + 10000 * f \"x\" \"x\" + 1000000 * f \"\195\169\" \"a\""
             ]) "" "56215638\n"
+
+    , testCase "Bytes have a length, and a byte at each index" $
+        runsTo (C8.unlines
+            [ "import Core.Bytes (byteAt, length)"
+            , "total : (Bytes, Int) -> Word"
+            , "total s k = if k >= length s then 0w else byteAt s k + total s (k + 1)"
+            , "main = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
+            ]) "" "3461\n"
+
+    , testCase "an index out of range fails" $
+        run "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)" ""
+            >>= (@?= Right (ExitFailure 1, "", "byteAt: index out of range\n"))
 
     , testCase "readLine fails at the end of the input" $
         run "main () = let a = readLine () in 0" "" >>= (@?= Right (ExitFailure 1, "", "end of input\n"))
 
     , testCase "error prints its message to stderr and fails" $
-        run "main : () ->IO Int\nmain () =\n    putStrLn \"a\"\n    error \"boom\"" ""
+        run "main : () ->IO Int\nmain () =\n    putLine \"a\"\n    error \"boom\"" ""
             >>= (@?= Right (ExitFailure 1, "a\n", "boom\n"))
 
     , testCase "Word arithmetic and comparisons are unsigned" $
@@ -146,13 +158,18 @@ tests = testGroup "WebAssembly"
             ]) "" "30000002\n"
 
     , testCase "a program's foreign functions are given in JS" $
-        embedded "foreign greet : (String, Int) ->IO String\nforeign big : Word -> Bool\nmain () =\n    putStrLn (greet \"ab\" 3)\n    if big 18446744073709551615w then 1 else 0"
-            "{ Main: { greet: (s, n) => s.repeat(Number(n)) + '!', big: w => w > 2n ** 63n } }"
+        embedded "foreign greet : (Bytes, Int) ->IO Bytes\nforeign big : Word -> Bool\nmain () =\n    putLine (greet \"ab\" 3)\n    if big 18446744073709551615w then 1 else 0"
+            "{ Main: { greet: (s, n) => new TextDecoder().decode(s).repeat(Number(n)) + '!', big: w => w > 2n ** 63n } }"
             >>= (@?= Right "ababab!\n1\n")
 
+    , testCase "Bytes arrive as a Uint8Array, and one can be given back" $
+        embedded "foreign rev : Bytes -> Bytes\nmain () =\n    putLine (rev \"abc\")\n    0"
+            "{ Main: { rev: b => b instanceof Uint8Array ? b.reverse() : new Uint8Array() } }"
+            >>= (@?= Right "cba\n0\n")
+
     , testCase "and can replace Core's" $
-        embedded "main () =\n    putStrLn \"x\"\n    2"
-            "{ 'Core.IO': { putStrLn: s => console.log(`[${s}]`) } }"
+        embedded "main () =\n    putLine \"x\"\n    2"
+            "{ 'Core.IO': { putLine: s => console.log(`[${new TextDecoder().decode(s)}]`) } }"
             >>= (@?= Right "[x]\n2\n")
 
     , testCase "without one, it doesn't load" $
@@ -238,10 +255,10 @@ withLib src = builtFrom $ do
         , ""
         , "adder n = \\x. x + n"
         , ""
-        , "shout : String -> String"
+        , "shout : Bytes -> Bytes"
         , "shout s = s <> \"!\""
         , ""
-        , "size : String -> Int"
+        , "size : Bytes -> Int"
         , "size s = if s == \"hi!\" then 3 else 4"
         ]
 

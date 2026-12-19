@@ -43,7 +43,7 @@ instance TypeOf Term where
         Var t _     -> t
         LitInt _    -> litIntType
         LitWord _   -> litWordType
-        LitString _ -> litStringType
+        LitString _ -> litBytesType
 
 data Op = Plus | Minus | Times | Div
         | Equals | NotEquals | Lt | LtEq | Gt | GtEq

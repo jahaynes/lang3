@@ -90,7 +90,7 @@ tests = testGroup "CheckProgram"
             failsWith [] "foreign f : Int -> Int\nf x = x\nmain = 1" "duplicate definition of f"
 
         , testCase "can't be polymorphic" $
-            failsWith [] "foreign f : a -> Int\nmain = 1" "foreign function f must be a function from Bool, Int, Word, String and ()"
+            failsWith [] "foreign f : a -> Int\nmain = 1" "foreign function f must be a function from Bool, Int, Word, Bytes and ()"
 
         , testCase "can't be effect-polymorphic, over data, or a plain value" $ do
             failsWith [] "foreign f : Int ->e Int\nmain = 1"  "foreign function f must be"
@@ -255,11 +255,11 @@ ifaceOf mods name = do
 
 -- | Every module sees the prelude's instances.
 coreInstances :: [(ByteString, ByteString)]
-coreInstances = [ ("Eq", "Bool"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "String"), ("Eq", "Word")
+coreInstances = [ ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word")
                 , ("Functor", "Maybe")
-                , ("Monoid", "String")
-                , ("Ord", "Int"), ("Ord", "String"), ("Ord", "Word")
-                , ("Semigroup", "String") ]
+                , ("Monoid", "Bytes")
+                , ("Ord", "Bytes"), ("Ord", "Int"), ("Ord", "Word")
+                , ("Semigroup", "Bytes") ]
 
 -- | The methods of the generic ones.
 coreGenerics :: [ByteString]

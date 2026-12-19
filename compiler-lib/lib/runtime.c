@@ -22,7 +22,7 @@ _Noreturn void l3_halt(int64_t result)
     exit((int)result);
 }
 
-_Noreturn void l3_fail(const l3_string *message)
+_Noreturn void l3_fail(const l3_bytes *message)
 {
     fflush(stdout);
     fwrite(message->bytes, 1, (size_t)message->length, stderr);
@@ -32,23 +32,23 @@ _Noreturn void l3_fail(const l3_string *message)
 
 _Noreturn void l3_out_of_memory(void)
 {
-    static const l3_string message = { 13, "out of memory" };
+    static const l3_bytes message = { 13, "out of memory" };
     l3_fail(&message);
 }
 
 _Noreturn void l3_division_by_zero(void)
 {
-    static const l3_string message = { 16, "division by zero" };
+    static const l3_bytes message = { 16, "division by zero" };
     l3_fail(&message);
 }
 
 _Noreturn void l3_overflow(void)
 {
-    static const l3_string message = { 12, "Int overflow" };
+    static const l3_bytes message = { 12, "Int overflow" };
     l3_fail(&message);
 }
 
-int64_t l3_strcmp(const l3_string *a, const l3_string *b)
+int64_t l3_strcmp(const l3_bytes *a, const l3_bytes *b)
 {
     int64_t shorter = a->length < b->length ? a->length : b->length;
     int     order   = memcmp(a->bytes, b->bytes, (size_t)shorter);

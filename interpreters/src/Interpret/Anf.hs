@@ -16,7 +16,7 @@ import           Data.List               (intercalate)
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
-runAnf :: (Ord s, IsString s, Semigroup s, Show s) => [TypeSig s] -> NModule t s -> Eval s (Value s)
+runAnf :: (Ord s, IsString s, ByteSequence s, Show s) => [TypeSig s] -> NModule t s -> Eval s (Value s)
 runAnf foreigns (NModule fs) =
     case M.lookup startPoint (defined funs) of
         Nothing -> failWith "no start"
@@ -118,7 +118,7 @@ term funs env = \case
 
     LitInt n    -> pure (VInt n)
     LitWord n   -> pure (VWord n)
-    LitString s -> pure (VString s)
+    LitString s -> pure (VBytes s)
 
     Var _ v
         | Just x <- M.lookup v env -> pure x

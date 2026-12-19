@@ -27,7 +27,7 @@ tests = testGroup "Infer"
         typesTo [("it", "1")] [("it", "Int")]
 
     , testCase "string literal" $
-        typesTo [("it", "\"hi\"")] [("it", "String")]
+        typesTo [("it", "\"hi\"")] [("it", "Bytes")]
 
     , testCase "identity is polymorphic" $
         typesTo [("id", "\\x. x")] [("id", "a0 -> a0")]
@@ -235,7 +235,7 @@ tests = testGroup "Infer"
         compiles "main = let h x = x + x in toInt (h 1w)"
         rejectsWith "main = toInt (1w + 1)" "Word <-> Int"
         rejectsWith "g x y = x + y\nmain = toInt (g 1w 2w)" "Int <-> Word"
-        rejectsWith "main = toInt (\"a\" + \"b\")" "String"
+        rejectsWith "main = toInt (\"a\" + \"b\")" "Bytes"
         rejectsWith "f : a -> a\nf x = x + x\nmain = 1" "would have to be Int"
         rejectsWith "main = 1w" "main must have type Int"
 
@@ -272,7 +272,7 @@ tests = testGroup "Infer"
             contextIs (classC <> "f x = c 1 + x\nmain = 1") "Main.f" []
 
         , testCase "a constraint at a type with no instance is rejected" $
-            rejectsWith (classC <> "main = c \"s\"") "main needs C String for its use of c, but there is no such instance"
+            rejectsWith (classC <> "main = c \"s\"") "main needs C Bytes for its use of c, but there is no such instance"
 
         , testCase "a constraint on a type variable the type doesn't mention is ambiguous" $
             rejectsWith (classC <> "main = c Nil") "ambiguous constraint C a0 in main"
@@ -307,11 +307,11 @@ tests = testGroup "Infer"
                 "other is not a method of class C"
 
         , testCase "an instance is unique" $
-            rejectsWith (classC <> "instance C String\n    c s = 1\ninstance C String\n    c s = 2\nmain = 1")
-                "duplicate instance C String"
+            rejectsWith (classC <> "instance C Bytes\n    c s = 1\ninstance C Bytes\n    c s = 2\nmain = 1")
+                "duplicate instance C Bytes"
 
         , testCase "an instance method takes no more parameters than its type" $
-            rejectsWith (classC <> "instance C String\n    c s t = 1\nmain = 1") "arity mismatch"
+            rejectsWith (classC <> "instance C Bytes\n    c s t = 1\nmain = 1") "arity mismatch"
 
         , testCase "polymorphic recursion through instances is rejected" $
             rejectsWith (classC <> nested "        N x -> c (Cons (N (Cons x Nil)) Nil)")
@@ -366,7 +366,7 @@ tests = testGroup "Infer"
         , testCase "a method that does its function's effects is pure with a pure one" $ do
             let sized = functor <> "size xs = case xs of\n    Nil -> 0\n    Cons _ _ -> 1\n"
             compiles    (sized <> "f : List Int -> List Int\nf xs = fmap (\\x. x + 1) xs\nmain = 1")
-            rejectsWith (sized <> "f : List String -> List ()\nf xs = fmap putStrLn xs\nmain = 1") "effect IO"
+            rejectsWith (sized <> "f : List Bytes -> List ()\nf xs = fmap putLine xs\nmain = 1") "effect IO"
 
         , testCase "polymorphic recursion in a method's own type variables is rejected" $
             rejectsWith (functor <> "Nested a = Done | N a (Nested (List a))\ninstance Functor Nested\n    fmap g x = case x of\n        Done -> Done\n        N y rest -> N (g y) (fmap (\\ys. fmap g ys) rest)\nmain = 1")

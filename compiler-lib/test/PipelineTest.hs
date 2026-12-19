@@ -103,16 +103,16 @@ tests = testGroup "Pipeline"
                 "In <main>: f has a hole _ : Bool\n    b : Bool\nf has a hole _ : Int\n    b : Bool"
 
         , testCase "when it's called" $
-            rejectsWith "f : Int -> String\nf x = _ x True\nmain = 1" "In <main>: f has a hole _ : (Int, Bool) -> String\n    x : Int"
+            rejectsWith "f : Int -> Bytes\nf x = _ x True\nmain = 1" "In <main>: f has a hole _ : (Int, Bool) -> Bytes\n    x : Int"
 
         , testCase "with the effects it's allowed" $ do
             let each = list <> "each : (a ->e (), List a) ->e ()\neach f xs = ()\n"
-            rejectsWith (each <> "main () =\n    each _ (Cons \"a\" Nil)\n    0") "In <main>: main has a hole _ : String ->{IO} ()"
+            rejectsWith (each <> "main () =\n    each _ (Cons \"a\" Nil)\n    0") "In <main>: main has a hole _ : Bytes ->{IO} ()"
             rejectsWith (each <> "f : Int -> ()\nf n = each _ (Cons n Nil)\nmain = 1") "In <main>: f has a hole _ : Int -> ()\n    n : Int"
 
         , testCase "as main's result" $ do
             rejectsWith "main = _" "In <main>: main has a hole _ : Int"
-            rejectsWith "main () =\n    putStrLn \"a\"\n    _" "In <main>: main has a hole _ : Int"
+            rejectsWith "main () =\n    putLine \"a\"\n    _" "In <main>: main has a hole _ : Int"
 
         , testCase "in an instance" $
             rejectsWith "Box = Box Int\ninstance Eq Box\n    (==) a b = _\nmain = 1"

@@ -6,12 +6,14 @@
 // gives main's result, an Int, as a BigInt, or throws an L3Error with the
 // message a failing program gives. Foreign functions are given by module:
 //
-//     foreign greet : (String, Int) ->IO String      in Main
+//     foreign greet : (Bytes, Int) ->IO Bytes      in Main
 //
-//     await main({ Main: { greet: (name, n) => name.repeat(Number(n)) } })
+//     await main({ Main: { greet: (name, n) => new TextDecoder().decode(name).repeat(Number(n)) } })
 //
-// A String is a string, an Int or a Word is a BigInt, a Bool is a boolean,
-// and () is undefined. These replace Core's own, which are here.
+// Bytes are a Uint8Array of their own, and a function can give back a
+// Uint8Array or a string, which is given as its UTF-8. An Int or a Word is a
+// BigInt, a Bool is a boolean, and () is undefined. These replace Core's own,
+// which are here.
 
 export class L3Error extends Error {}
 
@@ -104,7 +106,7 @@ async function read(program) {
     return program
 }
 
-// The program's memory, where a String is its length, then its bytes.
+// The program's memory, where Bytes are their length, then the bytes.
 class Heap {
     bytes(p) {
         const at = Number(p)
@@ -127,14 +129,14 @@ class Heap {
 
 function marshalled(heap, f, impl) {
     const param = {
-        String: p => heap.text(p),
+        Bytes:  p => heap.bytes(p).slice(),
         Int:    n => n,
         Word:   n => BigInt.asUintN(64, n),
         Bool:   b => b !== 0n,
         Unit:   () => undefined,
     }
     const result = {
-        String: s => heap.string(encoder.encode(s)),
+        Bytes:  s => heap.string(typeof s === "string" ? encoder.encode(s) : s),
         Int:    n => inRange(BigInt(n), -(2n ** 63n), 2n ** 63n),
         Word:   n => inRange(BigInt(n), 0n, 2n ** 64n),
         Bool:   b => b ? 1n : 0n,
@@ -151,7 +153,7 @@ function marshalled(heap, f, impl) {
 function coreHost(heap) {
     return {
         "Core.IO": {
-            putStrLn: p => {
+            putLine: p => {
                 output.write(heap.bytes(p))
                 output.write(newline)
             },
@@ -162,13 +164,20 @@ function coreHost(heap) {
                 return heap.string(input.line())
             },
         },
-        "Core.String": {
+        "Core.Bytes": {
             append: (a, b) => {
                 const length = heap.bytes(a).length + heap.bytes(b).length
                 const joined = new Uint8Array(length)
                 joined.set(heap.bytes(a))
                 joined.set(heap.bytes(b), heap.bytes(a).length)
                 return heap.string(joined)
+            },
+            length: p => BigInt(heap.bytes(p).length),
+            byteAt: (p, k) => {
+                const bytes = heap.bytes(p)
+                if (k < 0n || k >= BigInt(bytes.length))
+                    throw new L3Error("byteAt: index out of range")
+                return BigInt(bytes[Number(k)])
             },
         },
         "Core.Word": {

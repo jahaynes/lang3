@@ -32,7 +32,7 @@ tests = testGroup "Link"
         failsWith [[main_ (call "A.g")]] "A.g, used by Main.main, is not defined"
 
     , testCase "but not to a foreign function, which the host defines" $
-        linksTo [[main_ (call "Core.putStrLn")]] ["Main.main"]
+        linksTo [[main_ (call "Core.putLine")]] ["Main.main"]
 
     , testCase "a closure over one is" $
         failsWith [[main_ (CExpr (CMkClo () M.empty "Main.main$0"))]] "Main.main$0, used by Main.main, is not defined"
@@ -81,13 +81,13 @@ call f = CExpr (CApp () (ATerm (Var () f)) [])
 
 linksTo :: [[F]] -> [ByteString] -> Assertion
 linksTo ms expected =
-    case link (S.singleton "Core.putStrLn") (map NModule ms) of
+    case link (S.singleton "Core.putLine") (map NModule ms) of
         Left err            -> assertFailure (show err)
         Right (NModule fs)  -> [ n | NFun n _ _ _ _ <- fs ] @?= expected
 
 failsWith :: [[F]] -> ByteString -> Assertion
 failsWith ms needle =
-    case link (S.singleton "Core.putStrLn") (map NModule ms) of
+    case link (S.singleton "Core.putLine") (map NModule ms) of
         Left err | needle `BS.isInfixOf` err -> pure ()
                  | otherwise -> assertFailure [i|error #{show err} doesn't mention #{show needle}|]
         Right _ -> assertFailure "expected an error"

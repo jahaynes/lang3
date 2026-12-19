@@ -181,8 +181,8 @@ tests = testGroup "Parse.Module"
             Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
     , testCase "a foreign function has only a type" $
-        parsed "foreign put : String ->IO ()\nf = 1" $ \pm -> do
-            getForeigns pm @?= [TypeSig "put" [] (TyArr [TyCon "String"] (Effect (S.singleton "IO") mempty) (TyCon "Core.()"))]
+        parsed "foreign put : Bytes ->IO ()\nf = 1" $ \pm -> do
+            getForeigns pm @?= [TypeSig "put" [] (TyArr [TyCon "Bytes"] (Effect (S.singleton "IO") mempty) (TyCon "Core.()"))]
             getTypeSigs pm @?= []
             getFunDefns pm @?= [Fun "f" (int 1)]
 
@@ -212,18 +212,18 @@ tests = testGroup "Parse.Module"
             [TypeSig "f" [] (tyArr [TyVar "a"] (tyArr [TyVar "b"] (TyVar "c")))]
 
     , testCase "a signature's context" $
-        typeSigsAre "f : Show a => a -> String"
-            [TypeSig "f" [Pred "Show" (TyVar "a")] (tyArr [TyVar "a"] (TyCon "String"))]
+        typeSigsAre "f : Show a => a -> Bytes"
+            [TypeSig "f" [Pred "Show" (TyVar "a")] (tyArr [TyVar "a"] (TyCon "Bytes"))]
 
     , testCase "a signature's context of several constraints" $
         typeSigsAre "f : (Show a, Eq b) => a -> b"
             [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (tyArr [TyVar "a"] (TyVar "b"))]
 
     , testCase "a class, its methods' types ending at the next method" $
-        parsed "class Show a\n    show : a -> String\n    showList : List a -> String\nmain = 1" $ \pm -> do
+        parsed "class Show a\n    show : a -> Bytes\n    showList : List a -> Bytes\nmain = 1" $ \pm -> do
             getClasses pm @?=
-                [ClassDefn [] "Show" "a" [ ("show", tyArr [TyVar "a"] (TyCon "String"))
-                                      , ("showList", tyArr [TyApp (TyCon "List") (TyVar "a")] (TyCon "String")) ]]
+                [ClassDefn [] "Show" "a" [ ("show", tyArr [TyVar "a"] (TyCon "Bytes"))
+                                      , ("showList", tyArr [TyApp (TyCon "List") (TyVar "a")] (TyCon "Bytes")) ]]
             getFunDefns pm @?= [Fun "main" (int 1)]
 
     , testCase "a class's superclass" $

@@ -624,7 +624,7 @@ signedness a b = if any isWord [a, b] then Unsigned else Signed
 isString :: Atom Ty Name -> Bool
 isString = \case
     ATerm (LitString _) -> True
-    ATerm (Var t _)     -> t == MTyCon "String"
+    ATerm (Var t _)     -> t == MTyCon "Bytes"
     _                   -> False
 
 intern :: ByteString -> Compile Int

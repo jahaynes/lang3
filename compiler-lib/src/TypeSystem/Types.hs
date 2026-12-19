@@ -21,7 +21,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , tyArr
                         , typeBool
                         , typeInt
-                        , typeString
+                        , typeBytes
                         , typeUnit
                         , typeWord
                         ) where
@@ -203,19 +203,19 @@ data DCon s =
     DCon !s ![Type s]
         deriving (Eq, Show)
 
-typeBool, typeInt, typeString, typeUnit, typeWord :: IsString s => Type s
+typeBool, typeInt, typeBytes, typeUnit, typeWord :: IsString s => Type s
 typeBool   = TyCon "Bool"
 typeInt    = TyCon "Int"
-typeString = TyCon "String"
+typeBytes = TyCon "Bytes"
 typeUnit   = TyCon "()"
 typeWord   = TyCon "Word"
 
 instance IsString s => LitTypes (Type s) where
     litIntType    = typeInt
     litWordType   = typeWord
-    litStringType = typeString
+    litBytesType = typeBytes
 
 instance IsString s => LitTypes (MType s) where
     litIntType    = MTyCon "Int"
     litWordType   = MTyCon "Word"
-    litStringType = MTyCon "String"
+    litBytesType = MTyCon "Bytes"

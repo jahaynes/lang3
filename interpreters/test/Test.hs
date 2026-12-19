@@ -252,19 +252,19 @@ main = defaultMain $ testGroup "interpreters"
         [ testCase "print in order" $
             prints (C8.unlines
                 [ "main () ="
-                , "    putStrLn \"one\""
+                , "    putLine \"one\""
                 , "    let say s ="
-                , "        putStrLn s"
-                , "        putStrLn \"again\""
+                , "        putLine s"
+                , "        putLine \"again\""
                 , "        7"
                 , "    let _ = say \"two\""
                 , "    let n = say \"three\""
                 , "    if n == 7"
                 , "        then"
-                , "            putStrLn \"seven\""
-                , "            putStrLn \"still seven\""
-                , "        else putStrLn \"no\""
-                , "    putStrLn \"end\""
+                , "            putLine \"seven\""
+                , "            putLine \"still seven\""
+                , "        else putLine \"no\""
+                , "    putLine \"end\""
                 , "    -1"
                 ]) ["one", "two", "again", "three", "again", "seven", "still seven", "end"] "-1"
 
@@ -272,23 +272,23 @@ main = defaultMain $ testGroup "interpreters"
             rejected "f x = x\nmain () =\n    f 1\n    0"
         ]
 
-    , testGroup "putStrLn"
+    , testGroup "putLine"
 
         [ testCase "prints, in order" $
-            prints "main () = case putStrLn \"one\" of\n  () -> case putStrLn \"two\" of\n    () -> 3" ["one", "two"] "3"
+            prints "main () = case putLine \"one\" of\n  () -> case putLine \"two\" of\n    () -> 3" ["one", "two"] "3"
 
         , testCase "from a main that's a value" $
-            prints "main = let u = putStrLn \"hi\" in 0" ["hi"] "0"
+            prints "main = let u = putLine \"hi\" in 0" ["hi"] "0"
 
         , testCase "through a signed function, with values live across it" $
             prints (C8.unlines
-                [ "log : (String, Int) ->IO Int"
-                , "log s n = let u = putStrLn s in n"
+                [ "log : (Bytes, Int) ->IO Int"
+                , "log s n = let u = putLine s in n"
                 , "main () = log \"a\" 1 + 10 * log \"b\" 2 + 100 * log \"\" 3"
                 ]) ["a", "b", ""] "321"
 
         , testCase "only in the branch taken" $
-            prints "main () = let u = if 1 < 2 then putStrLn \"yes\" else putStrLn \"no\" in 0" ["yes"] "0"
+            prints "main () = let u = if 1 < 2 then putLine \"yes\" else putLine \"no\" in 0" ["yes"] "0"
 
         , testCase "passed to a function" $
             prints (C8.unlines
@@ -298,35 +298,35 @@ main = defaultMain $ testGroup "interpreters"
                 , "    Nil -> ()"
                 , "    Cons y ys -> case f y of"
                 , "        () -> each f ys"
-                , "main () = case each putStrLn (Cons \"x\" (Cons \"y\" Nil)) of"
+                , "main () = case each putLine (Cons \"x\" (Cons \"y\" Nil)) of"
                 , "    () -> 0"
                 ]) ["x", "y"] "0"
 
         , testCase "bound to another name" $
-            prints "say = putStrLn\nmain () = let u = say \"hi\" in 0" ["hi"] "0"
+            prints "say = putLine\nmain () = let u = say \"hi\" in 0" ["hi"] "0"
 
         , testCase "in a loop" $
-            prints "loop n = if n == 0 then 0 else let u = putStrLn \"again\" in loop (n - 1)\nmain () = loop 1000"
+            prints "loop n = if n == 0 then 0 else let u = putLine \"again\" in loop (n - 1)\nmain () = loop 1000"
                 (replicate 1000 "again") "0"
 
         , testCase "can be shadowed, and used qualified" $
-            prints "putStrLn s = Core.putStrLn \"mine\"\nmain () = let u = putStrLn \"x\" in 0" ["mine"] "0"
+            prints "putLine s = Core.putLine \"mine\"\nmain () = let u = putLine \"x\" in 0" ["mine"] "0"
 
         , testCase "from a pure function is rejected" $
-            rejected "f : Int -> Int\nf n = let u = putStrLn \"x\" in n\nmain = f 1"
+            rejected "f : Int -> Int\nf n = let u = putLine \"x\" in n\nmain = f 1"
 
         , testCase "of an Int is rejected" $
-            rejected "main () = let u = putStrLn 1 in 0"
+            rejected "main () = let u = putLine 1 in 0"
         ]
 
     , testGroup "input"
 
         [ testCase "readLine gives each line in turn" $
             given ["one", "two"]
-                "main () = let a = readLine () in let b = readLine () in let u = putStrLn b in let v = putStrLn a in 0"
+                "main () = let a = readLine () in let b = readLine () in let u = putLine b in let v = putLine a in 0"
                 ["two", "one"] "0"
 
-        , testCase "readLine gives a String like any other" $
+        , testCase "readLine gives a Bytes like any other" $
             given ["yes"] "main () = let a = readLine () in if a == \"yes\" && a < \"z\" then 1 else 0" [] "1"
 
         , testCase "readLine fails at the end" $
@@ -346,7 +346,7 @@ main = defaultMain $ testGroup "interpreters"
             given ["a", "", "b"] (C8.unlines
                 [ "echo n = case getLine () of"
                 , "    Nothing -> n"
-                , "    Just l -> let u = putStrLn l in echo (n + 1)"
+                , "    Just l -> let u = putLine l in echo (n + 1)"
                 , "main () = echo 0"
                 ]) ["a", "", "b"] "3"
 
@@ -354,10 +354,10 @@ main = defaultMain $ testGroup "interpreters"
             runsTo "main () = case getLine () of\n    Nothing -> 1\n    Just l -> 0" "1"
 
         , testCase "passed to a function" $
-            given ["x"] "run : (() ->e a) ->e a\nrun f = f ()\nmain () = let u = putStrLn (run readLine) in 0" ["x"] "0"
+            given ["x"] "run : (() ->e a) ->e a\nrun f = f ()\nmain () = let u = putLine (run readLine) in 0" ["x"] "0"
 
         , testCase "from a pure function is rejected" $
-            rejected "f : Int -> String\nf n = readLine ()\nmain = 1"
+            rejected "f : Int -> Bytes\nf n = readLine ()\nmain = 1"
         ]
 
     , testGroup "foreign functions"
@@ -369,7 +369,7 @@ main = defaultMain $ testGroup "interpreters"
                 Right core -> [ f | TypeSig f _ _ <- foldMap (getForeigns . lmModule) core, f `M.notMember` host ] @?= []
 
         , testCase "can be declared, without an implementation, if they aren't called" $
-            runsTo "foreign beep : (Int, String, ()) ->IO ()\nmain = 3" "3"
+            runsTo "foreign beep : (Int, Bytes, ()) ->IO ()\nmain = 3" "3"
 
         , testCase "fail when called without one" $
             failsCalling "Main.beep" "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0"
@@ -406,13 +406,13 @@ main = defaultMain $ testGroup "interpreters"
             runsTo "main = if 1 == 1 then 5 else undefined" "5"
 
         , testCase "don't fail in a function not called" $
-            runsTo "f : Int -> String\nf = undefined\ng x = error \"g\"\nmain = 5" "5"
+            runsTo "f : Int -> Bytes\nf = undefined\ng x = error \"g\"\nmain = 5" "5"
 
         , testCase "don't fail in a top-level value not used" $
             runsTo "x : Int\nx = error \"x\"\nmain = 5" "5"
 
         , testCase "in IO, after output" $
-            failsWith "boom" "main : () ->IO Int\nmain () =\n    putStrLn \"a\"\n    error \"boom\""
+            failsWith "boom" "main : () ->IO Int\nmain () =\n    putLine \"a\"\n    error \"boom\""
 
         , testCase "can be a program's own names" $
             runsTo "error x = x + 1\nundefined = 2\nfail x = x\nmain = fail (error undefined)" "3"
@@ -526,7 +526,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "twice g x = fmap g (fmap g x)"
                 , "main : () ->IO Int"
                 , "main () ="
-                , "    let _ = fmap putStrLn (Cons \"a\" (Cons \"b\" Nil))"
+                , "    let _ = fmap putLine (Cons \"a\" (Cons \"b\" Nil))"
                 , "    sum (twice (\\x. x * 2) (Cons 1 (Cons 2 Nil)))"
                 , "        + 100 * get 0 (twice (\\x. x + 1) (Just 1))"
                 , "        + 1000 * right (fmap (\\b. if b then 4 else 5) (Right True))"
@@ -567,7 +567,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "main = S.size (Cons (Box 1) Nil) + S.tag 1 2"
                 ]) "1002"
 
-        , testCase "comparisons on Ints and Strings" $
+        , testCase "comparisons on Ints and Bytes" $
             runsTo "main = if \"a\" < \"b\" && \"b\" >= \"b\" && 2 > 1 && 1 <= 1 && (1 >= 2) == False then 1 else 0" "1"
 
         , testCase "cases between constants, and between two-constant types" $
@@ -623,8 +623,48 @@ main = defaultMain $ testGroup "interpreters"
                 , "main = code (compare 1 2) + 10 * code (compare 2 2) + 100 * code (compare \"b\" \"a\") + 1000 * max 3 7 + 10000 * min 3 7"
                 ]) "37321"
 
-        , testCase "joining Strings" $
+        , testCase "joining Bytes" $
             runsTo "main = if \"ab\" <> \"\" <> \"c\" <> empty == \"abc\" then 1 else 0" "1"
+
+        , testCase "Bytes have a length, and a byte at each index" $ do
+            runsTo (C8.unlines
+                [ "import Core.Bytes (byteAt, length)"
+                , "total : (Bytes, Int) -> Word"
+                , "total s k = if k >= length s then 0w else byteAt s k + total s (k + 1)"
+                , "main = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
+                ]) "3461"
+            failsWith "byteAt: index out of range" "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)"
+
+        , testCase "String.UTF8 takes only valid UTF-8" $
+            runsTo (C8.unlines
+                [ "import String.UTF8"
+                , "valid : Bytes -> Int"
+                , "valid s = case fromBytes s of"
+                , "    Just u -> if toBytes u == s then 1 else 100"
+                , "    Nothing -> 0"
+                , "main = valid \"\" + valid \"a\\r\\n\" + valid \"\195\169\226\152\131\240\159\142\181\" + valid \"\244\143\191\191\""
+                , "    + 10 * (valid \"\192\175\" + valid \"\237\160\128\" + valid \"\226\152\" + valid \"\128\" + valid \"\244\144\128\128\" + valid \"\240\143\191\191\" + valid \"\255\")"
+                ]) "4"
+
+        , testCase "a Utf8String is made only by checking" $
+            loadSource [] "import String.UTF8\nmain = case Utf8String \"x\" of\n    _ -> 0"
+                >>= (@?= Left "In <main>: Not in scope: constructor Utf8String") . fmap (const ())
+
+        , testCase "String.UTF8.IO prints Bytes, and Utf8Strings" $
+            prints (C8.unlines
+                [ "import String.UTF8.IO"
+                , "main : () ->IO Int"
+                , "main () ="
+                , "    putStrLn \"h\195\169\""
+                , "    case fromBytes \"\226\152\131\" of"
+                , "        Just u -> putUtf8Ln (u <> u <> empty)"
+                , "        Nothing -> putStrLn \"no\""
+                , "    0"
+                ]) ["h\195\169", "\226\152\131\226\152\131"] "0"
+
+        , testCase "getUtf8Line checks what it reads" $ do
+            given ["\195\169", ""] "import String.UTF8.IO\nmain () = case getUtf8Line () of\n    Just u -> case getUtf8Line () of\n        Just v -> 2\n        Nothing -> 1\n    Nothing -> 0" [] "2"
+            given [] "import String.UTF8.IO\nmain () = case getUtf8Line () of\n    Just u -> 1\n    Nothing -> 0" [] "0"
 
         , testCase "lists" $
             runsTo (C8.unlines
@@ -643,9 +683,9 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "map and filter call in order" $
             given [] (C8.unlines
                 [ "import Collections.List"
-                , "say : String ->IO String"
+                , "say : Bytes ->IO Bytes"
                 , "say s ="
-                , "    putStrLn s"
+                , "    putLine s"
                 , "    s <> \"!\""
                 , "main : () ->IO Int"
                 , "main () = length (map say (map say (Cons \"a\" (Cons \"b\" Nil))))"
@@ -655,10 +695,10 @@ main = defaultMain $ testGroup "interpreters"
             given ["x"] (C8.unlines
                 [ "import Collections.List"
                 , "import Collections.Map qualified as M"
-                , "shout : Functor f => f String -> f String"
+                , "shout : Functor f => f Bytes -> f Bytes"
                 , "shout xs = map (\\s. s <> \"!\") xs"
-                , "say : Iterable f => f String ->IO ()"
-                , "say xs = iter putStrLn xs"
+                , "say : Iterable f => f Bytes ->IO ()"
+                , "say xs = iter putLine xs"
                 , "main : () ->IO Int"
                 , "main () ="
                 , "    say (shout (Cons \"a\" (Cons \"b\" Nil)))"

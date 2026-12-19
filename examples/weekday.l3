@@ -1,3 +1,5 @@
+import String.UTF8.IO
+
 Day = Saturday | Sunday | Monday | Tuesday | Wednesday | Thursday | Friday
 
 mod : (Int, Int) -> Int
@@ -22,7 +24,7 @@ toDay n = case n of
     5 -> Thursday
     _ -> Friday
 
-name : Day -> String
+name : Day -> Bytes
 name day = case day of
     Saturday  -> "Saturday"
     Sunday    -> "Sunday"

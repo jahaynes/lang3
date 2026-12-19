@@ -190,7 +190,7 @@ distinct = go S.empty
 runtimeMessages :: [ByteString]
 runtimeMessages = ["Int overflow", "division by zero"]
 
--- | A String as the heap has it: its length, then its bytes.
+-- | Bytes as the heap has them: their length, then the bytes.
 string :: ByteString -> ByteString
 string s = int64 (B.length s) <> s
 
@@ -210,7 +210,7 @@ int64 = BL.toStrict . toLazyByteString . int64LE . fromIntegral
 hostType :: HostFunction -> FuncType
 hostType f = FuncType (length (hostParams f)) (if hostResult f == HostUnit then 0 else 1)
 
--- | Core.IO.putStrLn is putStrLn, from the module Core.IO.
+-- | Core.IO.putLine is putLine, from the module Core.IO.
 splitName :: ByteString -> (ByteString, ByteString)
 splitName n = case C8.elemIndexEnd '.' n of
     Just ix -> (B.take ix n, B.drop (ix + 1) n)
@@ -226,7 +226,7 @@ hostSignatures hosts = "[" <> B.intercalate "," (map one hosts) <> "]"
     ty = str . \case
         HostBool   -> "Bool"
         HostInt    -> "Int"
-        HostString -> "String"
+        HostBytes  -> "Bytes"
         HostUnit   -> "Unit"
         HostWord   -> "Word"
     str s = "\"" <> C8.concatMap (\c -> if c `elem` ("\"\\" :: String) then C8.pack ['\\', c] else C8.singleton c) s <> "\""

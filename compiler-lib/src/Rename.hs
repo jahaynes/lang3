@@ -45,7 +45,7 @@ canonicalExports :: Namespace -> Exports -> Set ByteString
 canonicalExports ns ex = S.fromList [ qualifyIn ns m x | (x, m) <- M.toList (inNamespace ns ex) ]
 
 primitiveTypes :: [ByteString]
-primitiveTypes = ["Int", "String", "Word"]
+primitiveTypes = ["Int", "Bytes", "Word"]
 
 exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =

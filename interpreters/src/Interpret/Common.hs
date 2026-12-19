@@ -1,4 +1,5 @@
-module Interpret.Common ( Env
+module Interpret.Common ( ByteSequence (..)
+                        , Env
                         , Eval
                         , Value (..)
                         , applyExact
@@ -20,6 +21,8 @@ import Interpret.Eval       (Eval (..))
 import Pretty.Common        (parensIf)
 import TypeSystem.Types     (renderName)
 
+import           Data.ByteString         (ByteString)
+import qualified Data.ByteString as B
 import           Data.Map.Lazy           (Map)
 import qualified Data.Map.Lazy as M
 import           Data.String             (IsString (..))
@@ -27,10 +30,19 @@ import           Data.String.Interpolate (i)
 
 type Env s = Map s (Value s)
 
+-- | What a Bytes value is held as.
+class Semigroup s => ByteSequence s where
+    byteLength :: s -> Int
+    byteAt     :: s -> Int -> Maybe Word
+
+instance ByteSequence ByteString where
+    byteLength = B.length
+    byteAt s k = fromIntegral <$> B.indexMaybe s k
+
 data Value s
     = VInt !Int
     | VWord !Word
-    | VString !s
+    | VBytes !s
     | VData !s [Value s]
     | VFun !Int ([Value s] -> Eval s (Value s))
 
@@ -42,7 +54,7 @@ renderValue = go False
     where
     go p (VInt n)        = parensIf (p && n < 0) (show n)
     go _ (VWord n)       = show n <> "w"
-    go _ (VString s)     = show s
+    go _ (VBytes s)      = show s
     go _ (VData c [])    = renderName c
     go p (VData c xs)    = parensIf p (unwords (renderName c : map (go True) xs))
     go _ (VFun n _)      = [i|<function/#{n}>|]
@@ -108,7 +120,7 @@ evalOp op a b =
     cmp = case (a, b) of
         (VInt x,    VInt y)    -> pure (compare x y)
         (VWord x,   VWord y)   -> pure (compare x y)
-        (VString x, VString y) -> pure (compare x y)
+        (VBytes x,  VBytes y)  -> pure (compare x y)
         _                      -> bad
 
     bad = failWith [i|bad operands for #{show op}: #{renderValue a}, #{renderValue b}|]
@@ -118,7 +130,7 @@ valueEq a b =
     case (a, b) of
         (VInt x,    VInt y)    -> pure (x == y)
         (VWord x,   VWord y)   -> pure (x == y)
-        (VString x, VString y) -> pure (x == y)
+        (VBytes x,  VBytes y)  -> pure (x == y)
         (VData c xs, VData d ys)
             | c /= d || length xs /= length ys -> pure False
             | otherwise -> and <$> sequence (zipWith valueEq xs ys)
