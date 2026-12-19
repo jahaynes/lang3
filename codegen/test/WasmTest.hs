@@ -243,7 +243,7 @@ withLib src = builtFrom $ do
                   name               -> fromDisk [lib] name) src
     where
     padSrc = C8.unlines
-        [ "export pad padded"
+        [ "export (pad, padded)"
         , ""
         , "pad = \"something that moves what loads after it\""
         , ""
@@ -256,7 +256,7 @@ withLib src = builtFrom $ do
         ]
 
     libSrc = C8.unlines
-        [ "export twice inc greeting four adder shout size"
+        [ "export (twice, inc, greeting, four, adder, shout, size)"
         , ""
         , "twice : (a -> a, a) -> a"
         , "twice f x = f (f x)"

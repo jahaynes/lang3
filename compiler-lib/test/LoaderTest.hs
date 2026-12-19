@@ -138,7 +138,7 @@ tests = testGroup "Loader"
                 "Ambiguous constructor Just: it could be A.Just or B.Just"
 
         , testCase "an import that doesn't export its definition leaves the prelude's" $
-            mainIs [("A", "export f\nf = 1\nnot x = x")] "import A\nmain = not True"
+            mainIs [("A", "export (f)\nf = 1\nnot x = x")] "import A\nmain = not True"
                 (App () (var "Core.Bool.not") [DataCon () "True" []])
 
         , testCase "only direct imports are in scope" $
@@ -149,7 +149,7 @@ tests = testGroup "Loader"
             failsWith [("A", "a = nope")] "import A\nmain = a" "In A: Not in scope: function nope"
 
         , testCase "a symbol is imported, exported and qualified like any function" $ do
-            let a = ("A", "export (<+>)\n(<+>) x y = x\n(%) x y = y")
+            let a = ("A", "export ((<+>))\n(<+>) x y = x\n(%) x y = y")
             mainIs [a] "import A\nmain = 1 <+> 2"                 (called "A.<+>")
             mainIs [a] "import A ((<+>))\nmain = 1 <+> 2"         (called "A.<+>")
             mainIs [a] "import qualified A as M\nmain = 1 M.<+> 2" (called "A.<+>")
@@ -222,78 +222,93 @@ tests = testGroup "Loader"
     , testGroup "exports"
 
         [ testCase "export lines parse after the imports" $
-            headerIs "import A\nexport f Maybe(..)\nexport Set\n  g\nf = 1"
+            headerIs "import A\nexport (f, Maybe(..))\nexport (Set,\n  g)\nf = 1"
                 (Header [wholeModule (ModuleName ["A"])]
                         (Just [ExportFun "f", ExportTypeAll "Maybe", ExportType "Set", ExportFun "g"]))
 
-        , testCase "() exports the type and its constructor, and isn't taken for a T(..)" $
-            headerIs "export () T () U(..) f\nf = 1"
-                (Header [] (Just [ExportTypeAll "()", ExportType "T", ExportTypeAll "()", ExportTypeAll "U", ExportFun "f"]))
+        , testCase "() exports the type and its constructor" $
+            headerIs "export ((), T, U(..), f)\nf = 1"
+                (Header [] (Just [ExportTypeAll "()", ExportType "T", ExportTypeAll "U", ExportFun "f"]))
 
-        , testCase "T(A, B) exports the type and the members named, and T (+) is two exports" $
-            headerIs "export T(A, B) U ((+), f) V (+)\nf = 1"
-                (Header [] (Just [ExportTypeWith "T" ["A", "B"], ExportTypeWith "U" ["+", "f"], ExportType "V", ExportFun "+"]))
+        , testCase "T(A, B) exports the type and the members named" $
+            headerIs "export (T(A, B), U((+), f), (+))\nf = 1"
+                (Header [] (Just [ExportTypeWith "T" ["A", "B"], ExportTypeWith "U" ["+", "f"], ExportFun "+"]))
+
+        , testCase "an export list is in parentheses, separated by commas" $
+            case runModuleWithHeader "export f g\nf = 1\ng = 1" of
+                Left _  -> pure ()
+                Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
         , testCase "no export line exports everything" $
             headerIs "f = 1" (Header [] Nothing)
 
-        , testCase "an empty export line exports nothing" $
-            headerIs "export\nf = 1" (Header [] (Just []))
+        , testCase "an empty export list exports nothing" $
+            headerIs "export ()\nf = 1" (Header [] (Just []))
 
         , testCase "export must come before definitions" $
-            case runModuleWithHeader "f = 1\nexport f" of
+            case runModuleWithHeader "f = 1\nexport (f)" of
                 Left _  -> pure ()
                 Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
         , testCase "exported names can't be qualified" $
-            case runModuleWithHeader "export A.f\nf = 1" of
+            case runModuleWithHeader "export (A.f)\nf = 1" of
                 Left _  -> pure ()
                 Right r -> assertFailure [i|expected a parse error, got #{r}|]
 
         , testCase "an unexported function is not in scope for importers" $
-            failsWith [("A", "export f\nf = g\ng = 1")] "import A\nmain = g"
+            failsWith [("A", "export (f)\nf = g\ng = 1")] "import A\nmain = g"
                 "Not in scope: function g"
 
         , testCase "nor can it be named qualified" $
-            failsWith [("A", "export f\nf = g\ng = 1")] "import A\nmain = A.g"
+            failsWith [("A", "export (f)\nf = g\ng = 1")] "import A\nmain = A.g"
                 "A does not export function g"
 
         , testCase "an unexported function is still linked, under its qualified name" $
-            loadsFuns [("A", "export f\nf = g\ng = 1")] "import A\nmain = f"
+            loadsFuns [("A", "export (f)\nf = g\ng = 1")] "import A\nmain = f"
                 ["A.f", "A.g", "Main.main"]
 
         , testCase "the module itself sees all its names, qualified or not" $
-            loadsFuns [("A", "export f\nf = A.g + g\ng = 1")] "import A\nmain = f"
+            loadsFuns [("A", "export (f)\nf = A.g + g\ng = 1")] "import A\nmain = f"
                 ["A.f", "A.g", "Main.main"]
 
         , testCase "a hidden name doesn't clash with the importer's" $
-            mainIs [("A", "export f\nf = 1\ng = 2"), ("B", "g = 3")] "import A\nimport B\nmain = g"
+            mainIs [("A", "export (f)\nf = 1\ng = 2"), ("B", "g = 3")] "import A\nimport B\nmain = g"
                 (var "B.g")
 
         , testCase "T(..) exports the type and its constructors" $
-            loadsFuns [("A", "export Option(..)\nOption a = None | Some a")]
+            loadsFuns [("A", "export (Option(..))\nOption a = None | Some a")]
                 "import A\nf : Option Int -> Int\nf m = 1\nmain = f (Some 1)" ["Main.f", "Main.main"]
 
         , testCase "T exports the type but not its constructors" $ do
-            loadsFuns [("A", "export Box box\nBox = Box Int\nbox = Box 1")]
+            loadsFuns [("A", "export (Box, box)\nBox = MkBox Int\nbox = MkBox 1")]
                 "import A\nf : Box -> Int\nf b = 1\nmain = f box" ["A.box", "Main.f", "Main.main"]
-            failsWith [("A", "export Box box\nBox = Box Int\nbox = Box 1")]
-                "import A\nmain = Box 1" "Not in scope: constructor Box"
+            failsWith [("A", "export (Box, box)\nBox = MkBox Int\nbox = MkBox 1")]
+                "import A\nmain = MkBox 1" "Not in scope: constructor MkBox"
 
         , testCase "exporting a function that isn't defined" $
-            failsWith [("A", "export f\ng = 1")] "import A\nmain = 1"
+            failsWith [("A", "export (f)\ng = 1")] "import A\nmain = 1"
                 "In A: Exported function f is not defined"
 
         , testCase "exporting a type that isn't defined" $
-            failsWith [("A", "export T(..)\ng = 1")] "import A\nmain = 1"
+            failsWith [("A", "export (T(..))\ng = 1")] "import A\nmain = 1"
                 "In A: Exported type T is not defined"
 
-        , testCase "a type can't be exported by naming a constructor" $
-            failsWith [("A", "export C\nT = C")] "import A\nmain = 1"
-                "In A: Exported type C is not defined"
+        , testCase "a constructor can be exported by naming it" $ do
+            mainIs [("A", "export (Some)\nOption a = None | Some a")] "import A\nmain = Some 1" (DataCon () "A.Some" [int 1])
+            failsWith [("A", "export (Some)\nOption a = None | Some a")] "import A\nmain = None" "Not in scope: constructor None"
+
+        , testCase "a name that's both a type and a constructor exports the type" $ do
+            loadsFuns [("A", "export (Box)\nBox = Box Int")] "import A\nf : Box -> Int\nf b = 1\nmain = 1"
+                ["Main.f", "Main.main"]
+            failsWith [("A", "export (Box)\nBox = Box Int")] "import A\nmain = Box 1" "Not in scope: constructor Box"
+            mainIs [("A", "export (Box(Box))\nBox = Box Int")] "import A\nmain = Box 1" (DataCon () "A.Box" [int 1])
+
+        , testCase "exporting a type or constructor that isn't defined" $
+            failsWith [("A", "export (C)\nT = D")] "import A\nmain = 1"
+                "In A: Exported type or constructor C is not defined"
 
         , testCase "a primitive type has no constructors to export" $
-            failsWith [] "export Int(..)\nmain = 1"
+            failsWith [] "export (Int(..))\nmain = 1"
                 "In <main>: Exported type Int has no constructors to export"
         ]
 
@@ -333,8 +348,10 @@ tests = testGroup "Loader"
             mainIs [option] "import A (Option(Some))\nmain = Some 1" (DataCon () "A.Some" [int 1])
             failsWith [option] "import A (Option(Some))\nmain = None" "Not in scope: constructor None"
 
-        , testCase "a name that's both a type and a constructor is both" $
-            loadsFuns [("A", "Box = Box Int")] "import A (Box)\nf : Box -> Int\nf b = case b of\n  Box n -> n\nmain = f (Box 1)"
+        , testCase "a name that's both a type and a constructor is the type" $ do
+            loadsFuns [("A", "Box = Box Int")] "import A (Box)\nf : Box -> Int\nf b = 1\nmain = 1" ["Main.f", "Main.main"]
+            failsWith [("A", "Box = Box Int")] "import A (Box)\nmain = Box 1" "Not in scope: constructor Box"
+            loadsFuns [("A", "Box = Box Int")] "import A (Box(Box))\nf : Box -> Int\nf b = case b of\n  Box n -> n\nmain = f (Box 1)"
                 ["Main.f", "Main.main"]
 
         , testCase "qualified brings in nothing unqualified" $ do
@@ -374,8 +391,8 @@ tests = testGroup "Loader"
             failsWith [ab] "import A (nope)\nmain = 1" "In <main>: A does not export function nope"
             failsWith [ab] "import A (Nope)\nmain = 1" "A does not export type or constructor Nope"
             failsWith [ab] "import A qualified as B (nope)\nmain = 1" "A does not export function nope"
-            failsWith [("A", "export T\nT = C")] "import A (T(..))\nmain = 1" "A does not export the constructors of type T"
-            failsWith [("A", "export T\nT = C")] "import A (T(C))\nmain = 1" "A does not export C as part of T"
+            failsWith [("A", "export (T)\nT = C")] "import A (T(..))\nmain = 1" "A does not export the constructors of type T"
+            failsWith [("A", "export (T)\nT = C")] "import A (T(C))\nmain = 1" "A does not export C as part of T"
             failsWith [option, ("B", "T = C")] "import A (Option(Some))\nimport B (T(Some))\nmain = 1" "B does not export Some as part of T"
 
         , testCase "all of the prelude stays in scope" $ do
@@ -387,66 +404,66 @@ tests = testGroup "Loader"
             failsWith [ab] "import qualified A as Core\nmain = 1" "A can't be imported as Core"
 
         , testCase "only names in scope can be re-exported" $ do
-            mainIs [ab, ("B", "import A (f)\nexport f")] "import B\nmain = f" (var "A.f")
-            failsWith [ab, ("B", "import A (f)\nexport g")] "import B\nmain = g" "Exported function g is not defined"
+            mainIs [ab, ("B", "import A (f)\nexport (f)")] "import B\nmain = f" (var "A.f")
+            failsWith [ab, ("B", "import A (f)\nexport (g)")] "import B\nmain = g" "Exported function g is not defined"
         ]
 
     , testGroup "re-exports"
 
         [ testCase "a function keeps the name of the module defining it" $
-            mainIs [("A", "f = 1"), ("B", "import A\nexport f")] "import B\nmain = f" (var "A.f")
+            mainIs [("A", "f = 1"), ("B", "import A\nexport (f)")] "import B\nmain = f" (var "A.f")
 
         , testCase "can be written qualified with the module re-exporting it" $
-            mainIs [("A", "f = 1"), ("B", "import A\nexport f")] "import B\nmain = B.f" (var "A.f")
+            mainIs [("A", "f = 1"), ("B", "import A\nexport (f)")] "import B\nmain = B.f" (var "A.f")
 
         , testCase "T(..) re-exports the type and its constructors" $
-            mainIs [option, ("B", "import A\nexport Option(..)")]
+            mainIs [option, ("B", "import A\nexport (Option(..))")]
                 "import B\nmain = case Some 1 of\n  B.Some n -> n\n  None -> 0"
                 (Case () (DataCon () "A.Some" [int 1]) [(PDataCon "A.Some" [PVar "n"], var "n"), (PDataCon "A.None" [], int 0)])
 
         , testCase "T re-exports the type but not its constructors" $ do
-            loadsFuns [option, ("B", "import A\nexport Option")] "import B\nf : Option Int -> Int\nf x = 1\nmain = 1"
+            loadsFuns [option, ("B", "import A\nexport (Option)")] "import B\nf : Option Int -> Int\nf x = 1\nmain = 1"
                 ["Main.f", "Main.main"]
-            failsWith [option, ("B", "import A\nexport Option")] "import B\nmain = None" "Not in scope: constructor None"
+            failsWith [option, ("B", "import A\nexport (Option)")] "import B\nmain = None" "Not in scope: constructor None"
 
         , testCase "T(A) re-exports the type and the constructors named" $ do
-            mainIs [option, ("B", "import A\nexport Option(Some)")] "import B\nmain = B.Some 1" (DataCon () "A.Some" [int 1])
-            failsWith [option, ("B", "import A\nexport Option(Some)")] "import B\nmain = None" "Not in scope: constructor None"
-            failsWith [option, ("B", "import A (Option)\nexport Option(Some)")] "import B\nmain = 1"
+            mainIs [option, ("B", "import A\nexport (Option(Some))")] "import B\nmain = B.Some 1" (DataCon () "A.Some" [int 1])
+            failsWith [option, ("B", "import A\nexport (Option(Some))")] "import B\nmain = None" "Not in scope: constructor None"
+            failsWith [option, ("B", "import A (Option)\nexport (Option(Some))")] "import B\nmain = 1"
                 "In B: Exported Some is not in scope as part of Option"
 
         , testCase "a type imported without its constructors can't export them" $
-            failsWith [("A", "export T\nT = C"), ("B", "import A\nexport T(..)")] "import B\nmain = 1"
+            failsWith [("A", "export (T)\nT = C"), ("B", "import A\nexport (T(..))")] "import B\nmain = 1"
                 "In B: Exported type T has no constructors to export"
 
         , testCase "through several modules" $
-            mainIs [("A", "f = 1"), ("B", "import A\nexport f"), ("C", "import B\nexport f")] "import C\nmain = f" (var "A.f")
+            mainIs [("A", "f = 1"), ("B", "import A\nexport (f)"), ("C", "import B\nexport (f)")] "import C\nmain = f" (var "A.f")
 
         , testCase "importing the same definition two ways isn't ambiguous" $
-            mainIs [("A", "f = 1"), ("B", "import A\nexport f")] "import A\nimport B\nmain = f" (var "A.f")
+            mainIs [("A", "f = 1"), ("B", "import A\nexport (f)")] "import A\nimport B\nmain = f" (var "A.f")
 
         , testCase "an ambiguous name can't be re-exported" $
-            failsWith [("A", "f = 1"), ("B", "f = 2"), ("C", "import A\nimport B\nexport f")] "import C\nmain = 1"
+            failsWith [("A", "f = 1"), ("B", "f = 2"), ("C", "import A\nimport B\nexport (f)")] "import C\nmain = 1"
                 "In C: Ambiguous function f: it could be A.f or B.f"
 
         , testCase "two types' constructors can't share a name" $
-            failsWith [("A", "X = C"), ("B", "Y = C"), ("D", "import A\nimport B\nexport X(..) Y(..)")] "import D\nmain = 1"
+            failsWith [("A", "X = C"), ("B", "Y = C"), ("D", "import A\nimport B\nexport (X(..), Y(..))")] "import D\nmain = 1"
                 "In D: Exported constructor C could be A.C or B.C"
 
         , testCase "a module's own definition is exported, not the import it hides" $
-            mainIs [("A", "f = 1"), ("B", "import A\nexport f\nf = 2")] "import B\nmain = f" (var "B.f")
+            mainIs [("A", "f = 1"), ("B", "import A\nexport (f)\nf = 2")] "import B\nmain = f" (var "B.f")
 
         , testCase "without an export list, imports aren't re-exported" $
             failsWith [("A", "f = 1"), ("B", "import A\ng = 1")] "import B\nmain = f" "Not in scope: function f"
 
         , testCase "() can be" $
-            loadModules [("A", "export ()")] "import A\nmain = 1" >>= \case
+            loadModules [("A", "export (())")] "import A\nmain = 1" >>= \case
                 Left err  -> assertFailure (C8.unpack err)
                 Right lms -> [ (M.keys (exTypes ex), M.keys (exConstructors ex)) | LoadedModule (ModuleName ["A"]) _ ex _ <- lms ]
                     @?= [(["()"], ["()"])]
 
         , testCase "the prelude's names can be" $
-            mainIs [("A", "export Maybe(..) not")] "import A\nmain = A.not A.Nothing"
+            mainIs [("A", "export (Maybe(..), not)")] "import A\nmain = A.not A.Nothing"
                 (App () (var "Core.Bool.not") [DataCon () "Nothing" []])
         ]
 
@@ -491,11 +508,11 @@ tests = testGroup "Loader"
                     [ n | DataDefn n _ _ <- foldMap (getDataDefns . lmModule) ms ] @?= coreTypes
 
         , testCase "its modules' types and constructors stay bare too" $
-            mainIs [("Core", "import Core.Bool\nexport Bool(..)"), ("Core.Bool", "Bool = False | True")] "main = if True then 1 else 2"
+            mainIs [("Core", "import Core.Bool\nexport (Bool(..))"), ("Core.Bool", "Bool = False | True")] "main = if True then 1 else 2"
                 (Case () (DataCon () "True" []) [(PDataCon "True" [], int 1), (PDataCon "False" [], int 2)])
 
         , testCase "its modules aren't given it, and can use syntax that needs what they import" $
-            loadsFuns [("Core", "import Core.Bool\nimport Core.No\nexport Bool(..) no"), ("Core.Bool", "Bool = False | True"), ("Core.No", "import Core.Bool\nno b = if b then False else True")]
+            loadsFuns [("Core", "import Core.Bool\nimport Core.No\nexport (Bool(..), no)"), ("Core.Bool", "Bool = False | True"), ("Core.No", "import Core.Bool\nno b = if b then False else True")]
                 "main = no True" ["Core.No.no", "Main.main"]
 
         , testCase "but not syntax that needs what they don't" $
@@ -503,7 +520,7 @@ tests = testGroup "Loader"
                 "In Core.No: Core.No needs constructor True, but doesn't define it or import it"
 
         , testCase "its modules can use the primitive types" $
-            loadsFuns [("Core", "import Core.One\nexport one"), ("Core.One", "one : Int\none = 1")] "main = one"
+            loadsFuns [("Core", "import Core.One\nexport (one)"), ("Core.One", "one : Int\none = 1")] "main = one"
                 ["Core.One.one", "Main.main"]
 
         , testCase "one of its modules can be imported too" $

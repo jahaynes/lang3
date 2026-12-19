@@ -80,7 +80,7 @@ data Header s =
 
 -- | The names an import brings in unqualified, and those it brings in
 -- qualified, with the module name they're qualified by. Nothing is every name
--- the module exports. In a list, ExportType is a type, a constructor, or both.
+-- the module exports. In a list, ExportType is a type, or else a constructor.
 data Import s =
     Import { importModule    :: !ModuleName
            , importBare      :: !(Maybe [Export s])

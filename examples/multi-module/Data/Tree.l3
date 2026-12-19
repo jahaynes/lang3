@@ -1,6 +1,6 @@
 import Data.List
 
-export Tree(..) insert fromList toList size depth
+export (Tree(..), insert, fromList, toList, size, depth)
 
 Tree a = Leaf | Node (Tree a) a (Tree a)
 

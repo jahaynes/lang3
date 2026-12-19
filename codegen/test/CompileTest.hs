@@ -90,7 +90,7 @@ tests = testGroup "Compile"
                 | otherwise   = fromDisk [dir] name
         fmap (>>= checkProgram) (loadWith fetch mainSrc)
 
-    libSrc  = "export twice inc greeting four\n\ntwice : (a -> a, a) -> a\ntwice f x = f (f x)\n\ninc x = x + 1\n\ngreeting = \"hello\"\n\nfour = twice inc 2\n"
+    libSrc  = "export (twice, inc, greeting, four)\n\ntwice : (a -> a, a) -> a\ntwice f x = f (f x)\n\ninc x = x + 1\n\ngreeting = \"hello\"\n\nfour = twice inc 2\n"
     mainSrc = "import Lib\n\nmain = if greeting == \"hello\" then twice inc 1 + four else 0\n"
 
 -- | A function is one block, with these operators.

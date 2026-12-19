@@ -1,6 +1,6 @@
 import Data.List
 
-export double range
+export (double, range)
 
 double x = x * 2
 

@@ -142,7 +142,7 @@ tests = testGroup "Pipeline"
                 "In <main>: instance Eq (Pair a b) needs Eq a, which its context doesn't provide"
 
         , testCase "qualifies other modules' names" $
-            rejectsWithModules [("A", "export T(..)\nT = T")] "import A\nf = T == T\nmain = 1"
+            rejectsWithModules [("A", "export (T(..))\nT = T")] "import A\nf = T == T\nmain = 1"
                 "In <main>: f needs Eq A.T for its use of ==, but there is no such instance"
         ]
     ]

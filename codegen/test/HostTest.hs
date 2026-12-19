@@ -222,7 +222,7 @@ tests = testGroup "PortableHostInterface"
         let withBool b = (\mods -> mods >>= checkProgram >>= codegen >>= \_ -> pure ()) <$> loadWith (pure . prelude) "main = 1"
                 where
                 prelude = \case
-                    ModuleName ["Core"] -> Right "import Core.Bool\nexport Int Bool(..)"
+                    ModuleName ["Core"] -> Right "import Core.Bool\nexport (Int, Bool(..))"
                     _                   -> Right b
         withBool "Bool = False | True" >>= (@?= Right ())
         withBool "Bool = True | False" >>= (@?= Left "the prelude has to define Bool = False | True, in that order")

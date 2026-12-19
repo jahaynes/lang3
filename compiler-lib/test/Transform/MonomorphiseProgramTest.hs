@@ -34,12 +34,12 @@ tests = testGroup "Monomorphise, a module at a time"
 
     , testCase "a generic's private and indirectly imported generics come with it" $
         emits [ ("B", "inner x = x")
-              , ("A", "import B\nexport wrap\nwrap x = helper x\nhelper x = inner x") ]
+              , ("A", "import B\nexport (wrap)\nwrap x = helper x\nhelper x = inner x") ]
               "import A\nmain = wrap 1"
               ["A.helper$Int", "A.wrap$Int", "B.inner$Int", "Main.main"]
 
     , testCase "a private monomorphic function a generic uses is emitted at home" $
-        emits [("A", "export wrap\nwrap x = case two of\n  n -> x\ntwo = 2")] "import A\nb = wrap True"
+        emits [("A", "export (wrap)\nwrap x = case two of\n  n -> x\ntwo = 2")] "import A\nb = wrap True"
             ["A.two", "A.wrap$Bool", "Main.b"]
 
     , testCase "a monomorphic type with type variables left in its body is emitted at home" $
@@ -50,7 +50,7 @@ tests = testGroup "Monomorphise, a module at a time"
 
         [ testCase "the exported generics, and the generics they reach" $
             genericsOf [ ("B", "inner x = x\nunused x = x")
-                       , ("A", "import B\nexport wrap one\nwrap x = helper x\nhelper x = inner x\nother x = x\none = 1") ]
+                       , ("A", "import B\nexport (wrap, one)\nwrap x = helper x\nhelper x = inner x\nother x = x\none = 1") ]
                        "A"
                        ["A.helper", "A.wrap", "B.inner", "Functor$Maybe$Core.Functor.map"]
 

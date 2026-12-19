@@ -1,6 +1,6 @@
 import Data.List
 
-export Color(..) RedBlackTree(..) insert member fromList toList size depth
+export (Color(..), RedBlackTree(..), insert, member, fromList, toList, size, depth)
 
 Color = Red | Black
 

@@ -918,7 +918,7 @@ fetch = \case
         , "inc = plus 1"
         ]
     ModuleName ["Gen"] -> pure . Right $ C8.unlines
-        [ "export apply"
+        [ "export (apply)"
         , "add a b = a + b"
         , "bump = add 10"
         , "apply : (a -> Int, a) -> Int"
@@ -929,7 +929,7 @@ fetch = \case
         , "b = apply (\\x. x) 0"
         ]
     ModuleName ["Data", "Sz"] -> pure . Right $ C8.unlines
-        [ "export Size(..) List(..) sizeAll"
+        [ "export (Size(..), List(..), sizeAll)"
         , "List a = Nil | Cons a (List a)"
         , "class Size a"
         , "    size : a -> Int"
@@ -956,7 +956,7 @@ fetch = \case
         ]
     ModuleName ["Data", "Measure"] -> pure . Right $ C8.unlines
         [ "import Data.Sz"
-        , "export Measure(..)"
+        , "export (Measure(..))"
         , "class Size a => Measure a"
         , "    weight : a -> Int"
         , "instance Measure Int"
@@ -967,7 +967,7 @@ fetch = \case
         , "        Cons y ys -> weight y + weight ys"
         ]
     ModuleName ["Data", "CD"] -> pure . Right $ C8.unlines
-        [ "export List(..) C(..) D(..) g"
+        [ "export (List(..), C(..), D(..), g)"
         , "List a = Nil | Cons a (List a)"
         , "class C a"
         , "    c : a -> Int"
@@ -982,14 +982,14 @@ fetch = \case
         ]
     ModuleName ["Mid"] -> pure . Right $ C8.unlines
         [ "import Data.Sz"
-        , "export sizeOne"
+        , "export (sizeOne)"
         , "sizeOne : Size a => a -> Int"
         , "sizeOne x = size (Cons x Nil)"
         ]
     ModuleName ["Facade"] -> pure . Right $ C8.unlines
         [ "import Data.Sz"
         , "import Mid"
-        , "export Size(..) List(..) sizeOne"
+        , "export (Size(..), List(..), sizeOne)"
         ]
     name -> libraryDir >>= \lib -> fromDisk [lib] name
 

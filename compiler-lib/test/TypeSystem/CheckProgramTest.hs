@@ -39,7 +39,7 @@ tests = testGroup "CheckProgram"
     , testGroup "interfaces"
 
         [ testCase "hold only what the module exports" $
-            ifaceOf [("A", "export f Box T(..)\nf x = g x\ng x = x\nBox = Box Int\nT a = C a | D")] "A" >>= \iface -> do
+            ifaceOf [("A", "export (f, Box, T(..))\nf x = g x\ng x = x\nBox = MkBox Int\nT a = C a | D")] "A" >>= \iface -> do
                 M.keys (ifaceFunctions iface)    @?= ["A.f"]
                 ifaceTypes iface                 @?= M.fromList [("A.Box", 0), ("A.T", 1)]
                 M.keys (ifaceConstructors iface) @?= ["A.C", "A.D"]
@@ -60,7 +60,7 @@ tests = testGroup "CheckProgram"
                 ifaceArities iface @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
 
         , testCase "hold what the module re-exports" $
-            ifaceOf [("A", "id x = x\nf n = n + 1\nT a = C a"), ("B", "import A\nexport id T(..)")] "B" >>= \iface -> do
+            ifaceOf [("A", "id x = x\nf n = n + 1\nT a = C a"), ("B", "import A\nexport (id, T(..))")] "B" >>= \iface -> do
                 fmap render (ifaceFunctions iface)    @?= M.fromList [("A.id", "forall a0. a0 -> a0")]
                 fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0. a0 -> A.T a0")]
                 ifaceTypes iface                      @?= M.fromList [("A.T", 1)]
@@ -68,21 +68,21 @@ tests = testGroup "CheckProgram"
                 M.keys (ifaceGenerics iface)          @?= "A.id" : coreGenerics
 
         , testCase "a re-exported type is the same type" $
-            agrees [("A", "T = C Int"), ("B", "import A\nexport T(..)"), ("D", "import A\nget t = case t of\n  C n -> n")]
+            agrees [("A", "T = C Int"), ("B", "import A\nexport (T(..))"), ("D", "import A\nget t = case t of\n  C n -> n")]
                    "import B\nimport D\nmain = get (C 1)"
         ]
 
     , testGroup "foreign functions"
 
         [ testCase "are exported, with their declared types" $
-            ifaceOf [("A", "export f\nforeign f : Int ->IO ()\nforeign g : Int ->IO ()")] "A" >>= \iface ->
+            ifaceOf [("A", "export (f)\nforeign f : Int ->IO ()\nforeign g : Int ->IO ()")] "A" >>= \iface ->
                 fmap render (ifaceFunctions iface) @?= M.fromList [("A.f", "Int ->{IO} ()")]
 
         , testCase "are called from another module like any other" $
             agrees [("A", "foreign f : Int ->IO ()")] "import A\nmain () = let u = f 1 in 0"
 
         , testCase "can't be private and used from another module" $
-            load [("A", "export g\nforeign f : Int ->IO ()\ng = 1")] "import A\nmain () = let u = f 1 in 0" >>= \case
+            load [("A", "export (g)\nforeign f : Int ->IO ()\ng = 1")] "import A\nmain () = let u = f 1 in 0" >>= \case
                 Left _  -> pure ()
                 Right _ -> assertFailure "expected an error"
 
@@ -104,11 +104,11 @@ tests = testGroup "CheckProgram"
             sameHash "f x = x + 1" "f x = 2 * x - 3"
 
         , testCase "doesn't change with a private function" $
-            sameHash "export f\nf x = x\ng = 1" "export f\nf x = x\ng = True"
+            sameHash "export (f)\nf x = x\ng = 1" "export (f)\nf x = x\ng = True"
 
         , testCase "doesn't change with how many type variables a private function uses" $ do
             let nested k = iterate (\e -> "i (" <> e <> ")") "n" !! k
-                src k    = "export f\ng : Int -> Int\ng n = let i x = x in " <> nested k
+                src k    = "export (f)\ng : Int -> Int\ng n = let i x = x in " <> nested k
                         <> "\nf x y = case g 1 of _ -> x"
             hs <- traverse (hashOf . src) [0 .. 30 :: Int]
             nub hs @?= take 1 hs
@@ -123,10 +123,10 @@ tests = testGroup "CheckProgram"
             differentHash "f x y = x + y" "f x = \\y. x + y"
 
         , testCase "changes with what is exported" $
-            differentHash "export f\nf = 1\ng = 1" "export f g\nf = 1\ng = 1"
+            differentHash "export (f)\nf = 1\ng = 1" "export (f, g)\nf = 1\ng = 1"
 
         , testCase "changes when a type becomes abstract" $
-            differentHash "export T(..)\nT = C" "export T\nT = C"
+            differentHash "export (T(..))\nT = C" "export (T)\nT = C"
         ]
 
     , testGroup "classes"
@@ -140,8 +140,8 @@ tests = testGroup "CheckProgram"
                 render <$> M.lookup "A.size" (ifaceFunctions iface) @?= Just "forall a0. A.Size a0 => a0 -> Int"
 
         , testCase "C(..) exports a class's methods, C only the class" $ do
-            withMethods <- ifaceOf [("A", "export Size(..)\n" <> sizeModule)] "A"
-            without     <- ifaceOf [("A", "export Size\n" <> sizeModule)] "A"
+            withMethods <- ifaceOf [("A", "export (Size(..))\n" <> sizeModule)] "A"
+            without     <- ifaceOf [("A", "export (Size)\n" <> sizeModule)] "A"
             (M.keys (ifaceFunctions withMethods), M.keys (ifaceFunctions without)) @?= (["A.size"], [])
 
         , testCase "instances are visible through an import of an import" $
@@ -149,11 +149,11 @@ tests = testGroup "CheckProgram"
                 M.keys (ifaceInstances iface) @?= [("A.Size", "A.List"), ("A.Size", "Int")] <> coreInstances
 
         , testCase "every visible instance method's arity is in the interface, point-free ones too" $
-            ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \iface ->
+            ifaceOf [("A", sizeModule), ("B", "import A\nexport (f)\nf = 1")] "B" >>= \iface ->
                 ifaceArities iface @?= M.fromList ([ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ] <> coreArities)
 
         , testCase "a generic instance's methods, and what they reach, are in the generics" $
-            ifaceOf [("A", sizeModule), ("B", "import A\nexport f\nf = 1")] "B" >>= \iface ->
+            ifaceOf [("A", sizeModule), ("B", "import A\nexport (f)\nf = 1")] "B" >>= \iface ->
                 M.keys (ifaceGenerics iface) @?= "A.Size$A.List$A.size" : coreGenerics
 
         , testCase "the hash changes with an instance" $
@@ -215,7 +215,7 @@ tests = testGroup "CheckProgram"
                    "import A\nW a = W (T a) (T (T Int)) (a -> Int)\nmain = case W (C 1) (C (C 2)) (\\x. 3) of\n  W _ _ _ -> 1"
 
         , testCase "an abstract type can be named in a signature" $
-            agrees [("A", "export T mk get\nT = C Int\nmk = C 1\nget t = case t of\n  C n -> n")]
+            agrees [("A", "export (T, mk, get)\nT = C Int\nmk = C 1\nget t = case t of\n  C n -> n")]
                    "import A\nf : T -> Int\nf t = get t\nmain = f mk"
         ]
     ]

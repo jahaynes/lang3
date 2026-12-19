@@ -27,28 +27,7 @@
                     "name": "keyword.control.import.lang3",
                     "match": "(?<![A-Za-z0-9])(?:qualified|as)(?![A-Za-z0-9])"
                 },
-                {
-                    "begin": "\\(",
-                    "end": "\\)",
-                    "patterns": [
-                        { "include": "#comment" },
-                        {
-                            "match": "([A-Z][A-Za-z0-9]*)(?:\\s*\\(\\s*(\\.\\s*\\.)\\s*\\))?",
-                            "captures": {
-                                "1": { "name": "entity.name.type.lang3" },
-                                "2": { "name": "keyword.operator.all.lang3" }
-                            }
-                        },
-                        {
-                            "name": "constant.language.unit.lang3",
-                            "match": "\\(\\s*\\)"
-                        },
-                        {
-                            "name": "entity.name.function.lang3",
-                            "match": "[a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\)"
-                        }
-                    ]
-                },
+                { "include": "#name-list" },
                 {
                     "name": "entity.name.namespace.lang3",
                     "match": "[A-Z][A-Za-z0-9]*(?:\\.[A-Z][A-Za-z0-9]*)*"
@@ -61,18 +40,46 @@
             "end": "^(?=\\S)(?!--)",
             "patterns": [
                 { "include": "#comment" },
+                { "include": "#name-list" }
+            ]
+        },
+        "name-list": {
+            "comment": "An import or export list: (f, (+), (), T, T(..), T(C, method)).",
+            "begin": "\\(",
+            "end": "\\)",
+            "patterns": [
+                { "include": "#comment" },
                 {
-                    "match": "([A-Z][A-Za-z0-9]*)(?:\\s*\\(\\s*(\\.\\s*\\.)\\s*\\))?",
-                    "captures": {
-                        "1": { "name": "entity.name.type.lang3" },
-                        "2": { "name": "keyword.operator.all.lang3" }
-                    }
+                    "name": "constant.language.unit.lang3",
+                    "match": "\\(\\s*\\)"
                 },
                 {
-                    "name": "entity.name.function.lang3",
-                    "match": "[a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\)"
-                }
+                    "begin": "([A-Z][A-Za-z0-9]*)\\s*(\\()",
+                    "beginCaptures": { "1": { "name": "entity.name.type.lang3" } },
+                    "end": "\\)",
+                    "patterns": [
+                        { "include": "#comment" },
+                        {
+                            "name": "keyword.operator.all.lang3",
+                            "match": "\\.\\s*\\."
+                        },
+                        {
+                            "name": "variable.other.enummember.constructor.lang3",
+                            "match": "[A-Z][A-Za-z0-9]*"
+                        },
+                        { "include": "#name-list-function" }
+                    ]
+                },
+                {
+                    "name": "entity.name.type.lang3",
+                    "match": "[A-Z][A-Za-z0-9]*"
+                },
+                { "include": "#name-list-function" }
             ]
+        },
+        "name-list-function": {
+            "name": "entity.name.function.lang3",
+            "match": "[a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\)"
         },
 
         "class-head": {

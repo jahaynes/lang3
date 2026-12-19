@@ -84,13 +84,8 @@ parseImportList = notAtLineStart (token TLParen) *> (names <|> pure []) <* token
 parseHeader :: Parser ParseState (Header ByteString)
 parseHeader = do
     imports <- parseImports
-    exports <- V.toList <$> many parseExportLine
+    exports <- V.toList <$> many (atLineStart (token TExport) *> parseImportList)
     pure $ Header imports (if null exports then Nothing else Just (concat exports))
-
-    where
-    parseExportLine = do
-        _ <- atLineStart (token TExport)
-        notAtLineStarts (notAtLineStart parseExport)
 
 parseExport :: Parser ParseState (Export ByteString)
 parseExport = (ExportFun <$> parseFunctionName)

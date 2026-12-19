@@ -115,8 +115,8 @@ importScope (Import m bare qual, ex) = do
         ExportType t    ->
             case (M.lookup t (inNamespace Types ex), M.lookup t (exConstructors ex)) of
                 (Nothing, Nothing) -> Left [i|#{renderModuleName m} does not export type or constructor #{t}|]
-                (_, con)           -> pure mempty { exTypes        = M.filterWithKey (\t' _ -> t' == t) (exTypes ex)
-                                                  , exConstructors = foldMap (M.singleton t) con }
+                (Nothing, Just m') -> pure mempty { exConstructors = M.singleton t m' }
+                (Just _, _)        -> pure mempty { exTypes = M.filterWithKey (\t' _ -> t' == t) (exTypes ex) }
         ExportTypeAll t -> do
             m' <- find Types t
             maybe (Left [i|#{renderModuleName m} does not export the constructors of type #{t}|]) pure
@@ -211,7 +211,13 @@ restrictExports env exports = do
     where
     one = \case
         ExportFun f     -> (\m -> mempty { exFunctions = M.singleton f m }) <$> exported Functions f
-        ExportType t    -> (\m -> mempty { exTypes = typeFrom sources m t }) <$> exported Types t
+        ExportType t    -> do
+            ty  <- lookupBare env Types t
+            con <- lookupBare env Constructors t
+            case (ty, con) of
+                (Nothing, Nothing) -> Left [i|Exported type or constructor #{t} is not defined|]
+                (Nothing, Just m)  -> pure mempty { exConstructors = M.singleton t m }
+                (Just m, _)        -> pure mempty { exTypes = typeFrom sources m t }
         ExportTypeAll t -> do
             m <- exported Types t
             maybe (Left [i|Exported type #{t} has no constructors to export|]) pure (withMembers sources m t)
