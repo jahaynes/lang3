@@ -60,6 +60,32 @@ l3_host_Core_Bytes_byteAt:
     lea rdi, [rip + out_of_range]
     jmp l3_fail
 
+# Unsigned comparisons: to <= length, then from <= to, which rules out a
+# negative from or to too.
+.weak l3_host_Core_Bytes_slice
+l3_host_Core_Bytes_slice:
+    cmp rdx, qword ptr [rdi]
+    ja 1f
+    cmp rsi, rdx
+    ja 1f
+    mov rcx, rdx
+    sub rcx, rsi
+    mov rax, qword ptr [rip + l3_hp]
+    lea r8, [rcx + 15]
+    and r8, -8
+    add r8, rax
+    cmp r8, qword ptr [rip + l3_heap_end]
+    ja l3_out_of_memory
+    mov qword ptr [rip + l3_hp], r8
+    mov qword ptr [rax], rcx
+    lea rsi, [rdi + rsi + 8]
+    lea rdi, [rax + 8]
+    rep movsb
+    ret
+1:
+    lea rdi, [rip + slice_out_of_range]
+    jmp l3_fail
+
 .weak l3_host_Core_IO_putLine
 l3_host_Core_IO_putLine:
     mov rsi, rdi
@@ -141,6 +167,11 @@ end_of_input:
 out_of_range:
     .quad 26
     .ascii "byteAt: index out of range"
+
+.balign 8
+slice_out_of_range:
+    .quad 25
+    .ascii "slice: index out of range"
 
 .bss
 .balign 8

@@ -11,6 +11,7 @@ module CodeGen.Wasm.Binary ( Body (..)
                            , i32And
                            , i32Eq
                            , i32Eqz
+                           , i32Or
                            , i32WrapI64
                            , i64Add
                            , i64And
@@ -131,13 +132,15 @@ data Instr
     | Store64 !Int
     | MemorySize
     | MemoryGrow
+    | MemoryCopy  -- ^ to, from and how many bytes, each an i32
     | Plain !Word8
         deriving (Eq, Show)
 
-i32Eqz, i32Eq, i32And, i32WrapI64, i64Eqz, i64Eq, i64Ne, i64LtS, i64LtU, i64GtS, i64GtU, i64LeS, i64LeU, i64GeS, i64GeU :: Instr
+i32Eqz, i32Eq, i32And, i32Or, i32WrapI64, i64Eqz, i64Eq, i64Ne, i64LtS, i64LtU, i64GtS, i64GtU, i64LeS, i64LeU, i64GeS, i64GeU :: Instr
 i32Eqz = Plain 0x45
 i32Eq  = Plain 0x46
 i32And = Plain 0x71
+i32Or  = Plain 0x72
 i32WrapI64 = Plain 0xa7
 i64Eqz = Plain 0x50
 i64Eq  = Plain 0x51
@@ -240,6 +243,7 @@ instr = \case
     Store64 off              -> word8 0x37 <> u32 3 <> u32 off
     MemorySize               -> word8 0x3f <> word8 0
     MemoryGrow               -> word8 0x40 <> word8 0
+    MemoryCopy               -> word8 0xfc <> u32 10 <> word8 0 <> word8 0
     Plain op                 -> word8 op
 
 sized :: Builder -> Builder

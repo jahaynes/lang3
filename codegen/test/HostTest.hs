@@ -76,6 +76,22 @@ tests = testGroup "PortableHostInterface"
             , "main = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
             ]) "" "3461\n"
 
+    , testCase "Bytes can be sliced" $
+        runsTo [] (C8.unlines
+            [ "import Core.Bytes (slice)"
+            , "main () ="
+            , "    putLine (slice \"hello\" 1 4 <> slice \"hello\" 0 0 <> slice \"hello\" 5 5 <> slice \"hello\" 0 5)"
+            , "    0"
+            ]) "" "ellhello\n0\n"
+
+    , testCase "and with libc" $
+        runsTo ["void l3_host_Main_f(int64_t unit) { }"] (C8.unlines
+            [ "import Core.Bytes (slice)", "foreign f : () -> ()"
+            , "main () ="
+            , "    putLine (slice \"hello\" 1 4 <> slice \"hello\" 0 0 <> slice \"hello\" 5 5 <> slice \"hello\" 0 5)"
+            , "    0"
+            ]) "" "ellhello\n0\n"
+
     , testCase "an index out of range fails" $ do
         runWithErrors [] "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)" ""
             >>= (@?= Right (ExitFailure 1, "", "byteAt: index out of range\n"))
@@ -83,6 +99,18 @@ tests = testGroup "PortableHostInterface"
             >>= (@?= Right (ExitFailure 1, "", "byteAt: index out of range\n"))
         runWithErrors ["void l3_host_Main_f(int64_t unit) { }"] "import Core.Bytes (byteAt)\nforeign f : () -> ()\nmain = toInt (byteAt \"ab\" 2)" ""
             >>= (@?= Right (ExitFailure 1, "", "byteAt: index out of range\n"))
+        runWithErrors [] "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" (2) (1))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
+        runWithErrors ["void l3_host_Main_f(int64_t unit) { }"] "import Core.Bytes (slice)\nforeign f : () -> ()\nmain () =\n    putLine (slice \"ab\" (2) (1))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
+        runWithErrors [] "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" (0 - 1) (1))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
+        runWithErrors ["void l3_host_Main_f(int64_t unit) { }"] "import Core.Bytes (slice)\nforeign f : () -> ()\nmain () =\n    putLine (slice \"ab\" (0 - 1) (1))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
+        runWithErrors [] "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" (0) (3))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
+        runWithErrors ["void l3_host_Main_f(int64_t unit) { }"] "import Core.Bytes (slice)\nforeign f : () -> ()\nmain () =\n    putLine (slice \"ab\" (0) (3))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
 
     , testCase "readLine fails at the end of the input" $
         run [] "main () = let a = readLine () in 0" "" >>= (@?= Right (ExitFailure 1, ""))

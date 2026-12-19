@@ -26,11 +26,11 @@ const decoder = new TextDecoder()
 export async function load(program, host = {}) {
     const [runtimeWasm, ...unitWasms] = await compiled(program)
     const heap = new Heap()
-    const core = coreHost(heap)
     const fail = p => { throw new L3Error(heap.text(p)) }
 
     const runtime = (await WebAssembly.instantiate(runtimeWasm, { lang3: { fail } })).exports
     heap.exports = runtime
+    const core = coreHost(heap, runtime)
     const units = {}
     let main
 
@@ -118,7 +118,7 @@ class Heap {
         return decoder.decode(this.bytes(p))
     }
 
-    string(bytes) {
+    store(bytes) {
         const p = this.exports.alloc(BigInt(8 + bytes.length + 7 & ~7))
         const at = Number(p)
         new DataView(this.exports.memory.buffer).setBigInt64(at, BigInt(bytes.length), true)
@@ -136,7 +136,7 @@ function marshalled(heap, f, impl) {
         Unit:   () => undefined,
     }
     const result = {
-        Bytes:  s => heap.string(typeof s === "string" ? encoder.encode(s) : s),
+        Bytes:  s => heap.store(typeof s === "string" ? encoder.encode(s) : s),
         Int:    n => inRange(BigInt(n), -(2n ** 63n), 2n ** 63n),
         Word:   n => inRange(BigInt(n), 0n, 2n ** 64n),
         Bool:   b => b ? 1n : 0n,
@@ -150,7 +150,7 @@ function marshalled(heap, f, impl) {
     return (...args) => result[f.result](impl(...args.map((a, k) => param[f.params[k]](a))))
 }
 
-function coreHost(heap) {
+function coreHost(heap, runtime) {
     return {
         "Core.IO": {
             putLine: p => {
@@ -161,24 +161,15 @@ function coreHost(heap) {
             readLine: () => {
                 if (input.atEnd())
                     throw new L3Error("end of input")
-                return heap.string(input.line())
+                return heap.store(input.line())
             },
         },
+        // In the runtime, as a call out to JS for each byte would be slow.
         "Core.Bytes": {
-            append: (a, b) => {
-                const length = heap.bytes(a).length + heap.bytes(b).length
-                const joined = new Uint8Array(length)
-                joined.set(heap.bytes(a))
-                joined.set(heap.bytes(b), heap.bytes(a).length)
-                return heap.string(joined)
-            },
-            length: p => BigInt(heap.bytes(p).length),
-            byteAt: (p, k) => {
-                const bytes = heap.bytes(p)
-                if (k < 0n || k >= BigInt(bytes.length))
-                    throw new L3Error("byteAt: index out of range")
-                return BigInt(bytes[Number(k)])
-            },
+            append: runtime.bytes_append,
+            length: runtime.bytes_length,
+            byteAt: runtime.bytes_byteAt,
+            slice:  runtime.bytes_slice,
         },
         "Core.Word": {
             toWord: n => n,

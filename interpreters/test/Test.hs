@@ -635,6 +635,12 @@ main = defaultMain $ testGroup "interpreters"
                 ]) "3461"
             failsWith "byteAt: index out of range" "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)"
 
+        , testCase "Bytes can be sliced" $ do
+            prints "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"hello\" 1 4 <> slice \"hello\" 0 0 <> slice \"hello\" 5 5 <> slice \"hello\" 0 5)\n    0" ["ellhello"] "0"
+            failsWith "slice: index out of range" "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" 2 1)\n    0"
+            failsWith "slice: index out of range" "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" (0 - 1) 1)\n    0"
+            failsWith "slice: index out of range" "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" 0 3)\n    0"
+
         , testCase "String.UTF8 takes only valid UTF-8" $
             runsTo (C8.unlines
                 [ "import String.UTF8"
@@ -645,6 +651,9 @@ main = defaultMain $ testGroup "interpreters"
                 , "main = valid \"\" + valid \"a\\r\\n\" + valid \"\195\169\226\152\131\240\159\142\181\" + valid \"\244\143\191\191\""
                 , "    + 10 * (valid \"\192\175\" + valid \"\237\160\128\" + valid \"\226\152\" + valid \"\128\" + valid \"\244\144\128\128\" + valid \"\240\143\191\191\" + valid \"\255\")"
                 ]) "4"
+
+        , testCase "a Utf8String counts its characters" $
+            runsTo "import String.UTF8\nmain = case fromBytes \"a\195\169\226\152\131\240\159\142\181\" of\n    Just u -> characters u + 10 * characters empty\n    Nothing -> 0 - 1" "4"
 
         , testCase "a Utf8String is made only by checking" $
             loadSource [] "import String.UTF8\nmain = case Utf8String \"x\" of\n    _ -> 0"

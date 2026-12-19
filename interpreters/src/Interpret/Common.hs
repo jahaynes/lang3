@@ -34,10 +34,14 @@ type Env s = Map s (Value s)
 class Semigroup s => ByteSequence s where
     byteLength :: s -> Int
     byteAt     :: s -> Int -> Maybe Word
+    byteSlice  :: s -> Int -> Int -> Maybe s
 
 instance ByteSequence ByteString where
     byteLength = B.length
     byteAt s k = fromIntegral <$> B.indexMaybe s k
+    byteSlice s from to
+        | 0 <= from && from <= to && to <= B.length s = Just (B.take (to - from) (B.drop from s))
+        | otherwise                                   = Nothing
 
 data Value s
     = VInt !Int

@@ -154,28 +154,31 @@ unitImport :: ModuleName -> ByteString
 unitImport m = "l3:" <> renderModuleName m
 
 -- | lang3's fail is imported. The heap starts after the runtime's messages,
--- and 8 bytes that nothing points into.
+-- and 8 bytes that nothing points into. Core.Bytes's functions are here, as a
+-- call to JS for each byte would be slow.
 emitRuntime :: [Int] -> BL.ByteString
 emitRuntime arities = encode WasmModule
     { wasmTypes   = types
     , wasmImports = [Import "lang3" "fail" (ImportFunc (typeIx (FuncType 1 0)))]
     , wasmFuncs   = [allocBody typeIx msg, strcmpBody typeIx] <> [ letRecTrap typeIx msg k | k <- arities ]
+                 <> [ body typeIx msg | (_, body) <- bytesBodies ]
     , wasmTables  = map (const 1) arities
     , wasmMemory  = Just 1
     , wasmGlobals = [heap]
     , wasmExports = [ExportMemory "memory", ExportFunc "alloc" 1, ExportFunc "strcmp" 2]
                  <> [ ExportTable [i|table_#{k}|] t | (k, t) <- zip arities [0 ..] ]
+                 <> [ ExportFunc name f | ((name, _), f) <- zip bytesBodies [3 + length arities ..] ]
     , wasmStart   = Nothing
     , wasmElems   = [ Elements t [W.I32Const 0] [3 + t] | t <- zipWith const [0 ..] arities ]
     , wasmData    = [Data [W.I32Const 8] (image (map string messages))]
     , wasmCustom  = []
     }
     where
-    messages = ["out of memory", "a recursive binding was used before it was defined"]
+    messages = ["out of memory", "a recursive binding was used before it was defined", "byteAt: index out of range", "slice: index out of range"]
     (addrs, heap) = place 8 (map (B.length . string) messages)
     msg m = W.I64Const (M.fromList (zip messages addrs) M.! m)
 
-    types = S.toList (S.fromList ([FuncType 1 0, FuncType 1 1, FuncType 2 1] <> [ FuncType k 1 | k <- arities ]))
+    types = S.toList (S.fromList ([FuncType 1 0, FuncType 1 1, FuncType 2 1, FuncType 3 1] <> [ FuncType k 1 | k <- arities ]))
     typeIx t = M.fromList (zip types [0 ..]) M.! t
 
 -- | In the order they're first seen.
@@ -405,6 +408,42 @@ strcmpBody typeIx = Body "lang3.strcmp" (typeIx (FuncType 2 1)) 6 $
 
     order p q = [ W.LocalGet p, W.LocalGet q, W.i64GtU, W.i64ExtendI32U
                 , W.LocalGet p, W.LocalGet q, W.i64LtU, W.i64ExtendI32U, W.i64Sub ]
+
+-- | Core.Bytes's foreign functions, by the names the runtime exports them as.
+bytesBodies :: [(ByteString, (FuncType -> Int) -> (ByteString -> W.Instr) -> Body)]
+bytesBodies =
+    [ ("bytes_length", \typeIx _ -> Body "Core.Bytes.length" (typeIx (FuncType 1 1)) 0 (len 0))
+    , ("bytes_byteAt", \typeIx msg -> Body "Core.Bytes.byteAt" (typeIx (FuncType 2 1)) 0 $
+          [W.LocalGet 1] <> len 0 <> [W.i64GeU, W.If (failing msg "byteAt: index out of range")]
+          <> [W.LocalGet 0, W.LocalGet 1, W.i64Add, W.i32WrapI64, W.Load8U 8])
+    , ("bytes_slice", \typeIx msg -> Body "Core.Bytes.slice" (typeIx (FuncType 3 1)) 2 $
+          [W.LocalGet 2] <> len 0 <> [W.i64GtU, W.LocalGet 1, W.LocalGet 2, W.i64GtU, W.i32Or, W.If (failing msg "slice: index out of range")]
+          <> [W.LocalGet 2, W.LocalGet 1, W.i64Sub, W.LocalSet 3]
+          <> new 3 4
+          <> copy 4 [W.I64Const 0] 0 [W.LocalGet 1] 3
+          <> [W.LocalGet 4])
+    , ("bytes_append", \typeIx _ -> Body "Core.Bytes.append" (typeIx (FuncType 2 1)) 4 $
+          len 0 <> [W.LocalSet 2] <> len 1 <> [W.LocalSet 3]
+          <> [W.LocalGet 2, W.LocalGet 3, W.i64Add, W.LocalSet 4]
+          <> new 4 5
+          <> copy 5 [W.I64Const 0] 0 [W.I64Const 0] 2
+          <> copy 5 [W.LocalGet 2] 1 [W.I64Const 0] 3
+          <> [W.LocalGet 5])
+    ]
+    where
+    len s = [W.LocalGet s, W.i32WrapI64, W.Load64 0]
+
+    failing msg m = [msg m, W.Call failIndex, W.Unreachable]
+
+    -- Bytes of the length in local n, to be filled in, in local p.
+    new n p = [ W.LocalGet n, W.I64Const 15, W.i64Add, W.I64Const (-8), W.i64And, W.Call allocIndex, W.LocalTee p
+              , W.i32WrapI64, W.LocalGet n, W.Store64 0 ]
+
+    -- From index from of local s's bytes, into local d's at index to, as many
+    -- as local n says.
+    copy d to s from n = [W.LocalGet d, W.I64Const 8, W.i64Add] <> to <> [W.i64Add, W.i32WrapI64]
+                         <> [W.LocalGet s, W.I64Const 8, W.i64Add] <> from <> [W.i64Add, W.i32WrapI64]
+                         <> [W.LocalGet n, W.i32WrapI64, W.MemoryCopy]
 
 letRecTrap :: (FuncType -> Int) -> (ByteString -> W.Instr) -> Int -> Body
 letRecTrap typeIx msg k = Body [i|lang3.letrec_trap_#{k}|] (typeIx (FuncType k 1)) 0
