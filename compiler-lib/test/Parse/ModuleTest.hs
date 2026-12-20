@@ -11,7 +11,7 @@ import qualified Data.ByteString.Char8 as C8
 import qualified Data.Set as S
 import           Data.String.Interpolate (i)
 
-import Test.Tasty       (TestTree, testGroup)
+import Test.Tasty       (TestTree, localOption, mkTimeout, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 
 tests :: TestTree
@@ -174,6 +174,14 @@ tests = testGroup "Parse.Module"
     , testCase "a signature's context before bracketed parameters" $
         typeSigsAre "f : (Show a, Eq b) => (a, b) -> a"
             [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (tyArr [TyVar "a", TyVar "b"] (TyVar "a"))]
+
+    , localOption (mkTimeout 1000000) $ testCase "nested brackets parse in time linear in their depth" $ do
+        let nested 0 = "Int"
+            nested n = "(" <> nested (n - 1 :: Int) <> ")"
+            params 0 = "a"
+            params n = "(" <> params (n - 1 :: Int) <> ", b) -> c"
+        typeSigsAre ("f : " <> nested 30) [TypeSig "f" [] (TyCon "Int")]
+        typeSigsAre ("f : " <> params 30) [TypeSig "f" [] (iterate (\t -> tyArr [t, TyVar "b"] (TyVar "c")) (TyVar "a") !! 30)]
 
     , testCase "bracketed types are only parameters" $
         case runModule "f : (a, b)\nf = 1" of

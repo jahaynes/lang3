@@ -180,15 +180,11 @@ parseSignature = do
     _    <- notAtLineStart (token TColon)
     TypeSig name <$> (parseContext <|> pure []) <*> parseType
 
+-- | Bracketed parameters are only an arrow's: (a, b) -> c.
 parseType :: Parser ParseState (Type ByteString)
-parseType = (parseParams >>= parseArrow)
-        <|> (parseAppliedType >>= \t -> parseArrow [t] <|> pure t)
-
-    where
-    parseParams = notAtLineStart (token TLParen) *> (several <$> parseType <*> another <*> many another) <* token TRParen
-    another     = token TComma *> parseType
-
-    several t u ts = t : u : V.toList ts
+parseType = parseWhileColumns1 MoreRight parseTypeAtom >>= \case
+    (Params ps, []) -> parseArrow ps
+    (a, as)         -> foldl TyApp <$> single a <*> traverse single as >>= \t -> parseArrow [t] <|> pure t
 
 -- | An arrow from some parameters, and its result. A single effect can go
 -- without braces if it touches the arrow: a ->IO b, but a -> List b.
@@ -209,15 +205,30 @@ touchingArrow p = Parser $ \ps ->
         then runParser p ps
         else Left "Not touching the arrow"
 
-parseAppliedType :: Parser ParseState (Type ByteString)
-parseAppliedType = uncurry (foldl TyApp) <$> parseWhileColumns1 MoreRight parseAtomicType
+data TypeAtom = One (Type ByteString)
+              | Params [Type ByteString]
+
+-- | A bracket is parsed once, whether it turns out to be parameters or a
+-- type.
+parseTypeAtom :: Parser ParseState TypeAtom
+parseTypeAtom = notAtLineStart $
+        (One . TyVar <$> parseLowerStart)
+    <|> (One . TyCon <$> parseConName)
+    <|> (One (TyCon (builtin unitConstructor)) <$ parseUnit)
+    <|> (bracketed <$> (token TLParen *> parseType) <*> many (token TComma *> parseType) <* token TRParen)
+
+    where
+    bracketed t ts
+        | null ts   = One t
+        | otherwise = Params (t : V.toList ts)
 
 parseAtomicType :: Parser ParseState (Type ByteString)
-parseAtomicType = notAtLineStart $
-        (TyVar <$> parseLowerStart)
-    <|> (TyCon <$> parseConName)
-    <|> (TyCon (builtin unitConstructor) <$ parseUnit)
-    <|> (token TLParen *> parseType <* token TRParen)
+parseAtomicType = parseTypeAtom >>= single
+
+single :: TypeAtom -> Parser ParseState (Type ByteString)
+single = \case
+    One t    -> pure t
+    Params _ -> Parser (const (Left "bracketed types are an arrow's parameters"))
 
 atLineStart :: Parser ParseState a -> Parser ParseState a
 atLineStart p = Parser $ \ps ->
