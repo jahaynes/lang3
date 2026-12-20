@@ -54,6 +54,7 @@ runRegisterMachine t prog = do
         cells <- case s of
                      StaticClosure l -> (\a -> [a, 0]) <$> codeAddr l
                      StaticData tag  -> pure [tag]
+                     StaticValue _   -> pure [0, 0]
         let (m', addr) = alloc m (length cells)
         pure (m' { heap = foldl' (\h (off, v) -> IM.insert (addr + off) v h) (heap m') (zip [0 ..] cells) }, addr : addrs)
 

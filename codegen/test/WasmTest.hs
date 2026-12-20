@@ -185,6 +185,15 @@ tests = testGroup "WebAssembly"
             "{ Main: { greet: (s, n) => new TextDecoder().decode(s).repeat(Number(n)) + '!', big: w => w > 2n ** 63n } }"
             >>= (@?= Right "ababab!\n1\n")
 
+    , testCase "a top-level value is evaluated once, when it's first used" $
+        embedded "foreign tick : () -> Int\nunused = tick ()\ncount = tick ()\nmain = count * 10 + count"
+            "{ Main: { tick: (() => { let n = 0n; return () => ++n })() } }"
+            >>= (@?= Right "11\n")
+
+    , testCase "a top-level value that depends on itself fails" $
+        run "x : Int\nx = x + 1\nmain = x" ""
+            >>= (@?= Right (ExitFailure 1, "", "the value of Main.x depends on itself\n"))
+
     , testCase "Bytes arrive as a Uint8Array, and one can be given back" $
         embedded "foreign rev : Bytes -> Bytes\nmain () =\n    putLine (rev \"abc\")\n    0"
             "{ Main: { rev: b => b instanceof Uint8Array ? b.reverse() : new Uint8Array() } }"
@@ -216,10 +225,23 @@ tests = testGroup "WebAssembly"
             case (one, two) of
                 (Right a, Right (b, ran)) -> (a == b, ran) @?= (True, (ExitFailure 116, "", ""))
                 _                         -> assertFailure (show (one, two))
+
+        , testCase "and shares a top-level value with the others that specialise it" $
+            builtFrom (libraryDir >>= \lib -> loadWith (\case
+                                                          ModuleName ["Lib"] -> pure (Right tickLib)
+                                                          name               -> fromDisk [lib] name) tickMain)
+                      (\dir -> do
+                          writeFile (dir </> "embed.mjs") "import { main } from \"./main.mjs\"\nlet n = 0n\nconsole.log(String(await main({ Lib: { tick: () => ++n } })))\n"
+                          (_, printed, errors) <- readProcessWithExitCode "node" [dir </> "embed.mjs"] ""
+                          pure (printed <> errors))
+                >>= (@?= Right "11\n")
         ]
     ]
     where
     mainOne = "import Lib\n\nmain = if greeting == \"hello\" then twice inc 1 + four + (adder 10) 5 + size (shout \"hi\") else 0\n"
+    -- Lib and Main each have a copy of boxed at List Int.
+    tickLib  = "import Collections.List\n\nexport (Pair(..), boxed, ints)\n\nPair a b = Pair a b\n\nforeign tick : () -> Int\n\nboxed = Pair (tick ()) Nil\n\nints : Pair Int (List Int)\nints = boxed\n"
+    tickMain = "import Lib\nimport Collections.List\n\nfirst : Pair a b -> a\nfirst p = case p of\n    Pair a _ -> a\n\nmine : Pair Int (List Int)\nmine = boxed\n\nmain = first ints * 10 + first mine\n"
     mainTwo = "import Pad\nimport Lib\n\nmain = size (shout \"hey\") + (adder 100) 5 + four + (if pad == greeting then 1000 else twice inc 1) + padded - 2\n"
 
 bounds :: ByteString

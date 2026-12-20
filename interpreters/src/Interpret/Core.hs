@@ -1,9 +1,10 @@
 module Interpret.Core ( runCore
                       ) where
 
-import Core.Expression  (Expr (..), Term (..), shortCircuitsOn)
+import Core.Expression  (Expr (..), Term (..), shortCircuitsOn, takesArguments)
 import Core.Module      (Fun (..), Module (..), entryPoint, unitConstructor)
 import Interpret.Common
+import Interpret.Eval   (topLevelValue)
 import Interpret.Host   (hostEnv)
 import TypeSystem.Types (DataDefn (..), DCon (..), renderName)
 
@@ -25,7 +26,12 @@ runCore md =
         v                                 -> v
 
     globals = M.map pure (hostEnv (getForeigns md))
-              <> M.fromList [ (n, eval arities globals mempty e) | Fun n e <- getFunDefns md ]
+              <> M.fromList [ (n, global n e) | Fun n e <- getFunDefns md ]
+
+    -- Shared, so each is evaluated once.
+    global n e
+        | takesArguments e = eval arities globals mempty e
+        | otherwise        = topLevelValue n (eval arities globals mempty e)
 
     arities = M.fromList [ (c, length ts)
                          | DataDefn _ _ cs <- getDataDefns md

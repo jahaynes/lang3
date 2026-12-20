@@ -4,6 +4,7 @@ module Interpret.Anf ( runAnf
 import Core.Expression  (Term (..))
 import Core.Module      (TypeSig, startPoint)
 import Interpret.Common
+import Interpret.Eval   (topLevelValue)
 import Interpret.Host   (hostEnv)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (renderName)
@@ -22,11 +23,15 @@ runAnf foreigns (NModule fs) =
         Nothing -> failWith "no start"
         Just f  -> call funs f M.empty []
     where
-    funs = Funs (M.fromList [ (n, f) | f@(NFun n _ _ _ _) <- fs ]) (hostEnv foreigns)
+    funs = Funs (M.fromList [ (n, f) | f@(NFun n _ _ _ _) <- fs ]) (hostEnv foreigns) topValues
+
+    -- Shared, so each is evaluated once.
+    topValues = M.fromList [ (n, topLevelValue n (call funs f M.empty [])) | f@(NFun n _ fvs [] _) <- fs, S.null fvs, n /= startPoint ]
 
 data Funs t s =
     Funs { defined :: !(Map s (NFun t s))
          , hosted  :: !(Env s)
+         , values  :: Map s (Eval s (Value s))
          }
 
 call :: (Ord s, IsString s, Show s)
@@ -69,6 +74,9 @@ evalN funs = go
 evalC :: (Ord s, IsString s, Show s)
       => Funs t s -> Env s -> CExpr t s -> Eval s (Value s)
 evalC funs env = \case
+
+    CApp _ (ATerm (Var _ f)) [] | Just _ <- global f, Just v <- M.lookup f (values funs) ->
+        v
 
     CApp _ (ATerm (Var _ f)) xs | Just fun <- global f -> do
         xs' <- traverse (atom funs env) xs
@@ -126,7 +134,7 @@ term funs env = \case
             case () of
                 _ | not (S.null fvs) ->
                       failWith [i|closure code #{renderName v} referenced without mkclo|]
-                  | null ps   -> call funs fun M.empty []
+                  | null ps   -> M.findWithDefault (call funs fun M.empty []) v (values funs)
                   | otherwise -> pure (closure funs fun M.empty)
         | Just x <- M.lookup v (hosted funs) -> pure x
         | otherwise ->

@@ -416,6 +416,10 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "don't fail in a top-level value not used" $
             runsTo "x : Int\nx = error \"x\"\nmain = 5" "5"
 
+        , testCase "fail if they depend on themselves" $ do
+            failsWith "the value of Main.x depends on itself" "x : Int\nx = x + 1\nmain = x"
+            failsWith "the value of Main.a depends on itself" "a : Int\na = b + 1\nb : Int\nb = a\nmain = a"
+
         , testCase "in IO, after output" $
             failsWith "boom" "main : () ->IO Int\nmain () =\n    putLine \"a\"\n    error \"boom\""
 

@@ -7,6 +7,7 @@ import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
 import Core.Expression                        (Op (And, Equals, Minus, NotEquals, Or), Pattern (..), Term (..))
 import Core.Module                            (ModuleName, boolConstructor, startPoint, unitConstructor)
 import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..))
+import Transform.Names                        (initialiser)
 import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), Type (..), renderName, typeBool)
 
 import           Control.Monad              (foldM, forM_, unless, when)
@@ -189,8 +190,17 @@ compileHost f =
                 finish (Return d)
         pure (er : xs)
 
+-- | A top-level value is evaluated the first time it's used, and kept.
 compileFun :: NFun Ty Name -> Compile ()
-compileFun (NFun n _ fvs ps body) =
+compileFun (NFun n _ fvs ps body)
+    | null ps, S.null fvs, n /= startPoint = do
+        compileBody (initialiser n) fvs ps body
+        cached n
+    | otherwise =
+        compileBody n fvs ps body
+
+compileBody :: Name -> Set Name -> [Name] -> NExpr Ty Name -> Compile ()
+compileBody n fvs ps body =
     function (Fun n) n $ do
         er <- freshReg
         rs <- traverse bindFresh ps
@@ -199,6 +209,48 @@ compileFun (NFun n _ fvs ps body) =
             emit (ReadHeap r er ix)
         tailN body
         pure (er : rs)
+
+-- | Its static's first word is 0 before it's evaluated, 1 while it is, and
+-- 2 once its second word is its value.
+cached :: Name -> Compile ()
+cached n =
+    function (Fun n) n $ do
+        er    <- freshReg
+        cell  <- loadStatic (StaticValue (Fun n))
+        state <- freshReg
+        emit (ReadHeap state cell 0)
+        two   <- freshReg
+        emit (Mov two 2)
+        done  <- freshReg
+        emit (Bin done Signed Equals state two)
+        kept       <- freshLabel
+        notYet     <- freshLabel
+        evaluating <- freshLabel
+        evaluate   <- freshLabel
+        finish (Branch done kept notYet)
+
+        enter kept
+        v <- freshReg
+        emit (ReadHeap v cell 1)
+        finish (Return v)
+
+        enter notYet
+        finish (Branch state evaluating evaluate)
+
+        enter evaluating
+        finish (Trap [i|the value of #{renderName n} depends on itself|])
+
+        enter evaluate
+        one <- freshReg
+        emit (Mov one 1)
+        emit (WriteHeap cell 0 one)
+        env <- freshReg
+        emit (Mov env 0)
+        v' <- call (Direct (Fun (initialiser n))) [env]
+        emit (WriteHeap cell 1 v')
+        emit (WriteHeap cell 0 two)
+        finish (Return v')
+        pure [er]
 
 tailN :: NExpr Ty Name -> Compile ()
 tailN = \case

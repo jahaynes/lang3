@@ -224,6 +224,7 @@ static :: Int -> Static Label -> Builder
 static ix s = [i|.balign 8\nstatic_#{ix}:\n|] <> case s of
     StaticClosure l -> ins [i|.quad #{sym l}, 0|]
     StaticData tag  -> ins [i|.quad #{intDec tag}|]
+    StaticValue _   -> ins ".quad 0, 0"
 
 failWith :: String -> Either ByteString a
 failWith = Left . C8.pack

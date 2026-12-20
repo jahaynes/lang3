@@ -1,5 +1,6 @@
 module Transform.Names ( anfTemp
                        , etaParam
+                       , initialiser
                        , ignoredParam
                        , instanceFunName
                        , isSymbolChar
@@ -59,6 +60,10 @@ specialisationName origName args =
 
 etaParam :: IsString s => Int -> s
 etaParam = numbered "eta$"
+
+-- | f$init: what evaluates the top-level value f, the first time it's used.
+initialiser :: (IsString s, Semigroup s) => s -> s
+initialiser top = top <> "$init"
 
 -- | f$0: a lambda lifted out of the top level f.
 lifted :: (IsString s, Semigroup s) => s -> Int -> s

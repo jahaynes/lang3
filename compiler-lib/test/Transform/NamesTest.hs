@@ -51,6 +51,7 @@ generated =
     , ("unit",           map unitParam [0 .. 20])
     , ("ignored",        map ignoredParam [0 .. 20])
     , ("start",          [startPoint])
+    , ("initialiser",    map initialiser (sources <> instances <> specialisations))
     ]
 
 instances :: [ByteString]

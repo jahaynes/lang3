@@ -187,6 +187,14 @@ tests = testGroup "PortableHostInterface"
             , "    + 16 * bit (truth 0) + 32 * bit (truth 2 == True)"
             ]) "45"
 
+    , testCase "a top-level value is evaluated once, when it's first used" $
+        gives ["int64_t l3_host_Main_tick(int64_t unit) { static int64_t n; return ++n; }"]
+            "foreign tick : () -> Int\nunused = tick ()\ncount = tick ()\nresult = count * 10 + count" "11"
+
+    , testCase "a top-level value that depends on itself fails" $
+        runWithErrors [] "x : Int\nx = x + 1\nmain = x" ""
+            >>= (@?= Right (ExitFailure 1, "", "the value of Main.x depends on itself\n"))
+
     , testCase "C can take and return a Bytes" $
         printsTo [C8.unlines
             [ "l3_bytes *l3_host_Main_twice(const l3_bytes *s) {"

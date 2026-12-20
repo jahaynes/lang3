@@ -39,6 +39,7 @@ runAbstractMachine prog = enter start (entryAddr prog)
         let cells = case s of
                         StaticClosure code -> [code, 0]
                         StaticData tag     -> [tag]
+                        StaticValue _      -> [0, 0]
             (m', addr) = alloc m (length cells)
         in (m' { heap = foldl' (\h (off, v) -> IM.insert (addr + off) v h) (heap m') (zip [0 ..] cells) }, addr : addrs)
 

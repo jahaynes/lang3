@@ -25,6 +25,7 @@ renderProgramWhere keep prog = unlines $
     keepStatic = \case
         StaticClosure l -> keep l
         StaticData _    -> True
+        StaticValue l   -> keep l
 
     order = \case
         Entry      -> (0 :: Int, "", -1)
@@ -36,6 +37,7 @@ renderProgramWhere keep prog = unlines $
     static = \case
         StaticClosure l -> [i|closure #{renderLabel l}|]
         StaticData tag  -> [i|data #{tag}|]
+        StaticValue l   -> [i|value of #{renderLabel l}|]
 
     function (Function l ps bs) =
         "" : [i|fun #{renderLabel l}(#{intercalate ", " (map reg ps)}):|]

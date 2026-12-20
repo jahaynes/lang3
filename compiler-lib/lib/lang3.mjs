@@ -32,6 +32,7 @@ export async function load(program, host = {}) {
     heap.exports = runtime
     const core = coreHost(heap, runtime)
     const units = {}
+    const values = {}
     let main
 
     for (const module of unitWasms) {
@@ -54,7 +55,9 @@ export async function load(program, host = {}) {
                 const arity = field.slice("table_".length)
                 imports.lang3[field] = runtime[field]
                 imports.lang3[`table_base_${arity}`] = runtime[field].grow(tables[arity] ?? 0)
-            } else if (from.startsWith("l3:"))
+            } else if (from === "lang3.values")
+                (imports[from] ??= {})[field] = values[field] ??= cell(runtime)
+            else if (from.startsWith("l3:"))
                 (imports[from] ??= {})[field] = units[from.slice("l3:".length)][field]
         }
 
@@ -64,6 +67,14 @@ export async function load(program, host = {}) {
     }
 
     return { main: () => main() }
+}
+
+// Where a top-level value is kept once it's evaluated: zeroed, as it isn't
+// yet.
+function cell(runtime) {
+    const at = Number(runtime.alloc(16n))
+    new BigInt64Array(runtime.memory.buffer, at, 2).fill(0n)
+    return at
 }
 
 // Run by node, exits with main's result, as a native program does: one past

@@ -67,8 +67,9 @@ tests = testGroup "Compile"
 
         , testCase "numbering its own statics and strings, which the program has once" $
             withUnits $ \us -> do
-                [ (unitStatics u, unitStrings u) | u <- us, unitModule u `elem` [lib, mainModuleName] ]
+                [ ([ s | s@StaticClosure{} <- unitStatics u ], unitStrings u) | u <- us, unitModule u `elem` [lib, mainModuleName] ]
                     @?= replicate 2 ([StaticClosure (Fun "Lib.inc")], ["hello"])
+                [ l | u <- us, StaticValue l <- unitStatics u ] @?= [Fun "Lib.greeting", Fun "Lib.four", Fun "Main.main"]
                 prog <- withProgram pure
                 length (filter (== StaticClosure (Fun "Lib.inc")) (programStatics prog)) @?= 1
                 length (filter (== "hello") (programStrings prog)) @?= 1

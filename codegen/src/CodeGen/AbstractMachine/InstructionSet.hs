@@ -77,6 +77,7 @@ data Function l =
 data Static l
     = StaticClosure !l
     | StaticData !Int
+    | StaticValue !l
         deriving (Eq, Ord, Show, Functor, Foldable, Traversable)
 
 data Program l =

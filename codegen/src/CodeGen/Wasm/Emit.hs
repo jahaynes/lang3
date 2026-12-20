@@ -27,7 +27,7 @@ data Ctx =
         , tableOf   :: !(Map Int Int)
         , hostIndex :: !(Map HostFunction Int)
         , strAddrs  :: ![Int]
-        , statAddrs :: ![Int]
+        , statAddrs :: ![[W.Instr]]
         , msgAddrs  :: !(Map ByteString Int)
         }
 
@@ -82,7 +82,7 @@ emitUnit homes arities entry u = do
                   , tableOf   = M.fromList (zip tables [0 ..])
                   , hostIndex = M.fromList (zip hosts [3 ..])
                   , strAddrs  = strAddrs'
-                  , statAddrs = statAddrs'
+                  , statAddrs = zipWith staticAddr statAddrs' (unitStatics u)
                   , msgAddrs  = M.fromList (zip messages msgAddrs')
                   }
         initIx = firstImported + length imported + length own
@@ -100,6 +100,7 @@ emitUnit homes arities entry u = do
                      <> [ Import "lang3" [i|table_#{k}|] ImportTable | k <- tables ]
                      <> [Import "lang3" "memory_base" ImportGlobal]
                      <> [ Import "lang3" [i|table_base_#{k}|] ImportGlobal | k <- tables ]
+                     <> [ Import "lang3.values" (C8.pack (labelName l)) ImportGlobal | l <- values ]
         , wasmFuncs   = bodies <> [ initBody | not (null inits) ]
         , wasmTables  = []
         , wasmMemory  = Nothing
@@ -121,7 +122,14 @@ emitUnit homes arities entry u = do
     slots    = M.fromListWith (flip (<>)) [ (arities M.! l, [l]) | l <- taken u ]
     messages = distinct (runtimeMessages <> [ m | fn <- own, Block _ _ (Trap m) <- funBlocks fn ])
     strings  = unitStrings u <> messages
-    cells    = map (\case StaticClosure _ -> [0, 0]; StaticData tag -> [tag]) (unitStatics u)
+    cells    = map (\case StaticClosure _ -> [0, 0]; StaticData tag -> [tag]; StaticValue _ -> []) (unitStatics u)
+    values   = [ l | StaticValue l <- unitStatics u ]
+
+    -- A top-level value's cell is the loader's, so that every unit with a
+    -- copy of it shares one.
+    staticAddr a = \case
+        StaticValue l -> global (1 + length tables + length (takeWhile (/= l) values))
+        _             -> address a
 
     layout = [i|{"name":"#{renderModuleName (unitModule u)}","memory":#{size},"tables":{#{B.intercalate "," (map slotCount (M.toList slots))}}}|] :: ByteString
 
@@ -149,6 +157,7 @@ staticInit :: Ctx -> Int -> Static Label -> Either ByteString [W.Instr]
 staticInit ctx a = \case
     StaticClosure l -> maybe (bad [i|static closure of #{show l}, which has no address|]) (\code -> Right ([W.GlobalGet 0] <> code <> [W.Store64 a])) (M.lookup l (funAddr ctx))
     StaticData _    -> Right []
+    StaticValue _   -> Right []
 
 unitImport :: ModuleName -> ByteString
 unitImport m = "l3:" <> renderModuleName m
@@ -293,7 +302,7 @@ instr ctx locals = \case
     Bin d s op a b    -> (<> [set d]) <$> arithmetic ctx locals s op (get a) (get b)
     StrBin d op a b   -> (\c -> [get a, get b, W.Call strcmpIndex, W.I64Const 0, c, W.i64ExtendI32U, set d]) <$> comparison Signed op
     LoadStr d ix      -> (\a -> address a <> [set d]) <$> nth "string" (strAddrs ctx) ix
-    LoadStatic d ix   -> (\a -> address a <> [set d]) <$> nth "static" (statAddrs ctx) ix
+    LoadStatic d ix   -> (<> [set d]) <$> nth "static" (statAddrs ctx) ix
     LoadFunAddr d l   -> maybe (bad [i|#{show l} has no address|]) (\a -> Right (a <> [set d])) (M.lookup l (funAddr ctx))
     Call d f xs       -> (\c -> map get xs <> c <> [set d]) <$> case f of
         Direct l   -> maybe (bad [i|call to #{show l}, which isn't a function|]) (\ix -> Right [W.Call ix]) (M.lookup l (funIndex ctx))
