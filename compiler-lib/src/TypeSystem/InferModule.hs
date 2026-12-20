@@ -16,6 +16,7 @@ import TypeSystem.Common
 import TypeSystem.ConstraintSolver
 import TypeSystem.Effects
 import TypeSystem.InferExpression
+import TypeSystem.Kinds
 import TypeSystem.Recursion        (checkRecursion)
 import TypeSystem.Types
 import TypeSystem.TypesCallGraph   (buildModuleGraph)
@@ -54,15 +55,16 @@ inferModule = inferModuleWith mempty
 
 data Imported s =
     Imported { importedEnv         :: !(Env s)
-             , importedTypeArities :: !(Map s Int)
+             , importedTypeKinds   :: !(Map s Kind)
              , importedClasses     :: !(ClassEnv s)
+             , importedClassKinds  :: !(Map s Kind)
              } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Imported s) where
-    Imported e a c <> Imported e' a' c' = Imported (e <> e') (a <> a') (c <> c')
+    Imported e a c k <> Imported e' a' c' k' = Imported (e <> e') (a <> a') (c <> c') (k <> k')
 
 instance Ord s => Monoid (Imported s) where
-    mempty = Imported mempty mempty mempty
+    mempty = Imported mempty mempty mempty mempty
 
 inferModuleWith :: (IsString s, Ord s, Show s)
                 => Imported s
@@ -76,27 +78,25 @@ inferModuleWith imported md = inlinePrimitives <$> do
 
     checkDuplicates $ [ t | DataDefn t _ _ <- dataDefns ] <> [ c | ClassDefn _ c _ _ <- getClasses md ]
 
-    let tyArities = typeArities (importedTypeArities imported) dataDefns
+    tyKinds <- typeKinds (importedTypeKinds imported) dataDefns
 
-    mapM_ (checkFieldKinds tyArities) dataDefns
-
-    foreignEnv <- M.fromList <$> traverse (checkForeign tyArities) (getForeigns md)
+    foreignEnv <- M.fromList <$> traverse (checkForeign tyKinds) (getForeigns md)
 
     ctorEnv <- foldM dataDefnToType (importedEnv imported `M.union` foreignEnv) dataDefns
 
     let knownClasses = S.fromList [ c | ClassDefn _ c _ _ <- getClasses md ]
                        <> M.keysSet (ceClasses (importedClasses imported))
 
-    classes <- M.fromList <$> traverse (checkClass tyArities knownClasses) (getClasses md)
+    classes <- M.fromList <$> traverse (checkClass knownClasses) (getClasses md)
+
+    clKinds <- classKinds tyKinds (importedClassKinds imported) (getClasses md)
 
     checkSuperclassCycles classes
 
     let ownTypes = S.fromList [ t | DataDefn t _ _ <- dataDefns ]
         classesOnly = ClassEnv classes mempty <> importedClasses imported
 
-    mapM_ (checkClassArity classesOnly) (M.toList classes)
-
-    ce <- foldM (checkInstance tyArities (M.keysSet classes) ownTypes) classesOnly (getInstances md)
+    ce <- foldM (checkInstance tyKinds clKinds (M.keysSet classes) ownTypes) classesOnly (getInstances md)
 
     mapM_ (checkSuperInstances ce) (getInstances md)
 
@@ -105,7 +105,7 @@ inferModuleWith imported md = inlinePrimitives <$> do
                    <> [ c | DataDefn _ _ cs <- dataDefns, DCon c _ <- cs ]
                    <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
 
-    sigs <- checkTypeSigs tyArities ce (M.keysSet untyped) (getTypeSigs md)
+    sigs <- checkTypeSigs tyKinds clKinds ce (M.keysSet untyped) (getTypeSigs md)
 
     let sigEnv = sigs `M.union` M.fromList (concatMap (instanceSigs ce) (getInstances md))
 
@@ -150,9 +150,9 @@ inferModuleWith imported md = inlinePrimitives <$> do
     typedMd <$ checkRecursion ce env typedMd
 
 -- | A foreign function's type is only over what every host can represent.
-checkForeign :: (IsString s, Ord s, Show s) => Map s Int -> TypeSig s -> Either s (s, Polytype s)
-checkForeign tyArities (TypeSig n ctx t) = do
-    checkKinds tyArities [iii|the type of foreign function #{renderName n}|] t
+checkForeign :: (IsString s, Ord s, Show s) => Map s Kind -> TypeSig s -> Either s (s, Polytype s)
+checkForeign tyKinds (TypeSig n ctx t) = do
+    checkTypeKinds tyKinds mempty [iii|the type of foreign function #{renderName n}|] [] t
     case t of
         TyArr ps e r | null ctx, S.null (effectVars e), all (`elem` [typeBool, typeInt, typeBytes, typeUnit, typeWord]) (r : ps) ->
             pure (n, Forall [] [] t)
@@ -181,8 +181,8 @@ checkEntryPoint typed =
 -- | A class's methods' types must each mention its type variable: a use of
 -- a method then says which instance it needs. Its superclasses are known
 -- classes, of its own type variable.
-checkClass :: (IsString s, Ord s, Show s) => Map s Int -> Set s -> ClassDefn s -> Either s (s, ClassInfo s)
-checkClass tyArities known (ClassDefn ctx c v ms) = do
+checkClass :: (IsString s, Ord s, Show s) => Set s -> ClassDefn s -> Either s (s, ClassInfo s)
+checkClass known (ClassDefn ctx c v ms) = do
     forM_ ctx $ \p@(Pred s t) -> do
         unless (s `S.member` known) $
             failS [iii|unknown superclass #{renderName s} of class #{renderName c}|]
@@ -191,7 +191,6 @@ checkClass tyArities known (ClassDefn ctx c v ms) = do
             variable #{renderName v}, not #{renderPred p}
         |]
     forM_ ms $ \(m, t) -> do
-        checkKinds tyArities [iii|the type of method #{renderName m}|] t
         checkEffectVars [iii|the type of method #{renderName m}|] t
         unless (v `S.member` freeInType t) $ failS [iii|
             the type of method #{renderName m}, #{renderType t}, doesn't mention
@@ -208,25 +207,6 @@ checkSuperclassCycles classes =
         []      -> pure ()
         grp : _ -> failS [iii|
             the superclasses of #{intercalate ", " (map renderName (S.toList grp))} form a cycle
-        |]
-
-checkClassArity :: (IsString s, Ord s, Show s) => ClassEnv s -> (s, ClassInfo s) -> Either s ()
-checkClassArity ce (c, ci) = do
-    forM_ (M.toList (ciMethods ci)) $ \(m, t) ->
-        checkArgumentCounts ce [iii|the type of method #{renderName m}|] t (Pred c (TyVar (ciVar ci)))
-    forM_ (ciSupers ci) $ \s ->
-        unless (classArity ce s == classArity ce c) $ failS [iii|
-            class #{renderName c} is of types taking #{classArity ce c} argument(s), but its
-            superclass #{renderName s} is of types taking #{classArity ce s}
-        |]
-
-checkArgumentCounts :: (IsString s, Ord s, Show s) => ClassEnv s -> String -> Type s -> Pred s -> Either s ()
-checkArgumentCounts ce context t (Pred c ct) =
-    case [ n | TyVar v <- [ct], n <- argumentCounts v t, n /= classArity ce c ] of
-        []    -> pure ()
-        n : _ -> failS [iii|
-            #{renderType ct} takes #{classArity ce c} argument(s) in class #{renderName c}, but is
-            given #{n} in #{context}
         |]
 
 -- | An instance needs an instance of each of its class's superclasses at
@@ -255,13 +235,14 @@ checkSuperInstances ce (InstanceDefn ctx c t _) =
 -- can only be defined in its class's module or its type's (it can't be an
 -- orphan), so with imports acyclic, a duplicate is always either in this
 -- module or imported by it.
-checkInstance :: (IsString s, Ord s, Show s) => Map s Int
+checkInstance :: (IsString s, Ord s, Show s) => Map s Kind
+                                             -> Map s Kind
                                              -> Set s
                                              -> Set s
                                              -> ClassEnv s
                                              -> InstanceDefn s
                                              -> Either s (ClassEnv s)
-checkInstance tyArities ownClasses ownTypes ce (InstanceDefn ctx c t ms) = do
+checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t ms) = do
 
     ci <- maybe (failS [iii|unknown class #{renderName c} in instance #{described}|]) pure
                 (M.lookup c (ceClasses ce))
@@ -273,14 +254,6 @@ checkInstance tyArities ownClasses ownTypes ce (InstanceDefn ctx c t ms) = do
                  applied to distinct type variables
              |]
 
-    case (classArity ce c, M.lookup k tyArities) of
-        (n, Just total) | n > 0 ->
-            unless (total - length vs == n) $ failS [iii|
-                class #{renderName c} is of types taking #{n} argument(s), but #{renderType t} takes
-                #{max 0 (total - length vs)}, in instance #{described}
-            |]
-        _ -> checkKinds tyArities [iii|instance #{described}|] t
-
     forM_ ctx $ \p@(Pred c' ct) -> do
         unless (c' `M.member` ceClasses ce) $
             failS [iii|unknown class #{renderName c'} in the context of instance #{described}|]
@@ -290,6 +263,8 @@ checkInstance tyArities ownClasses ownTypes ce (InstanceDefn ctx c t ms) = do
                      the context of instance #{described} can only constrain its
                      type variables, not #{renderPred p}
                  |]
+
+    checkInstanceKinds tyKinds clKinds defn
 
     unless (c `S.member` ownClasses || k `S.member` ownTypes) $ failS [iii|
         orphan instance #{described}: it can only be defined in the module
@@ -388,19 +363,19 @@ dataDefnToType env (DataDefn typeName params dcons) =
 
 -- | Each signature is for a function defined in the module, and there's at
 -- most one per function. Its context only constrains its type's variables.
-checkTypeSigs :: (IsString s, Ord s, Show s) => Map s Int
+checkTypeSigs :: (IsString s, Ord s, Show s) => Map s Kind
+                                             -> Map s Kind
                                              -> ClassEnv s
                                              -> Set s
                                              -> [TypeSig s]
                                              -> Either s (Map s (Polytype s))
-checkTypeSigs tyArities ce defined = foldM add mempty
+checkTypeSigs tyKinds clKinds ce defined = foldM add mempty
 
     where
     add acc (TypeSig n ctx t)
         | n `M.member` acc         = failS [iii|duplicate type signature for #{renderName n}|]
         | not (S.member n defined) = failS [iii|type signature for #{renderName n}, which is not defined|]
         | otherwise = do
-            checkKinds tyArities [iii|the type signature for #{renderName n}|] t
             checkEffectVars [iii|the type signature for #{renderName n}|] t
             forM_ ctx $ \p@(Pred c ct) -> do
                 unless (c `M.member` ceClasses ce) $
@@ -411,44 +386,8 @@ checkTypeSigs tyArities ce defined = foldM add mempty
                              the type signature for #{renderName n} can only constrain
                              type variables of its type, not #{renderPred p}
                          |]
-                checkArgumentCounts ce [iii|the type signature for #{renderName n}|] t p
+            checkTypeKinds tyKinds clKinds [iii|the type signature for #{renderName n}|] ctx t
             pure (M.insert n (Forall (typeVarsInOrder t) (nubOrd ctx) t) acc)
-
-checkFieldKinds :: (IsString s, Ord s, Show s) => Map s Int -> DataDefn s -> Either s ()
-checkFieldKinds tyArities (DataDefn typeName _ dcons) =
-    sequence_ [ checkKinds tyArities [iii|constructor #{renderName dc} of data type #{renderName typeName}|] f
-              | DCon dc fields <- dcons, f <- fields ]
-
-typeArities :: (IsString s, Ord s) => Map s Int -> [DataDefn s] -> Map s Int
-typeArities imported dataDefns =
-    M.fromList ( [ (c, 0) | TyCon c <- [typeInt, typeBytes, typeWord] ]
-              <> [ (c, length ps) | DataDefn c ps _ <- dataDefns ] )
-    `M.union` imported
-
-checkKinds :: (IsString s, Ord s, Show s) => Map s Int -> String -> Type s -> Either s ()
-checkKinds tyArities context = go []
-    where
-    go args = \case
-        TyApp f x  -> go [] x *> go (x : args) f
-        TyArr ps e r -> do
-            forM_ (S.toList (effectNames e S.\\ knownEffects)) $ \n ->
-                failS [iii|unknown effect #{renderName n} in #{context}|]
-            mapM_ (go []) (r : ps) *> noArgs
-        TyVar _    -> pure ()
-        TyCon c    -> case M.lookup c tyArities of
-            Nothing -> failS [iii|unknown type #{renderName c} in #{context}|]
-            Just k | k == length args -> pure ()
-                   | otherwise -> failS [iii|
-                         type #{renderName c} takes #{k :: Int} argument(s), but is given
-                         #{length args} in #{context}
-                     |]
-        where
-        noArgs | null args = pure ()
-               | otherwise = failS [iii|a function type is applied to arguments in #{context}|]
-
--- | IO is every effect there is, so far.
-knownEffects :: (IsString s, Ord s) => Set s
-knownEffects = S.singleton "IO"
 
 -- | A variable stands for a type or an effect, not both. A function that's
 -- passed in, or in a type's argument, can only have one effect variable:

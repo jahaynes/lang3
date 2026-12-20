@@ -16,6 +16,7 @@ import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo 
 import TypeSystem.Common           (canonical)
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.InferModule      (Imported (..), constructorTypes)
+import TypeSystem.Kinds            (Kind, classKinds, typeKinds)
 import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..), renderName)
 
 import           Data.ByteString         (ByteString)
@@ -29,8 +30,8 @@ import qualified Data.ByteString.Char8 as C8
 import           GHC.Fingerprint         (Fingerprint, fingerprintString)
 
 data Interface =
-    Interface { ifaceTypes        :: !(Map ByteString Int)
-                -- ^ each exported type, and how many parameters it takes
+    Interface { ifaceTypes        :: !(Map ByteString Kind)
+                -- ^ each exported type, and its kind
               , ifaceConstructors :: !(Map ByteString (Polytype ByteString))
                 -- ^ the exported constructors' type schemes (none, for an abstract type)
               , ifaceFunctions    :: !(Map ByteString (Polytype ByteString))
@@ -50,6 +51,8 @@ data Interface =
                 -- ^ every class visible in the module: its own, and every one
                 -- it imports, directly or not, since a generic body from
                 -- another module can use any of their methods
+              , ifaceClassKinds   :: !(Map ByteString Kind)
+                -- ^ the kind of the types each of those classes is of
               , ifaceInstances    :: !(Map (ByteString, ByteString) (ByteString, InstanceInfo ByteString))
                 -- ^ every instance visible in the module, by class and head
                 -- constructor, with the module defining it: its own, and
@@ -77,7 +80,11 @@ interfaceOf name exports deps md = do
 
         reexported field = M.restrictKeys (foldMap field deps)
 
-        types = M.fromList [ (t, length ps) | DataDefn t ps _ <- getDataDefns md, t `S.member` typesOut ]
+    kinds <- typeKinds (foldMap ifaceTypes deps) (getDataDefns md)
+
+    clKinds <- classKinds kinds (foldMap ifaceClassKinds deps) (getClasses md)
+
+    let types = M.restrictKeys kinds (S.fromList [ t | DataDefn t _ _ <- getDataDefns md ] `S.intersection` typesOut)
                 `M.union` reexported ifaceTypes typesOut
 
     ctors <- M.unions <$> traverse constructorTypes
@@ -124,9 +131,9 @@ interfaceOf name exports deps md = do
         arities = M.restrictKeys (ownArities `M.union` importedArities) (funsOut <> usedByGenerics <> instanceFuns)
 
         hash = fingerprintString (show ( M.toList types, M.toList ctors', M.toList funs, M.toList arities
-                                       , M.toList generics, M.toList classes, M.toList instances ))
+                                       , M.toList generics, M.toList classes, M.toList clKinds, M.toList instances ))
 
-    pure (Interface types ctors' funs arities generics classes instances hash)
+    pure (Interface types ctors' funs arities generics classes clKinds instances hash)
 
 classEnvOfInterface :: Interface -> ClassEnv ByteString
 classEnvOfInterface iface = ClassEnv (ifaceClasses iface) (M.map snd (ifaceInstances iface))
@@ -158,7 +165,7 @@ reachable available = go M.empty
 
 imported :: [Interface] -> Imported ByteString
 imported = foldMap $ \iface ->
-    Imported (ifaceConstructors iface <> ifaceFunctions iface) (ifaceTypes iface) (classEnvOfInterface iface)
+    Imported (ifaceConstructors iface <> ifaceFunctions iface) (ifaceTypes iface) (classEnvOfInterface iface) (ifaceClassKinds iface)
 
 isGeneric :: (IsString s, Ord s) => Expr (Type s) s -> Bool
 isGeneric = not . S.null . freeInType . typeOf

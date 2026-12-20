@@ -64,6 +64,7 @@ library
                       TypeSystem.InferExpression
                       TypeSystem.InferModule
                       TypeSystem.Interface
+                      TypeSystem.Kinds
                       TypeSystem.Recursion
                       TypeSystem.Types
                       TypeSystem.TypesCallGraph

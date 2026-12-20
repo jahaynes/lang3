@@ -335,15 +335,15 @@ tests = testGroup "Infer"
 
         , testCase "an instance must leave as many as the class takes" $ do
             rejectsWith (functor <> "instance Functor Int\n    fmap g x = x\nmain = 1")
-                "class Functor is of types taking 1 argument(s), but Int takes 0, in instance Functor Int"
+                "class Functor is of types of kind * -> *, but Int has kind *, in instance Functor Int"
             rejectsWith (functor <> "instance Functor (List a)\n    fmap g x = x\nmain = 1")
-                "class Functor is of types taking 1 argument(s), but List a takes 0"
+                "class Functor is of types of kind * -> *, but List a has kind *"
             rejectsWith (functor <> "Pair a b = Pair a b\ninstance Functor Pair\n    fmap g x = x\nmain = 1")
-                "class Functor is of types taking 1 argument(s), but Pair takes 2"
+                "class Functor is of types of kind * -> *, but Pair has kind * -> * -> *"
 
         , testCase "a class of types can't have one that takes arguments" $
             rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq List\n    (==) x y = True\nmain = 1"
-                "type List takes 1 argument(s), but is given 0 in instance Eq List"
+                "class Eq is of types of kind *, but List has kind * -> *, in instance Eq List"
 
         , testCase "a class's variable always takes the same number" $
             rejectsWith "class A f\n    a : f b -> f\nmain = 1"
@@ -351,14 +351,14 @@ tests = testGroup "Infer"
 
         , testCase "a superclass's takes as many" $
             rejectsWith "class Eq f => A f\n    a : f b -> Int\nmain = 1"
-                "class A is of types taking 1 argument(s), but its superclass Eq is of types taking 0"
+                "class A is of types of kind * -> *, but its superclass Eq is of types of kind *"
 
         , testCase "a class with no methods takes what its superclass does" $
             compiles (functor <> "class Functor f => A f\ninstance A List\nmain = 1")
 
         , testCase "a signature gives a constrained variable as many" $
             rejectsWith (functor <> "f : Functor a => a -> Int\nf x = 1\nmain = 1")
-                "a takes 1 argument(s) in class Functor, but is given 0 in the type signature for f"
+                "type variable a has kind *, but class Functor is of types of kind * -> *, in the type signature for f"
 
         , testCase "a missing instance is reported" $
             rejectsWith (functor <> "Box a = Box a\nmain = case fmap (\\x. x) (Box 1) of\n    Box n -> n") "Functor Box"

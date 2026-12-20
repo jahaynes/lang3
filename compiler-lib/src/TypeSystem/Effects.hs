@@ -1,6 +1,7 @@
 module TypeSystem.Effects ( Polarity (..)
                           , Within (..)
                           , inputEffects
+                          , knownEffects
                           , opposite
                           , solveEffects
                           ) where
@@ -13,6 +14,10 @@ import           Data.Set                (Set, (\\))
 import qualified Data.Set as S
 import           Data.String             (IsString, fromString)
 import           Data.String.Interpolate (iii)
+
+-- | IO is every effect there is, so far.
+knownEffects :: (IsString s, Ord s) => Set s
+knownEffects = S.singleton "IO"
 
 -- | The first effect must be within the second, and where that comes from,
 -- for an error: "effect IO isn't allowed ...".

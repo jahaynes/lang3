@@ -8,6 +8,7 @@ import TypeSystem.Class        (TypeOf (..))
 import TypeSystem.Common       (canonical)
 import TypeSystem.InferModule  (inferModule)
 import TypeSystem.Interface    (Interface (..))
+import TypeSystem.Kinds        (Kind (..))
 import TypeSystem.Classes      (renderPred)
 import TypeSystem.Types        (Polytype (..), Type (..), renderType)
 
@@ -41,7 +42,7 @@ tests = testGroup "CheckProgram"
         [ testCase "hold only what the module exports" $
             ifaceOf [("A", "export (f, Box, T(..))\nf x = g x\ng x = x\nBox = MkBox Int\nT a = C a | D")] "A" >>= \iface -> do
                 M.keys (ifaceFunctions iface)    @?= ["A.f"]
-                ifaceTypes iface                 @?= M.fromList [("A.Box", 0), ("A.T", 1)]
+                ifaceTypes iface                 @?= M.fromList [("A.Box", Star), ("A.T", KArr Star Star)]
                 M.keys (ifaceConstructors iface) @?= ["A.C", "A.D"]
 
         , testCase "type schemes are renamed by order of appearance" $
@@ -63,7 +64,7 @@ tests = testGroup "CheckProgram"
             ifaceOf [("A", "id x = x\nf n = n + 1\nT a = C a"), ("B", "import A\nexport (id, T(..))")] "B" >>= \iface -> do
                 fmap render (ifaceFunctions iface)    @?= M.fromList [("A.id", "forall a0. a0 -> a0")]
                 fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0. a0 -> A.T a0")]
-                ifaceTypes iface                      @?= M.fromList [("A.T", 1)]
+                ifaceTypes iface                      @?= M.fromList [("A.T", KArr Star Star)]
                 ifaceArities iface                    @?= M.fromList (("A.id", 1) : coreArities)
                 M.keys (ifaceGenerics iface)          @?= "A.id" : coreGenerics
 
@@ -209,6 +210,54 @@ tests = testGroup "CheckProgram"
         , testCase "a function type applied to arguments in a constructor field" $
             failsWith [] "W = W ((Int -> Int) Int)\nmain = 1"
                 "a function type is applied to arguments in constructor W"
+
+        , testCase "a type variable used at two kinds in a constructor" $ do
+            failsWith [] "Box f = MkBox (f Int) f\nmain = 1"
+                "type variable f takes 1 argument(s), but is given 0 in constructor MkBox of data type Box"
+            failsWith [] "Both a = MkBoth a (a Int)\nmain = 1"
+                "type variable a takes 0 argument(s), but is given 1 in constructor MkBoth of data type Both"
+
+        , testCase "a type variable used at two kinds in a signature" $
+            failsWith [] "weird : (a Int, a) -> Int\nweird x y = 7\nmain = 1"
+                "type variable a takes 1 argument(s), but is given 0 in the type signature for weird"
+
+        , testCase "a type variable applied to itself" $
+            failsWith [] "T f = MkT (f f)\nmain = 1"
+                "type variable f would need an infinite kind in constructor MkT of data type T"
+
+        , testCase "an argument of the wrong kind" $
+            failsWith [] "Wrap f a = W (f a)\nbad : Wrap Int Int -> Int\nbad w = 0\nmain = 1"
+                "type Wrap needs an argument of kind * -> *, but Int has kind *, in the type signature for bad"
+
+        , testCase "a type constructor can be a type's argument" $ do
+            agrees [] (C8.unlines
+                [ "Wrap f a = W (f a)"
+                , "get : Wrap Maybe Int -> Int"
+                , "get w = case w of"
+                , "    W m -> case m of"
+                , "        Just n -> n"
+                , "        Nothing -> 0"
+                , "main = get (W (Just 4))" ])
+            agrees [] (C8.unlines
+                [ "Fix f = In (f (Fix f))"
+                , "ListF a r = NilF | ConsF a r"
+                , "len : Fix (ListF a) -> Int"
+                , "len l = case l of"
+                , "    In x -> case x of"
+                , "        NilF -> 0"
+                , "        ConsF _ rest -> 1 + len rest"
+                , "main = len (In (ConsF 1 (In (ConsF 2 (In NilF)))))" ])
+
+        , testCase "an imported type's kind is its own" $
+            agrees [("A", "Wrap f a = W (f a)")]
+                   "import A\nget : Wrap Maybe Int -> Int\nget w = 0\nmain = get (W (Just 4))"
+
+        , testCase "an imported class's kind is its own" $
+            failsWith [("A", "class Sized f\n    size : f a -> Int")] "import A\nf : Sized a => a -> Int\nf x = 1\nmain = 1"
+                "type variable a has kind *, but class A.Sized is of types of kind * -> *"
+
+        , testCase "an unconstrained parameter is of kind *" $
+            agrees [] "Phantom a = P\nx : Phantom Int\nx = P\nmain = case x of\n  P -> 1"
 
         , testCase "well-kinded constructor fields are accepted" $
             agrees [("A", "T a = C a")]
