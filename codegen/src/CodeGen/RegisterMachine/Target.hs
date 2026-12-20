@@ -20,9 +20,12 @@ data Fixed =
 anywhere :: Fixed
 anywhere = Fixed [] Nothing []
 
--- | 'targetRegisters' are the allocatable registers. An internal call takes
--- its arguments in 'targetArgs' (the rest go through the argument area),
--- returns in 'targetResult', and destroys 'targetCallClobbers'. A call to
+-- | 'targetRegisters' are the allocatable registers, in the order they're
+-- preferred. An internal call takes its arguments in 'targetArgs' (the rest
+-- go through the argument area), returns in 'targetResult', and destroys
+-- 'targetCallClobbers'; a function that writes one of 'targetCalleeSaved'
+-- restores it before it returns or tail calls, through 'targetScratch' if it
+-- holds the callee. A call to
 -- the host takes its arguments in 'targetHostArgs' (the rest go on the
 -- stack, as C's do), returns in 'targetHostResult', and destroys
 -- 'targetHostClobbers', which include it.
@@ -31,6 +34,8 @@ data Target =
            , targetArgs         :: ![Reg]
            , targetResult       :: !Reg
            , targetCallClobbers :: ![Reg]
+           , targetCalleeSaved  :: ![Reg]
+           , targetScratch      :: !Reg
            , targetHostArgs     :: ![Reg]
            , targetHostResult   :: !Reg
            , targetHostClobbers :: ![Reg]
@@ -46,7 +51,9 @@ smallTarget k =
     Target { targetRegisters    = regs
            , targetArgs         = take 2 regs
            , targetResult       = Reg 0
-           , targetCallClobbers = regs
+           , targetCallClobbers = take 2 regs
+           , targetCalleeSaved  = drop 2 regs
+           , targetScratch      = Reg k
            , targetHostArgs     = take 2 regs
            , targetHostResult   = Reg 0
            , targetHostClobbers = take 2 regs

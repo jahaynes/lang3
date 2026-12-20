@@ -38,12 +38,14 @@ type Run a = Eval ByteString a
 
 runRegisterMachine :: Target -> Program Reg -> Run Int
 runRegisterMachine t prog = do
-    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) IM.empty IM.empty IM.empty IM.empty [] IM.empty 1 strings, [])) (programStatics prog)
+    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) callers IM.empty IM.empty IM.empty [] IM.empty 1 strings, [])) (programStatics prog)
     let (m0, addrs) = start
         statics     = V.fromList (reverse addrs)
     enter statics m0 (programEntry prog)
     where
     strings = IM.fromList (zip [0 ..] (programStrings prog))
+    -- What the runtime's caller keeps in the registers the entry preserves.
+    callers = IM.fromList [ (n, -1 - n) | Reg n <- targetCalleeSaved t ]
     blocks  = M.fromList [ (blockLabel b, b) | f <- M.elems (programFunctions prog), b <- funBlocks f ]
     funs    = V.fromList (M.keys (programFunctions prog))
     address = M.fromList (zip (M.keys (programFunctions prog)) [0 ..])
@@ -78,6 +80,9 @@ runRegisterMachine t prog = do
                 [] -> failWith "return with no caller"
                 Frame f ss rs body exit : rest -> do
                     result <- reg m (targetResult t)
+                    case [ r | r@(Reg n) <- targetCalleeSaved t, Just v <- [IM.lookup n rs], IM.lookup n (regs m) /= Just v ] of
+                        r : _ -> failWith [i|#{renderLabel (fun m)}: returns to #{renderLabel f} without restoring #{targetRegName t r}|]
+                        []    -> pure ()
                     let survivors = destroy (targetCallClobbers t) rs
                     go statics (set m { fun = f, regs = survivors, slots = ss, calls = rest } (targetResult t) result) body exit
         Jump l -> enter statics m l
@@ -144,7 +149,8 @@ runRegisterMachine t prog = do
             a <- reg m r
             maybe (failWith [i|call to #{a}, which is not a function|]) pure (funs V.!? a)
 
-    arguments m = IM.restrictKeys (regs m) (IS.fromList [ r | Reg r <- targetArgs t ])
+    -- A callee sees its arguments, and what it has to preserve.
+    arguments m = IM.restrictKeys (regs m) (IS.fromList [ r | Reg r <- targetArgs t <> targetCalleeSaved t ])
 
     fixed (Fixed pinned result clobbers) m d a b v
         | or (zipWith misplaced [a, b] (pinned <> repeat Nothing)) || maybe False (/= d) result =

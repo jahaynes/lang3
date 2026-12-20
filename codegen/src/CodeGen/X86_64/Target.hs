@@ -32,7 +32,9 @@ x86_64 =
     Target { targetRegisters    = allocatable
            , targetArgs         = [rdi, rsi, rdx, rcx, r8, r9, r10, rax]
            , targetResult       = rax
-           , targetCallClobbers = allocatable
+           , targetCallClobbers = callerSaved
+           , targetCalleeSaved  = calleeSaved
+           , targetScratch      = scratch
            , targetHostArgs     = [rdi, rsi, rdx, rcx, r8, r9]
            , targetHostResult   = rax
            , targetHostClobbers = [rax, rcx, rdx, rsi, rdi, r8, r9, r10]
@@ -43,7 +45,9 @@ x86_64 =
            , targetRegName      = regName
            }
     where
-    allocatable = [rax, rcx, rdx, rbx, rsi, rdi, r8, r9, r10, r12, r13, r14, r15]
+    allocatable = callerSaved <> calleeSaved
+    callerSaved = [rax, rcx, rdx, rsi, rdi, r8, r9, r10]
+    calleeSaved = [rbx, r12, r13, r14, r15]
 
 regName :: Reg -> String
 regName (Reg n) =

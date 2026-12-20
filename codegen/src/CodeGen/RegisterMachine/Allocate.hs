@@ -20,7 +20,7 @@ import           Data.String.Interpolate   (i)
 allocate :: Target -> Program Loc -> Either ByteString (Program Reg)
 allocate t p = do
     fs <- traverse (allocateFunction t S.empty) (programFunctions p)
-    pure p { programFunctions = fs }
+    pure p { programFunctions = fmap (preserve t) fs }
 
 allocateFunction :: Target -> Set Int -> Function Loc Label -> Either ByteString (Function Reg Label)
 allocateFunction t temps f =
@@ -80,6 +80,30 @@ assign t colours f = f { funBlocks = map (dropSelfMoves . mapBlock reg) (funBloc
     selfMove = \case
         Move d s -> d == s
         _        -> False
+
+-- | A function saves each callee-saved register it writes when it starts,
+-- and restores them before it returns or tail calls. A callee in one of
+-- them moves to the scratch register first.
+preserve :: Target -> Function Reg Label -> Function Reg Label
+preserve t f
+    | null saved = f
+    | otherwise  = f { funBlocks = map block (funBlocks f), funSlots = funSlots f + length saved }
+    where
+    written = S.fromList [ r | b <- funBlocks f, x <- blockBody b, r <- instrDefs x ]
+    saved   = zip [funSlots f ..] (filter (`S.member` written) (targetCalleeSaved t))
+
+    block (Block l body exit) =
+        let (before, exit') = leaving exit
+        in Block l ([ Spill k r | l == funLabel f, (k, r) <- saved ] <> body <> before) exit'
+
+    leaving = \case
+        Return us -> (restore, Return us)
+        TailCall (Indirect r) us | r `elem` map snd saved ->
+            ([Move (targetScratch t) r] <> restore, TailCall (Indirect (targetScratch t)) us)
+        TailCall c us -> (restore, TailCall c us)
+        exit -> ([], exit)
+
+    restore = [ Reload r k | (k, r) <- saved ]
 
 spill :: Set Int -> Function Loc Label -> (Function Loc Label, Set Int)
 spill spilled f =
