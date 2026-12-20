@@ -4,7 +4,7 @@ module CodeGen.AbstractMachine.Compile ( compileUnits
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..))
 import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
-import Core.Expression                        (Op (And, Equals, Minus, Or), Pattern (..), Term (..))
+import Core.Expression                        (Op (And, Equals, Minus, NotEquals, Or), Pattern (..), Term (..))
 import Core.Module                            (ModuleName, boolConstructor, startPoint, unitConstructor)
 import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..))
 import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), Type (..), renderName, typeBool)
@@ -131,8 +131,8 @@ mergeUnits runtime units = do
             | f == f'   -> Right fs
             | otherwise -> Left [i|Internal error: units compile #{show (funLabel f)} differently|]
 
--- | The machines' comparisons give 0 or 1, as do hosts' functions: the tags
--- of the prelude's Bool.
+-- | The machines' comparisons give 0 or 1, as do hosts' functions once
+-- they're normalised: the tags of the prelude's Bool.
 checkBool :: [DataDefn Name] -> Either ByteString ()
 checkBool dds =
     unless (and [ dcs == expected | DataDefn t _ dcs <- dds, TyCon t == typeBool ]) $
@@ -164,7 +164,8 @@ compileEntry = do
         pure []
 
 -- | A host function as one of the program's own, so it can be called, or
--- passed around, like any other.
+-- passed around, like any other. A Bool it gives is True if it isn't 0, as
+-- in C, so that its tag is 0 or 1.
 compileHost :: HostFunction -> Compile ()
 compileHost f =
     function (Fun (hostName f)) (hostName f) $ do
@@ -174,6 +175,14 @@ compileHost f =
             HostUnit -> do
                 emit (Host Nothing f xs)
                 atom (ACon (MTyCon "()") unitConstructor) >>= finish . Return
+            HostBool -> do
+                d    <- freshReg
+                zero <- freshReg
+                b    <- freshReg
+                emit (Host (Just d) f xs)
+                emit (Mov zero 0)
+                emit (Bin b Unsigned NotEquals d zero)
+                finish (Return b)
             _ -> do
                 d <- freshReg
                 emit (Host (Just d) f xs)

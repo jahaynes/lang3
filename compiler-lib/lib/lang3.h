@@ -6,8 +6,10 @@
 
        l3_bytes *l3_host_Main_greet(const l3_bytes *name, int64_t n)
 
-   An Int is an int64_t, a Word is a uint64_t, and a Bool is an int64_t that's
-   0 or 1. A () argument is passed, as an int64_t, and a () result is void.
+   An Int is an int64_t, a Word is a uint64_t, and a Bool is an int64_t: 0 or 1
+   as an argument, and True if it isn't 0 as a result. Declare it int64_t, not
+   bool, as a bool sets only the low byte. A () argument is passed, as an
+   int64_t, and a () result is void.
 
    libc can be used. Its output keeps its order with lang3's, but a program
    should read its input either in C or with getLine, as each reads ahead. */

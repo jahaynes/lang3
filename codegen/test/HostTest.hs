@@ -179,6 +179,14 @@ tests = testGroup "PortableHostInterface"
         gives ["int64_t l3_host_Main_flip(int64_t b) { return !b; }"]
             "foreign flip : Bool -> Bool\nresult = if flip False && flip (1 == 1) == False then 1 else 0" "1"
 
+    , testCase "a Bool from C is True if it isn't 0" $
+        gives ["int64_t l3_host_Main_truth(int64_t n) { return n; }"] (C8.unlines
+            [ "foreign truth : Int -> Bool"
+            , "bit b = if b then 1 else 0"
+            , "result = bit (truth 2) + 2 * bit (not (truth 2)) + 4 * bit (truth 2 && True) + 8 * bit (False || truth (-1))"
+            , "    + 16 * bit (truth 0) + 32 * bit (truth 2 == True)"
+            ]) "45"
+
     , testCase "C can take and return a Bytes" $
         printsTo [C8.unlines
             [ "l3_bytes *l3_host_Main_twice(const l3_bytes *s) {"
