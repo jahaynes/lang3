@@ -37,7 +37,7 @@ emitAssembly prog = do
         , ".data\n"
         , mconcat (zipWith static [0 ..] (programStatics prog))
         , ".bss\n.balign 8\n"
-        , "l3_hp: .zero 8\nl3_heap_end: .zero 8\nl3_numbuf: .zero 32\n"
+        , "l3_hp: .zero 8\nl3_heap_end: .zero 8\n"
         , "l3_args: .zero ", intDec (8 * max 1 (argArea prog)), "\n"
         , ".section .note.GNU-stack, \"\", @progbits\n"
         ]

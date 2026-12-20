@@ -280,6 +280,11 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "from a main that's a value" $
             prints "main = let u = putLine \"hi\" in 0" ["hi"] "0"
 
+        , testCase "from a main that gives (), which gives 0" $ do
+            prints "main () = putLine \"hi\"" ["hi"] "0"
+            prints "main : () ->IO ()\nmain () =\n    putLine \"a\"\n    putLine \"b\"" ["a", "b"] "0"
+            prints "main = ()" [] "0"
+
         , testCase "through a signed function, with values live across it" $
             prints (C8.unlines
                 [ "log : (Bytes, Int) ->IO Int"

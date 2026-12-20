@@ -34,9 +34,8 @@ name day = case day of
     Thursday  -> "Thursday"
     Friday    -> "Friday"
 
-main : () ->IO Int
+main : () ->IO ()
 main () =
     putStrLn "The first moon landing, 20 July 1969, was on a"
     let day = weekday 1969 7 20
     putStrLn (name day)
-    0

@@ -16,6 +16,8 @@ runtimeMessages =
 -- | The globals are for the host's functions: lang3.h declares them for C.
 -- Linked with libc, its _start replaces this one, and calls main. Its exit and
 -- fflush are used if they're there, so C's output isn't lost or out of order.
+-- A result past what an exit status can hold, negative ones too, exits with
+-- 255.
 runtime :: Builder -> Builder
 runtime entry = [i|
 .weak _start, exit, fflush
@@ -57,33 +59,9 @@ main:
 l3_halt:
     mov rbx, rdi
     call l3_flush
-    lea rsi, [rip + l3_numbuf + 31]
-    mov byte ptr [rsi], 10
-    mov rax, rdi
-    test rax, rax
-    jns 1f
-    neg rax
-1:
-    mov ecx, 10
-2:
-    xor edx, edx
-    div rcx
-    add dl, 48
-    dec rsi
-    mov byte ptr [rsi], dl
-    test rax, rax
-    jnz 2b
-    test rbx, rbx
-    jns 3f
-    dec rsi
-    mov byte ptr [rsi], 45
-3:
-    lea rdx, [rip + l3_numbuf + 32]
-    sub rdx, rsi
-    mov edi, 1
-    mov eax, 1
-    syscall
-    mov edi, ebx
+    mov edi, 255
+    cmp rbx, 255
+    cmovbe edi, ebx
     jmp l3_exit
 
 l3_division_by_zero:

@@ -69,18 +69,24 @@ compileMono :: Module (Expr (MType ByteString) ByteString) ByteString
 compileMono = compileModule mempty
 
 -- | Add the program's start, which calls the entry point, with () if it's a
--- function, and terminates with its result. An entry point defined as
--- another function (main = run) is a call that returns the one to call.
+-- function, and terminates with its result, or with 0 if that's (). An entry
+-- point defined as another function (main = run) is a call that returns the
+-- one to call.
 withStart :: NModule (MType ByteString) ByteString -> NModule (MType ByteString) ByteString
 withStart (NModule fs) = NModule (fs <> [start fs])
 
 start :: [NFun (MType ByteString) ByteString] -> NFun (MType ByteString) ByteString
-start fs = NFun startPoint int S.empty [] (run (NTerminate (ATerm (Var int "code"))))
+start fs = NFun startPoint int S.empty [] (run (NTerminate code))
     where
-    run = case [ (t, ps) | NFun n t _ ps _ <- fs, n == entryPoint ] of
-        (t@MTyArr{}, []) : _ -> call t "main" t entryPoint [] . call int "code" t "main" [unit]
-        (t@MTyArr{}, _)  : _ -> call int "code" t entryPoint [unit]
-        _                    -> call int "code" int entryPoint []
+    (run, code) = case [ (t, ps) | NFun n t _ ps _ <- fs, n == entryPoint ] of
+        (t@(MTyArr _ r), []) : _ -> exit r (call t "main" t entryPoint [] . call r "code" t "main" [unit])
+        (t@(MTyArr _ r), _)  : _ -> exit r (call r "code" t entryPoint [unit])
+        (t, _) : _               -> exit t (call t "code" t entryPoint [])
+        []                       -> exit int (call int "code" int entryPoint [])
+
+    exit r c
+        | r == MTyCon "()" = (c, ATerm (LitInt 0))
+        | otherwise        = (c, ATerm (Var int "code"))
 
     call t n ft f xs = NLet t n (CExpr (CApp t (ATerm (Var ft f)) xs))
 

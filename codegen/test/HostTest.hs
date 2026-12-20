@@ -29,26 +29,41 @@ import Test.Tasty.HUnit (Assertion, testCase, (@?=))
 tests :: TestTree
 tests = testGroup "PortableHostInterface"
 
-    [ testCase "one can be declared, without an implementation, if it isn't used" $
-        runsTo [] "foreign beep : Int ->IO ()\nmain = 0" "" "0\n"
+    [ testCase "a program exits with its result, and prints nothing for it" $ do
+        run [] "main = 3" "" >>= (@?= Right (ExitFailure 3, ""))
+        run [] "main = 255" "" >>= (@?= Right (ExitFailure 255, ""))
+        run ["void l3_host_Main_f(int64_t unit) { }"] "foreign f : () -> ()\nmain = 3" "" >>= (@?= Right (ExitFailure 3, ""))
+
+    , testCase "or with 255 if no exit status can hold it" $
+        mapM_ (\(cs, n) -> run cs ("foreign f : () -> ()\nmain = " <> n) "" >>= (@?= (n, Right (ExitFailure 255, ""))) . (,) n)
+            [ (cs, n) | cs <- [[], ["void l3_host_Main_f(int64_t unit) { }"]], n <- ["256", "(-1)", "9223372036854775807", "(-9223372036854775808)"] ]
+
+    , testCase "or with 0 if main gives ()" $ do
+        run [] "main = ()" "" >>= (@?= Right (ExitSuccess, ""))
+        run [] "main : () ->IO ()\nmain () = putLine \"a\"" "" >>= (@?= Right (ExitSuccess, "a\n"))
+        run ["void l3_host_Main_f(int64_t unit) { }"] "foreign f : () -> ()\nmain () = putLine \"a\"" "" >>= (@?= Right (ExitSuccess, "a\n"))
+        run [] "run () = putLine \"a\"\nmain = run" "" >>= (@?= Right (ExitSuccess, "a\n"))
+
+    , testCase "one can be declared, without an implementation, if it isn't used" $
+        printsTo [] "foreign beep : Int ->IO ()\nmain = 0" "" ""
 
     , testCase "but not used" $
         run [] "foreign beep : Int ->IO ()\nmain () = let u = beep 1 in 0" ""
             >>= (@?= Left [i|foreign function Main.beep has no implementation for #{platformName platform}: nothing defines l3_host_Main_beep|])
 
     , testCase "nor if only an unused function uses it" $
-        runsTo [] "foreign beep : Int ->IO ()\nf : () ->IO ()\nf () = beep 1\nmain = 0" "" "0\n"
+        printsTo [] "foreign beep : Int ->IO ()\nf : () ->IO ()\nf () = beep 1\nmain = 0" "" ""
 
     , testCase "Core's are implemented" $
-        runsTo [] (C8.unlines
+        run [] (C8.unlines
             [ "echo n = case getLine () of"
             , "    Nothing -> n"
             , "    Just l -> let u = putLine l in echo (n + 1)"
             , "main () = echo 0"
-            ]) "a\n\nb" "a\n\nb\n3\n"
+            ]) "a\n\nb" >>= (@?= Right (ExitFailure 3, "a\n\nb\n"))
 
     , testCase "Bytes are joined" $
-        runsTo [] (C8.unlines
+        printsTo [] (C8.unlines
             [ "wrap : Bytes -> Bytes"
             , "wrap s = \"<\" <> s <> empty <> \">\""
             , "main : () ->IO Int"
@@ -58,39 +73,39 @@ tests = testGroup "PortableHostInterface"
             , "        putLine (wrap l <> wrap \"\" <> wrap (wrap l))"
             , "        main ()"
             ]) "\na\nseven77\neight888\nnine99999\n"
-               "<><><<>>\n<a><><<a>>\n<seven77><><<seven77>>\n<eight888><><<eight888>>\n<nine99999><><<nine99999>>\n0\n"
+               "<><><<>>\n<a><><<a>>\n<seven77><><<seven77>>\n<eight888><><<eight888>>\n<nine99999><><<nine99999>>\n"
 
     , testCase "Bytes have a length, and a byte at each index" $
-        runsTo [] (C8.unlines
+        gives [] (C8.unlines
             [ "import Core.Bytes (byteAt, length)"
             , "total : (Bytes, Int) -> Word"
             , "total s k = if k >= length s then 0w else byteAt s k + total s (k + 1)"
-            , "main = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
-            ]) "" "3461\n"
+            , "result = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
+            ]) "3461"
 
     , testCase "and with libc" $
-        runsTo ["void l3_host_Main_f(int64_t unit) { }"] (C8.unlines
+        gives ["void l3_host_Main_f(int64_t unit) { }"] (C8.unlines
             [ "import Core.Bytes (byteAt, length)", "foreign f : () -> ()"
             , "total : (Bytes, Int) -> Word"
             , "total s k = if k >= length s then 0w else byteAt s k + total s (k + 1)"
-            , "main = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
-            ]) "" "3461\n"
+            , "result = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
+            ]) "3461"
 
     , testCase "Bytes can be sliced" $
-        runsTo [] (C8.unlines
+        printsTo [] (C8.unlines
             [ "import Core.Bytes (slice)"
             , "main () ="
             , "    putLine (slice \"hello\" 1 4 <> slice \"hello\" 0 0 <> slice \"hello\" 5 5 <> slice \"hello\" 0 5)"
             , "    0"
-            ]) "" "ellhello\n0\n"
+            ]) "" "ellhello\n"
 
     , testCase "and with libc" $
-        runsTo ["void l3_host_Main_f(int64_t unit) { }"] (C8.unlines
+        printsTo ["void l3_host_Main_f(int64_t unit) { }"] (C8.unlines
             [ "import Core.Bytes (slice)", "foreign f : () -> ()"
             , "main () ="
             , "    putLine (slice \"hello\" 1 4 <> slice \"hello\" 0 0 <> slice \"hello\" 5 5 <> slice \"hello\" 0 5)"
             , "    0"
-            ]) "" "ellhello\n0\n"
+            ]) "" "ellhello\n"
 
     , testCase "an index out of range fails" $ do
         runWithErrors [] "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)" ""
@@ -124,21 +139,21 @@ tests = testGroup "PortableHostInterface"
             >>= (@?= Right (ExitFailure 1, "a\n", "undefined\n"))
 
     , testCase "C can take and return an Int" $
-        runsTo ["int64_t l3_host_Main_sub(int64_t a, int64_t b) { return a - b; }"]
-            "foreign sub : (Int, Int) -> Int\nmain = let x = 5 in sub 10 3 * x" "" "35\n"
+        gives ["int64_t l3_host_Main_sub(int64_t a, int64_t b) { return a - b; }"]
+            "foreign sub : (Int, Int) -> Int\nresult = let x = 5 in sub 10 3 * x" "35"
 
     , testCase "C can take and return a Word" $
-        runsTo ["uint64_t l3_host_Main_half(uint64_t n) { return n / 2; }"]
-            "foreign half : Word -> Word\nmain = toInt (half 18446744073709551614w + 0w)" "" "9223372036854775807\n"
+        gives ["uint64_t l3_host_Main_half(uint64_t n) { return n / 2; }"]
+            "foreign half : Word -> Word\nresult = toInt (half 18446744073709551614w + 0w)" "9223372036854775807"
 
     , testCase "Word arithmetic and comparisons are unsigned" $
-        runsTo [] (C8.unlines
+        gives [] (C8.unlines
             [ "check : (Bool, Int) -> Int"
             , "check b n = if b then n else 0"
             , "f : (Word, Word) -> Int"
             , "f x y = check (x > y) 1 + check (x >= y) 2 + check (y < x) 4 + check (y <= x) 8 + check (x / y == 9223372036854775807w) 16"
-            , "main = f (toWord (-1)) 2w"
-            ]) "" "31\n"
+            , "result = f (toWord (-1)) 2w"
+            ]) "31"
 
     , testCase "an Int that overflows is an error" $
         mapM_ (\src -> runWithErrors [] (bounds <> src) "" >>= (@?= (src, Right (ExitFailure 1, "", "Int overflow\n"))) . (,) src)
@@ -147,49 +162,49 @@ tests = testGroup "PortableHostInterface"
             , "f x = x + x\nmain = f big", "f x y = y - x\nmain = f big small" ]
 
     , testCase "an Int can reach its bounds" $
-        mapM_ (\(e, n) -> runsTo [] (bounds <> "main = " <> e) "" (n <> "\n"))
+        mapM_ (\(e, n) -> gives [] (bounds <> "result = " <> e) n)
             [ ("big + small", "-1"), ("small + 1 - 1", "-9223372036854775808"), ("big - big", "0"), ("-1 - small", "9223372036854775807")
             , ("small * 1", "-9223372036854775808"), ("4611686018427387904 * (-2)", "-9223372036854775808"), ("big * (-1)", "-9223372036854775807")
             , ("big / (-1)", "-9223372036854775807"), ("7 / (-1)", "-7"), ("small / 1", "-9223372036854775808"), ("(-7) / 2", "-4"), ("7 / (-2)", "-4"), ("(-7) / (-2)", "3")
             , ("toInt 9223372036854775807w", "9223372036854775807"), ("toInt (toWord (-1) + 2w)", "1") ]
 
     , testCase "a Word wraps" $
-        runsTo [] "f x y = x - y + 18446744073709551615w * 2w\nmain = toInt (f 1w 2w + 5w)" "" "2\n"
+        gives [] "f x y = x - y + 18446744073709551615w * 2w\nresult = toInt (f 1w 2w + 5w)" "2"
 
     , testCase "dividing a Word by zero fails" $
         runWithErrors [] "f : Word -> Word\nf x = 1w / x\nmain = toInt (f 0w)" ""
             >>= (@?= Right (ExitFailure 1, "", "division by zero\n"))
 
     , testCase "C can take and return a Bool" $
-        runsTo ["int64_t l3_host_Main_flip(int64_t b) { return !b; }"]
-            "foreign flip : Bool -> Bool\nmain = if flip False && flip (1 == 1) == False then 1 else 0" "" "1\n"
+        gives ["int64_t l3_host_Main_flip(int64_t b) { return !b; }"]
+            "foreign flip : Bool -> Bool\nresult = if flip False && flip (1 == 1) == False then 1 else 0" "1"
 
     , testCase "C can take and return a Bytes" $
-        runsTo [C8.unlines
+        printsTo [C8.unlines
             [ "l3_bytes *l3_host_Main_twice(const l3_bytes *s) {"
             , "    l3_bytes *r = l3_new_bytes(2 * s->length);"
             , "    for (int64_t k = 0; k < r->length; k++) r->bytes[k] = s->bytes[k % s->length];"
             , "    return r;"
             , "}"
             ]]
-            "foreign twice : Bytes -> Bytes\nmain () = let u = putLine (twice (twice \"abc\")) in 0" "" "abcabcabcabc\n0\n"
+            "foreign twice : Bytes -> Bytes\nmain () = let u = putLine (twice (twice \"abc\")) in 0" "" "abcabcabcabc\n"
 
     , testCase "C can replace one of Core's" $
-        runsTo ["void l3_host_Core_IO_putLine(const l3_bytes *s) { }"]
-            "main () = let u = putLine \"x\" in 0" "" "0\n"
+        printsTo ["void l3_host_Core_IO_putLine(const l3_bytes *s) { }"]
+            "main () = let u = putLine \"x\" in 0" "" ""
 
     , testCase "each file can implement some" $
-        runsTo [ "int64_t l3_host_Main_f(int64_t unit) { return 1; }", "int64_t l3_host_Main_g(int64_t unit) { return 2; }" ]
-            "foreign f : () -> Int\nforeign g : () -> Int\nmain = f () + g ()" "" "3\n"
+        gives [ "int64_t l3_host_Main_f(int64_t unit) { return 1; }", "int64_t l3_host_Main_g(int64_t unit) { return 2; }" ]
+            "foreign f : () -> Int\nforeign g : () -> Int\nresult = f () + g ()" "3"
 
     , testCase "C can use libc, and its output keeps its place" $
-        runsTo [C8.unlines
+        printsTo [C8.unlines
             [ "#include <stdio.h>"
             , "#include <stdlib.h>"
             , "void l3_host_Main_half(int64_t n) { char *s = malloc(64); snprintf(s, 64, \"%.2f\", n / 2.0); printf(\"%s\\n\", s); free(s); }"
             ]]
             "foreign half : Int ->IO ()\nmain () = let a = putLine \"a\" in let b = half 3 in let c = putLine \"c\" in let d = half 5 in 0"
-            "" "a\n1.50\nc\n2.50\n0\n"
+            "" "a\n1.50\nc\n2.50\n"
 
     , testCase "C's output isn't lost when a program fails" $
         run ["#include <stdio.h>\nvoid l3_host_Main_say(int64_t n) { printf(\"%d\\n\", (int)n); }"]
@@ -197,17 +212,17 @@ tests = testGroup "PortableHostInterface"
             >>= (@?= Right (ExitFailure 1, "7\n"))
 
     , testCase "arguments past the registers go on the stack, as C's do" $
-        runsTo ["int64_t l3_host_Main_f(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h,\n"
+        gives ["int64_t l3_host_Main_f(int64_t a, int64_t b, int64_t c, int64_t d, int64_t e, int64_t f, int64_t g, int64_t h,\n"
                 <> "                       const l3_bytes *s, int64_t t, int64_t k)\n"
                 <> "{ return (((((((((a * 10 + b) * 10 + c) * 10 + d) * 10 + e) * 10 + f) * 10 + g) * 10 + h) * 10 + s->length) * 10 + t) * 10 + k; }"]
             (C8.unlines
                 [ "foreign f : (Int, Int, Int, Int, Int, Int, Int, Int, Bytes, Bool, Int) -> Int"
                 , "g x = f x 2 3 4 5 6 7 8 \"ab\" True 9"
-                , "main = g 1 - f 0 0 0 0 0 0 0 0 \"\" False 1"
-                ]) "" "12345678218\n"
+                , "result = g 1 - f 0 0 0 0 0 0 0 0 \"\" False 1"
+                ]) "12345678218"
 
     , testCase "not, and, and or give the same Bools natively" $
-        runsTo [] (C8.unlines
+        gives [] (C8.unlines
             [ "bit b = if b then 1 else 0"
             , "both : (Bool, Bool) -> Bool"
             , "both a b = a && b"
@@ -215,8 +230,8 @@ tests = testGroup "PortableHostInterface"
             , "either a b = a || b"
             , "table : ((Bool, Bool) -> Bool) -> Int"
             , "table f = bit (f False False) + 2 * bit (f False True) + 4 * bit (f True False) + 8 * bit (f True True)"
-            , "main = table both + 100 * table either + 10000 * bit (not False) + 20000 * bit (not True)"
-            ]) "" "11408\n"
+            , "result = table both + 100 * table either + 10000 * bit (not False) + 20000 * bit (not True)"
+            ]) "11408"
 
     , testCase "the prelude's Bool has to be in the order of what comparisons give" $ do
         let withBool b = (\mods -> mods >>= checkProgram >>= codegen >>= \_ -> pure ()) <$> loadWith (pure . prelude) "main = 1"
@@ -242,8 +257,15 @@ platform = fromMaybe linuxX86_64 thisPlatform
 native :: Platform -> ByteString -> IO (Either ByteString (Program Reg))
 native p src = (\mods -> mods >>= checkProgram >>= codegen >>= registerMachine (platformTarget p)) <$> loadSource [] src
 
-runsTo :: [ByteString] -> ByteString -> ByteString -> ByteString -> Assertion
-runsTo cs src input output = run cs src input >>= (@?= Right output) . fmap snd
+-- | Built with these C files, and given this input, a program prints this,
+-- and succeeds.
+printsTo :: [ByteString] -> ByteString -> ByteString -> ByteString -> Assertion
+printsTo cs src input output = run cs src input >>= (@?= Right (ExitSuccess, output))
+
+-- | A program's result is this Int: main checks it, as an exit status can't
+-- hold every Int.
+gives :: [ByteString] -> ByteString -> ByteString -> Assertion
+gives cs src n = run cs (src <> "\nmain = if result == (" <> n <> ") then 0 else 1") "" >>= (@?= (n, Right (ExitSuccess, ""))) . (,) n
 
 -- | Built with these C files, and given this input, what a program prints.
 run :: [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString))

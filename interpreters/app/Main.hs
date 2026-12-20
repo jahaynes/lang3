@@ -49,8 +49,9 @@ main = getArgs >>= parseArgs [] >>= \case
         [path]            -> pure (Just (roots, path))
         _                 -> pure Nothing
 
+    -- As a compiled program's, one past what an exit status holds is 255.
     exitCode 0 = ExitSuccess
-    exitCode n = ExitFailure n
+    exitCode n = ExitFailure (if n > 0 && n <= 255 then n else 255)
 
     showResult :: Either ByteString (Value ByteString) -> String
     showResult = either (\e -> [i|error: #{e}|]) renderValue

@@ -12,12 +12,18 @@ import qualified Data.Map.Lazy as M
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
+-- | The program's result, which is 0 if main gives (), as the program's start
+-- does.
 runCore :: (Ord s, IsString s, ByteSequence s, Show s) => Module (Expr t s) s -> Eval s (Value s)
 runCore md =
-    reference globals mempty entryPoint >>= \case
+    exitCode <$> (reference globals mempty entryPoint >>= \case
         f@VFun{} -> applyExact f [VData unitConstructor []]
-        v        -> pure v
+        v        -> pure v)
     where
+    exitCode = \case
+        VData c [] | c == unitConstructor -> VInt 0
+        v                                 -> v
+
     globals = M.map pure (hostEnv (getForeigns md))
               <> M.fromList [ (n, eval arities globals mempty e) | Fun n e <- getFunDefns md ]
 

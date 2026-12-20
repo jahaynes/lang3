@@ -66,7 +66,8 @@ export async function load(program, host = {}) {
     return { main: () => main() }
 }
 
-// Run by node, prints main's result and exits with it, as a native program does.
+// Run by node, exits with main's result, as a native program does: one past
+// what an exit status can hold, negative ones too, is 255.
 export async function runIfMain(moduleUrl, program) {
     if (!isNode || process.argv[1] === undefined)
         return
@@ -75,8 +76,7 @@ export async function runIfMain(moduleUrl, program) {
         return
     try {
         const result = await (await load(program)).main()
-        output.write(encoder.encode(`${result}\n`))
-        process.exitCode = Number(BigInt.asUintN(8, result))
+        process.exitCode = result >= 0n && result <= 255n ? Number(result) : 255
     } catch (e) {
         if (!(e instanceof L3Error || e instanceof RangeError || e instanceof WebAssembly.RuntimeError))
             throw e

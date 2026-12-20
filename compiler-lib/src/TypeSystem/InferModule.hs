@@ -161,20 +161,22 @@ checkForeign tyArities (TypeSig n ctx t) = do
                  Word, Bytes and () to one of them, but has type #{renderQualType ctx t}
              |]
 
--- | The entry point is the program's exit code, or a function of () that
--- returns it, which can do IO.
+-- | The entry point is the program's exit code, or (), which exits with 0,
+-- or a function of () that returns one of them, which can do IO.
 checkEntryPoint :: (IsString s, Ord s, Show s) => Map s (Expr (Type s) s, [Pred s]) -> Either s ()
 checkEntryPoint typed =
     case M.lookup entryPoint typed of
         Just (e, ctx) | ctx /= [] || not (runnable (typeOf e)) -> failS [iii|
-            #{renderName (entryPoint :: String)} must have type Int or () ->{IO} Int, but has type
-            #{renderQualType ctx (typeOf e)}
+            #{renderName (entryPoint :: String)} must have type Int, (), () ->{IO} Int or () ->{IO} (),
+            but has type #{renderQualType ctx (typeOf e)}
         |]
         _ -> pure ()
     where
     runnable = \case
-        TyArr [p] e r -> p == typeUnit && r == typeInt && effectNames e `S.isSubsetOf` knownEffects
-        t             -> t == typeInt
+        TyArr [p] e r -> p == typeUnit && exitsWith r && effectNames e `S.isSubsetOf` knownEffects
+        t             -> exitsWith t
+
+    exitsWith t = t == typeInt || t == typeUnit
 
 -- | A class's methods' types must each mention its type variable: a use of
 -- a method then says which instance it needs. Its superclasses are known

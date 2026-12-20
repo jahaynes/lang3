@@ -25,6 +25,15 @@ tests = testGroup "Pipeline"
                 (NLet int "code" (CExpr (CApp int (ATerm (Var int "Main.main")) []))
                     (NTerminate (ATerm (Var int "code")))))
 
+    , testCase "a program whose main gives () terminates with 0" $ do
+        let unit = MTyCon "()"
+            callMain t = NLet unit "code" (CExpr (CApp unit (ATerm (Var t "Main.main")) [ACon unit "()"]))
+        startOf "main () = ()" >>= (@?= NFun startPoint int S.empty [] (callMain (MTyArr [unit] unit) (NTerminate (ATerm (LitInt 0)))))
+        startOf "main = ()" >>= (@?=
+            NFun startPoint int S.empty []
+                (NLet unit "code" (CExpr (CApp unit (ATerm (Var unit "Main.main")) []))
+                    (NTerminate (ATerm (LitInt 0)))))
+
     , testCase "< at Int is one call and one primitive" $
         compiledFun "main = if 1 < 2 then 1 else 0" "Core.Ord.<$Int" >>= (@?=
             NFun "Core.Ord.<$Int" (MTyArr [int, int] bool) S.empty ["x", "y"]
@@ -55,32 +64,29 @@ tests = testGroup "Pipeline"
                     S.fromList [ "Eq$Main.Box$Core.Eq.==", "Main.Size$Int$Main.size"
                                , "Main.f", "Main.f$0", "Main.main", startPoint ]
 
-    , testGroup "main must be an Int, or a function from () to one"
+    , testGroup "main must be an Int or (), or a function from () to one"
 
         [ testCase "a Bool" $
-            rejectsWith "main = True" "In <main>: main must have type Int or () ->{IO} Int, but has type Bool"
+            rejectsWith "main = True" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Bool"
 
         , testCase "a signed Bool" $
-            rejectsWith "main : Bool\nmain = True" "In <main>: main must have type Int or () ->{IO} Int, but has type Bool"
+            rejectsWith "main : Bool\nmain = True" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Bool"
 
         , testCase "a function" $
-            rejectsWith "main = \\x. x" "In <main>: main must have type Int or () ->{IO} Int, but has type a0 -> a0"
+            rejectsWith "main = \\x. x" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0 -> a0"
 
         , testCase "a type variable" $
-            rejectsWith "f x = f x\nmain = f 1" "In <main>: main must have type Int or () ->{IO} Int, but has type a0"
+            rejectsWith "f x = f x\nmain = f 1" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0"
 
         , testCase "a class method" $
             rejectsWith "main = (==)"
-                "In <main>: main must have type Int or () ->{IO} Int, but has type Eq a0 => (a0, a0) -> Bool"
+                "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Eq a0 => (a0, a0) -> Bool"
 
         , testCase "a function of something else" $
-            rejectsWith "main : Int ->{IO} Int\nmain n = n" "In <main>: main must have type Int or () ->{IO} Int, but has type Int ->{IO} Int"
-
-        , testCase "a function returning ()" $
-            rejectsWith "main () = ()" "In <main>: main must have type Int or () ->{IO} Int, but has type () -> ()"
+            rejectsWith "main : Int ->{IO} Int\nmain n = n" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Int ->{IO} Int"
 
         , testCase "a function of any type" $
-            rejectsWith "main x = 1" "In <main>: main must have type Int or () ->{IO} Int, but has type a0 -> Int"
+            rejectsWith "main x = 1" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0 -> Int"
         ]
 
     , testGroup "a hole is reported with what it needs"

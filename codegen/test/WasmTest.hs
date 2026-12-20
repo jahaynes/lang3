@@ -24,21 +24,30 @@ tests :: TestTree
 tests = testGroup "WebAssembly"
 
     [ testCase "arithmetic" $
-        runsTo "main = (1 + 2) * 10 - 8 / 2" "" "26\n"
+        gives "result = (1 + 2) * 10 - 8 / 2" "26"
 
-    , testCase "exits with its result, as a native program does" $
-        run "main = 3" "" >>= (@?= Right (ExitFailure 3, "3\n", ""))
+    , testCase "exits with its result, as a native program does, and prints nothing for it" $ do
+        run "main = 3" "" >>= (@?= Right (ExitFailure 3, "", ""))
+        run "main = 255" "" >>= (@?= Right (ExitFailure 255, "", ""))
+
+    , testCase "or with 255 if no exit status can hold it" $
+        mapM_ (\n -> run ("main = " <> n) "" >>= (@?= (n, Right (ExitFailure 255, "", ""))) . (,) n)
+            ["256", "(-1)", "9223372036854775807", "(-9223372036854775808)"]
+
+    , testCase "or with 0 if main gives ()" $ do
+        run "main = ()" "" >>= (@?= Right (ExitSuccess, "", ""))
+        run "main : () ->IO ()\nmain () = putLine \"a\"" "" >>= (@?= Right (ExitSuccess, "a\n", ""))
 
     , testCase "Core's are implemented" $
-        runsTo (C8.unlines
+        run (C8.unlines
             [ "echo n = case getLine () of"
             , "    Nothing -> n"
             , "    Just l -> let u = putLine l in echo (n + 1)"
             , "main () = echo 0"
-            ]) "a\n\nb" "a\n\nb\n3\n"
+            ]) "a\n\nb" >>= (@?= Right (ExitFailure 3, "a\n\nb\n", ""))
 
     , testCase "Bytes are joined" $
-        runsTo (C8.unlines
+        printsTo (C8.unlines
             [ "wrap : Bytes -> Bytes"
             , "wrap s = \"<\" <> s <> empty <> \">\""
             , "main : () ->IO Int"
@@ -48,31 +57,31 @@ tests = testGroup "WebAssembly"
             , "        putLine (wrap l <> wrap \"\" <> wrap (wrap l))"
             , "        main ()"
             ]) "\na\nseven77\n"
-               "<><><<>>\n<a><><<a>>\n<seven77><><<seven77>>\n0\n"
+               "<><><<>>\n<a><><<a>>\n<seven77><><<seven77>>\n"
 
     , testCase "Bytes compare by their bytes" $
-        runsTo (C8.unlines
+        gives (C8.unlines
             [ "bit b = if b then 1 else 0"
             , "f : (Bytes, Bytes) -> Int"
             , "f a b = bit (a == b) + 2 * bit (a < b) + 4 * bit (a <= b) + 8 * bit (a > b) + 16 * bit (a >= b) + 32 * bit (a /= b)"
-            , "main = f \"abc\" \"abd\" + 100 * f \"ab\" \"a\" + 10000 * f \"x\" \"x\" + 1000000 * f \"\195\169\" \"a\""
-            ]) "" "56215638\n"
+            , "result = f \"abc\" \"abd\" + 100 * f \"ab\" \"a\" + 10000 * f \"x\" \"x\" + 1000000 * f \"\195\169\" \"a\""
+            ]) "56215638"
 
     , testCase "Bytes have a length, and a byte at each index" $
-        runsTo (C8.unlines
+        gives (C8.unlines
             [ "import Core.Bytes (byteAt, length)"
             , "total : (Bytes, Int) -> Word"
             , "total s k = if k >= length s then 0w else byteAt s k + total s (k + 1)"
-            , "main = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
-            ]) "" "3461\n"
+            , "result = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
+            ]) "3461"
 
     , testCase "Bytes can be sliced" $
-        runsTo (C8.unlines
+        printsTo (C8.unlines
             [ "import Core.Bytes (slice)"
             , "main () ="
             , "    putLine (slice \"hello\" 1 4 <> slice \"hello\" 0 0 <> slice \"hello\" 5 5 <> slice \"hello\" 0 5)"
             , "    0"
-            ]) "" "ellhello\n0\n"
+            ]) "" "ellhello\n"
 
     , testCase "an index out of range fails" $ do
         run "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)" ""
@@ -92,13 +101,13 @@ tests = testGroup "WebAssembly"
             >>= (@?= Right (ExitFailure 1, "a\n", "boom\n"))
 
     , testCase "Word arithmetic and comparisons are unsigned" $
-        runsTo (C8.unlines
+        gives (C8.unlines
             [ "check : (Bool, Int) -> Int"
             , "check b n = if b then n else 0"
             , "f : (Word, Word) -> Int"
             , "f x y = check (x > y) 1 + check (x >= y) 2 + check (y < x) 4 + check (y <= x) 8 + check (x / y == 9223372036854775807w) 16"
-            , "main = f (toWord (-1)) 2w"
-            ]) "" "31\n"
+            , "result = f (toWord (-1)) 2w"
+            ]) "31"
 
     , testCase "an Int that overflows is an error" $
         mapM_ (\src -> run (bounds <> src) "" >>= (@?= (src, Right (ExitFailure 1, "", "Int overflow\n"))) . (,) src)
@@ -107,21 +116,21 @@ tests = testGroup "WebAssembly"
             , "f x = x + x\nmain = f big", "f x y = y - x\nmain = f big small" ]
 
     , testCase "an Int can reach its bounds" $
-        mapM_ (\(e, n) -> runsTo (bounds <> "main = " <> e) "" (n <> "\n"))
+        mapM_ (\(e, n) -> gives (bounds <> "result = " <> e) n)
             [ ("big + small", "-1"), ("small + 1 - 1", "-9223372036854775808"), ("big - big", "0"), ("-1 - small", "9223372036854775807")
             , ("small * 1", "-9223372036854775808"), ("4611686018427387904 * (-2)", "-9223372036854775808"), ("big * (-1)", "-9223372036854775807")
             , ("big / (-1)", "-9223372036854775807"), ("7 / (-1)", "-7"), ("small / 1", "-9223372036854775808"), ("(-7) / 2", "-4"), ("7 / (-2)", "-4"), ("(-7) / (-2)", "3")
             , ("toInt 9223372036854775807w", "9223372036854775807"), ("toInt (toWord (-1) + 2w)", "1") ]
 
     , testCase "a Word wraps" $
-        runsTo "f x y = x - y + 18446744073709551615w * 2w\nmain = toInt (f 1w 2w + 5w)" "" "2\n"
+        gives "f x y = x - y + 18446744073709551615w * 2w\nresult = toInt (f 1w 2w + 5w)" "2"
 
     , testCase "dividing by zero fails" $ do
         run "f : Word -> Word\nf x = 1w / x\nmain = toInt (f 0w)" "" >>= (@?= Right (ExitFailure 1, "", "division by zero\n"))
         run "f : Int -> Int\nf x = 1 / x\nmain = f 0" "" >>= (@?= Right (ExitFailure 1, "", "division by zero\n"))
 
     , testCase "not, and, and or give the same Bools" $
-        runsTo (C8.unlines
+        gives (C8.unlines
             [ "bit b = if b then 1 else 0"
             , "both : (Bool, Bool) -> Bool"
             , "both a b = a && b"
@@ -129,11 +138,11 @@ tests = testGroup "WebAssembly"
             , "either a b = a || b"
             , "table : ((Bool, Bool) -> Bool) -> Int"
             , "table f = bit (f False False) + 2 * bit (f False True) + 4 * bit (f True False) + 8 * bit (f True True)"
-            , "main = table both + 100 * table either + 10000 * bit (not False) + 20000 * bit (not True)"
-            ]) "" "11408\n"
+            , "result = table both + 100 * table either + 10000 * bit (not False) + 20000 * bit (not True)"
+            ]) "11408"
 
     , testCase "closures, partial application and data" $
-        runsTo (C8.unlines
+        gives (C8.unlines
             [ "List a = Nil | Cons a (List a)"
             , "map : (a -> b, List a) -> List b"
             , "map f xs = case xs of"
@@ -144,20 +153,20 @@ tests = testGroup "WebAssembly"
             , "    Cons x rest -> x + sum rest"
             , "add : (Int, Int) -> Int"
             , "add a b = a + b"
-            , "main = let k = 10 in sum (map (add k) (map (\\x. x * k) (Cons 1 (Cons 2 (Cons 3 Nil)))))"
-            ]) "" "90\n"
+            , "result = let k = 10 in sum (map (add k) (map (\\x. x * k) (Cons 1 (Cons 2 (Cons 3 Nil)))))"
+            ]) "90"
 
     , testCase "a cyclic list from a recursive let" $
-        runsTo (C8.unlines
+        gives (C8.unlines
             [ "List a = Nil | Cons a (List a)"
             , "take n xs = if n == 0 then 0 else case xs of"
             , "    Nil -> 0"
             , "    Cons x rest -> x + take (n - 1) rest"
-            , "main = let ones = Cons 1 ones in take 5 ones"
-            ]) "" "5\n"
+            , "result = let ones = Cons 1 ones in take 5 ones"
+            ]) "5"
 
     , testCase "a deep loop of tail calls, direct and through closures, doesn't use up the stack" $
-        runsTo (C8.unlines
+        gives (C8.unlines
             [ "loop : (Int, Int) -> Int"
             , "loop n acc = if n == 0 then acc else loop (n - 1) (acc + 1)"
             , "even : Int -> Bool"
@@ -168,8 +177,8 @@ tests = testGroup "WebAssembly"
             , "apply f n acc = f n acc"
             , "count : (Int, Int) -> Int"
             , "count n acc = if n == 0 then acc else apply count (n - 1) (acc + 2)"
-            , "main = loop 10000000 0 + (if even 10000001 then 1 else 2) + count 10000000 0"
-            ]) "" "30000002\n"
+            , "result = loop 10000000 0 + (if even 10000001 then 1 else 2) + count 10000000 0"
+            ]) "30000002"
 
     , testCase "a program's foreign functions are given in JS" $
         embedded "foreign greet : (Bytes, Int) ->IO Bytes\nforeign big : Word -> Bool\nmain () =\n    putLine (greet \"ab\" 3)\n    if big 18446744073709551615w then 1 else 0"
@@ -191,21 +200,21 @@ tests = testGroup "WebAssembly"
             >>= (@?= Right "foreign function Main.beep has no implementation\n")
 
     , testCase "but needs none it doesn't use" $
-        runsTo "foreign beep : Int ->IO ()\nf : () ->IO ()\nf () = beep 1\nmain = 0" "" "0\n"
+        printsTo "foreign beep : Int ->IO ()\nf : () ->IO ()\nf () = beep 1\nmain = 0" "" ""
 
     , testGroup "each module is a .wasm"
 
         [ testCase "which call each other, and share strings, closures and the heap" $
             withLib mainOne (\dir -> (,) <$> traverse (doesFileExist . (dir </>)) ["runtime.wasm", "Lib.wasm", "Main.wasm"]
                                           <*> readProcessWithExitCode "node" [dir </> "main.mjs"] "")
-                >>= (@?= Right ([True, True, True], (ExitFailure 25, "25\n", "")))
+                >>= (@?= Right ([True, True, True], (ExitFailure 25, "", "")))
 
         -- Pad, loaded first, moves where Lib's strings, statics and functions go.
         , testCase "and is the same wherever it's loaded" $ do
             one <- withLib mainOne (\dir -> B.readFile (dir </> "Lib.wasm"))
             two <- withLib mainTwo (\dir -> (,) <$> B.readFile (dir </> "Lib.wasm") <*> readProcessWithExitCode "node" [dir </> "main.mjs"] "")
             case (one, two) of
-                (Right a, Right (b, ran)) -> (a == b, ran) @?= (True, (ExitFailure 116, "116\n", ""))
+                (Right a, Right (b, ran)) -> (a == b, ran) @?= (True, (ExitFailure 116, "", ""))
                 _                         -> assertFailure (show (one, two))
         ]
     ]
@@ -216,8 +225,14 @@ tests = testGroup "WebAssembly"
 bounds :: ByteString
 bounds = "big = 9223372036854775807\nsmall = -9223372036854775808\n"
 
-runsTo :: ByteString -> ByteString -> ByteString -> Assertion
-runsTo src input output = run src input >>= (@?= Right output) . fmap (\(_, printed, _) -> printed)
+-- | Given this input, a program prints this, and succeeds.
+printsTo :: ByteString -> ByteString -> ByteString -> Assertion
+printsTo src input output = run src input >>= (@?= Right (ExitSuccess, output, ""))
+
+-- | A program's result is this Int: main checks it, as an exit status can't
+-- hold every Int.
+gives :: ByteString -> ByteString -> Assertion
+gives src n = run (src <> "\nmain = if result == (" <> n <> ") then 0 else 1") "" >>= (@?= (n, Right (ExitSuccess, "", ""))) . (,) n
 
 -- | Given this input, run by node, what a program prints, and to stderr.
 run :: ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))

@@ -2,7 +2,6 @@
 
 #include "lang3.h"
 
-#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,10 +15,10 @@ char *l3_hp, *l3_heap_end;
 /* In the program: runs it on this stack, and passes its result to l3_halt. */
 _Noreturn void l3_start(char *stack_top);
 
+/* A result past what an exit status can hold, negative ones too, is 255. */
 _Noreturn void l3_halt(int64_t result)
 {
-    printf("%" PRId64 "\n", result);
-    exit((int)result);
+    exit(result >= 0 && result <= 255 ? (int)result : 255);
 }
 
 _Noreturn void l3_fail(const l3_bytes *message)
