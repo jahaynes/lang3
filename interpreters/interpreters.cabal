@@ -40,6 +40,7 @@ executable interpret
 test-suite interpreters-test
     import:           common
     type:             exitcode-stdio-1.0
+    ghc-options:        -threaded -rtsopts "-with-rtsopts=-N -A16m"
     hs-source-dirs:   test
     main-is:          Test.hs
     build-depends:
