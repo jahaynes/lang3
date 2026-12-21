@@ -5,11 +5,13 @@ module TypeSystem.ConstraintSolver ( Constraint (..)
                                    , unifies
                                    ) where
 
+import Core.Position      (Located (..))
 import TypeSystem.Common  (Subst (..), substituteEffect, substituteType)
 import TypeSystem.Effects (Within (..))
 import TypeSystem.Types
 
 import           Control.Monad           (foldM)
+import           Data.Bifunctor          (first)
 import           Data.Map                (Map)
 import qualified Data.Map as M
 import           Data.Set                (Set)
@@ -58,16 +60,16 @@ data Constraint s
 -- arrows only makes their variables the same. What the variables stand for
 -- is left to 'TypeSystem.Effects.solveEffects', which needs the constraints
 -- returned: a full call's effect must be allowed where the call is.
-solveGroup :: (IsString s, Show s, Ord s) => [Constraint s] -> Either s (Subst s, [Within s])
+solveGroup :: (IsString s, Show s, Ord s) => [Located (Constraint s)] -> Either (Located s) (Subst s, [Located (Within s)])
 solveGroup cs = do
-    su <- unifyAll (Subst mempty) [ (a, b) | Equal a b <- cs ]
-    (su1, done, stuck) <- loop su [] [ (o, h, as, e, r) | AppC o h as e r <- cs ]
-    su2                <- foldM defaultToInt su1 [ t | Arithmetic t <- cs ]
+    su <- unifyAll (Subst mempty) [ Located pos (a, b) | Located pos (Equal a b) <- cs ]
+    (su1, done, stuck) <- loop su [] [ (pos, o, h, as, e, r) | Located pos (AppC o h as e r) <- cs ]
+    su2                <- foldM defaultToInt su1 [ Located pos t | Located pos (Arithmetic t) <- cs ]
     (su3, calls, left) <- loop su2 done stuck
     mapM_ ambiguous (take 1 left)
     pure ( su3
-         , [ Within why (substituteEffect su3 e) (substituteEffect su3 limit)
-           | Within why e limit <- [ w | Allow w <- cs ] <> calls ] )
+         , [ Located pos (Within why (substituteEffect su3 e) (substituteEffect su3 limit))
+           | Located pos (Within why e limit) <- [ Located pos w | Located pos (Allow w) <- cs ] <> calls ] )
 
     where
     loop su done pending = do
@@ -77,25 +79,25 @@ solveGroup cs = do
             then loop su' done' stuck
             else pure (su', done', stuck)
 
-    ambiguous (o, _, as, _, _) = Left $ fromString [iii|
+    ambiguous (pos, o, _, as, _, _) = Left . Located pos $ fromString [iii|
         ambiguous arity: cannot determine how many parameters #{o :: String}
         takes (it is applied to #{plural (length as) "argument"},
         but nothing fixes it to a function type)
     |]
 
-    defaultToInt su t
+    defaultToInt su (Located pos t)
         | substituteType su t == typeWord = pure su
-        | otherwise                       = unifyAll su [(typeInt, t)]
+        | otherwise                       = unifyAll su [Located pos (typeInt, t)]
 
     -- One pass over the pending calls, resolving all it can, in order.
     resolveAll su [] = pure (su, [], [])
-    resolveAll su (c@(o, h, as, allowed, r) : rest) =
+    resolveAll su (c@(pos, o, h, as, allowed, r) : rest) =
         case substituteType su h of
             TyVar _ -> do
                 (su', stuck, calls) <- resolveAll su rest
                 pure (su', c : stuck, calls)
             TyArr ps e res
-                | n > m -> Left $ fromString [iii|
+                | n > m -> Left . Located pos $ fromString [iii|
                       over-application: #{o :: String} has type #{renderShape (TyArr ps e res)},
                       so takes #{plural m "parameter"}, but is given
                       #{plural n "argument"}; to call the function it returns,
@@ -103,24 +105,24 @@ solveGroup cs = do
                   |]
                 | otherwise -> do
                       let (result, call) | n < m     = (TyArr (drop n ps) e res, [])
-                                         | otherwise = (res, [Within "" e allowed])
-                      su'                 <- unifyAll su ((r, result) : zip ps as)
+                                         | otherwise = (res, [Located pos (Within "" e allowed)])
+                      su'                 <- unifyAll su (map (Located pos) ((r, result) : zip ps as))
                       (su'', stuck, calls) <- resolveAll su' rest
                       pure (su'', stuck, call <> calls)
                 where n = length as
                       m = length ps
-            other -> Left $ fromString [iii|
+            other -> Left . Located pos $ fromString [iii|
                 not a function: #{o :: String} has type #{renderShape other},
                 but is applied to #{plural (length as) "argument"}
             |]
 
 -- | Unify each pair, under (and extending) a substitution.
-unifyAll :: (IsString s, Show s, Ord s) => Subst s -> [(Type s, Type s)] -> Either s (Subst s)
+unifyAll :: (IsString s, Show s, Ord s) => Subst s -> [Located (Type s, Type s)] -> Either (Located s) (Subst s)
 unifyAll = go
     where
     go su [] = pure su
-    go su ((a, b) : rest) = do
-        su1 <- unifies (substituteType su a) (substituteType su b)
+    go su (Located pos (a, b) : rest) = do
+        su1 <- first (Located pos) (unifies (substituteType su a) (substituteType su b))
         go (su1 `compose` su) rest
 
 compose :: Ord s => Subst s -> Subst s -> Subst s

@@ -80,7 +80,7 @@ type Mono s = RWST -- Reader: the classes and instances, and the generic
 -- | A method use is renamed to the function of the instance its type
 -- needs, which is then specialised like any other function.
 specExpr :: (IsString s, Ord s, Show s) => Expr (Type s) s -> Mono s (Expr (Type s) s)
-specExpr = traverseScoped var pure S.empty
+specExpr = traverseScoped var (const pure) S.empty
     where
     var bound = \case
         Var t x | x `S.notMember` bound -> do

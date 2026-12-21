@@ -205,7 +205,7 @@ tests = testGroup "CheckProgram"
 
         , testCase "a constructor field misusing an imported type, in the importing module" $
             failsWith [("A", "T a = C a")] "import A\nW = W T\nmain = 1"
-                "In <main>: type A.T takes 1 argument(s), but is given 0"
+                "In <main>: 2:1: type A.T takes 1 argument(s), but is given 0"
 
         , testCase "a function type applied to arguments in a constructor field" $
             failsWith [] "W = W ((Int -> Int) Int)\nmain = 1"

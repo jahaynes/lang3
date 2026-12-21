@@ -67,89 +67,89 @@ tests = testGroup "Pipeline"
     , testGroup "main must be an Int or (), or a function from () to one"
 
         [ testCase "a Bool" $
-            rejectsWith "main = True" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Bool"
+            rejectsWith "main = True" "In <main>: 1:1: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Bool"
 
         , testCase "a signed Bool" $
-            rejectsWith "main : Bool\nmain = True" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Bool"
+            rejectsWith "main : Bool\nmain = True" "In <main>: 2:1: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Bool"
 
         , testCase "a function" $
-            rejectsWith "main = \\x. x" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0 -> a0"
+            rejectsWith "main = \\x. x" "In <main>: 1:1: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0 -> a0"
 
         , testCase "a type variable" $
-            rejectsWith "f x = f x\nmain = f 1" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0"
+            rejectsWith "f x = f x\nmain = f 1" "In <main>: 2:1: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0"
 
         , testCase "a class method" $
             rejectsWith "main = (==)"
-                "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Eq a0 => (a0, a0) -> Bool"
+                "In <main>: 1:1: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Eq a0 => (a0, a0) -> Bool"
 
         , testCase "a function of something else" $
-            rejectsWith "main : Int ->{IO} Int\nmain n = n" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Int ->{IO} Int"
+            rejectsWith "main : Int ->{IO} Int\nmain n = n" "In <main>: 2:1: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type Int ->{IO} Int"
 
         , testCase "a function of any type" $
-            rejectsWith "main x = 1" "In <main>: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0 -> Int"
+            rejectsWith "main x = 1" "In <main>: 1:1: main must have type Int, (), () ->{IO} Int or () ->{IO} (), but has type a0 -> Int"
         ]
 
     , testGroup "a hole is reported with what it needs"
 
         [ testCase "and the local variables" $
             rejectsWith (list <> "map : (a -> b, List a) -> List b\nmap f xs = case xs of\n    Nil -> Nil\n    Cons y ys -> Cons (f y) _\nmain = 1")
-                "In <main>: map has a hole _ : List b\n    f : a -> b\n    xs : List a\n    y : a\n    ys : List a"
+                "In <main>: 5:29: map has a hole _ : List b\n    f : a -> b\n    xs : List a\n    y : a\n    ys : List a"
 
         , testCase "without a signature" $
-            rejectsWith "f x = x + _\nmain = 1" "In <main>: f has a hole _ : Int\n    x : Int"
+            rejectsWith "f x = x + _\nmain = 1" "In <main>: 1:11: f has a hole _ : Int\n    x : Int"
 
         , testCase "when nothing says" $
-            rejectsWith "f x = _\nmain = 1" "In <main>: f has a hole _ : a0\n    x : b0"
+            rejectsWith "f x = _\nmain = 1" "In <main>: 1:7: f has a hole _ : a0\n    x : b0"
 
         , testCase "with its class's constraint" $
-            rejectsWith "f x = x < _\nmain = 1" "In <main>: f has a hole _ : Ord a0 => a0\n    x : a0"
+            rejectsWith "f x = x < _\nmain = 1" "In <main>: 1:11: f has a hole _ : Ord a0 => a0\n    x : a0"
 
         , testCase "each of them" $
             rejectsWith "f : Bool -> Int\nf b = if _ then _ else 0\nmain = 1"
-                "In <main>: f has a hole _ : Bool\n    b : Bool\nf has a hole _ : Int\n    b : Bool"
+                "In <main>: 2:10: f has a hole _ : Bool\n    b : Bool\n2:17: f has a hole _ : Int\n    b : Bool"
 
         , testCase "when it's called" $
-            rejectsWith "f : Int -> Bytes\nf x = _ x True\nmain = 1" "In <main>: f has a hole _ : (Int, Bool) -> Bytes\n    x : Int"
+            rejectsWith "f : Int -> Bytes\nf x = _ x True\nmain = 1" "In <main>: 2:7: f has a hole _ : (Int, Bool) -> Bytes\n    x : Int"
 
         , testCase "with the effects it's allowed" $ do
             let each = list <> "each : (a ->e (), List a) ->e ()\neach f xs = ()\n"
-            rejectsWith (each <> "main () =\n    each _ (Cons \"a\" Nil)\n    0") "In <main>: main has a hole _ : Bytes ->{IO} ()"
-            rejectsWith (each <> "f : Int -> ()\nf n = each _ (Cons n Nil)\nmain = 1") "In <main>: f has a hole _ : Int -> ()\n    n : Int"
+            rejectsWith (each <> "main () =\n    each _ (Cons \"a\" Nil)\n    0") "In <main>: 5:10: main has a hole _ : Bytes ->{IO} ()"
+            rejectsWith (each <> "f : Int -> ()\nf n = each _ (Cons n Nil)\nmain = 1") "In <main>: 5:12: f has a hole _ : Int -> ()\n    n : Int"
 
         , testCase "as main's result" $ do
-            rejectsWith "main = _" "In <main>: main has a hole _ : Int"
-            rejectsWith "main () =\n    putLine \"a\"\n    _" "In <main>: main has a hole _ : Int"
+            rejectsWith "main = _" "In <main>: 1:8: main has a hole _ : Int"
+            rejectsWith "main () =\n    putLine \"a\"\n    _" "In <main>: 3:5: main has a hole _ : Int"
 
         , testCase "in an instance" $
             rejectsWith "Box = Box Int\ninstance Eq Box\n    (==) a b = _\nmain = 1"
-                "In <main>: instance Eq Box has a hole _ : Bool\n    a : Box\n    b : Box"
+                "In <main>: 3:16: instance Eq Box has a hole _ : Bool\n    a : Box\n    b : Box"
 
         , testCase "with a let's variables, and not a () or _ parameter" $ do
-            rejectsWith "f () = let y = 1 in _ + y\nmain = 1" "In <main>: f has a hole _ : Int\n    y : Int"
-            rejectsWith "f _ = let y = 1 in _ + y\nmain = 1" "In <main>: f has a hole _ : Int\n    y : Int"
+            rejectsWith "f () = let y = 1 in _ + y\nmain = 1" "In <main>: 1:21: f has a hole _ : Int\n    y : Int"
+            rejectsWith "f _ = let y = 1 in _ + y\nmain = 1" "In <main>: 1:20: f has a hole _ : Int\n    y : Int"
         ]
 
     , testGroup "a missing instance"
 
         [ testCase "names the definition and the operator" $
             rejectsWith "List a = Nil | Cons a (List a)\nf : List Int -> Bool\nf xs = xs == xs\nmain = 1"
-                "In <main>: f needs Eq (List Int) for its use of ==, but there is no such instance"
+                "In <main>: 3:11: f needs Eq (List Int) for its use of ==, but there is no such instance"
 
         , testCase "names a function's use" $
             rejectsWith "List a = Nil | Cons a (List a)\nhas x xs = case xs of\n  Nil -> False\n  Cons y ys -> x == y\nf = has (\\z. z) Nil\nmain = 1"
-                "In <main>: f needs Eq (a0 -> a0) for its use of has, but there is no such instance"
+                "In <main>: 5:5: f needs Eq (a0 -> a0) for its use of has, but there is no such instance"
 
         , testCase "names the instance it got stuck at" $
             rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq a => Eq (List a)\n    (==) xs ys = True\nf = Cons (\\z. z + 1) Nil == Nil\nmain = 1"
-                "In <main>: f needs Eq (List (Int -> Int)) for its use of ==, which needs Eq (Int -> Int), but there is no such instance"
+                "In <main>: 4:26: f needs Eq (List (Int -> Int)) for its use of ==, which needs Eq (Int -> Int), but there is no such instance"
 
         , testCase "in an instance's method, names the instance" $
             rejectsWith "Pair a b = Pair a b\ninstance Eq (Pair a b)\n    (==) p q = case p of\n        Pair x y -> case q of\n            Pair u v -> x == u\nmain = 1"
-                "In <main>: instance Eq (Pair a b) needs Eq a, which its context doesn't provide"
+                "In <main>: 3:5: instance Eq (Pair a b) needs Eq a, which its context doesn't provide"
 
         , testCase "qualifies other modules' names" $
             rejectsWithModules [("A", "export (T(..))\nT = T")] "import A\nf = T == T\nmain = 1"
-                "In <main>: f needs Eq A.T for its use of ==, but there is no such instance"
+                "In <main>: 2:7: f needs Eq A.T for its use of ==, but there is no such instance"
         ]
     ]
 

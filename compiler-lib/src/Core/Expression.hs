@@ -93,7 +93,7 @@ traversePatternCons onCon = go
 
 traverseScoped :: (Applicative f, Ord s)
                => (Set s -> Term t s -> f (Term t s))
-               -> (s -> f s)
+               -> (t -> s -> f s)
                -> Set s
                -> Expr t s
                -> f (Expr t s)
@@ -112,14 +112,14 @@ traverseScoped onTerm onCon = go
             in Let <$> traverse (\(t, n, e) -> (,,) t n <$> go bound' e) bs
                    <*> go bound' body
 
-        DataCon t c xs -> DataCon t <$> onCon c <*> traverse (go bound) xs
+        DataCon t c xs -> DataCon t <$> onCon t c <*> traverse (go bound) xs
 
-        Case t scrut alts -> Case t <$> go bound scrut <*> traverse (alt bound) alts
+        Case t scrut alts -> Case t <$> go bound scrut <*> traverse (alt t bound) alts
 
         BinOp t op a b -> BinOp t op <$> go bound a <*> go bound b
 
-    alt bound (p, e) =
-        (,) <$> traversePatternCons onCon p <*> go (bound <> S.fromList (patternVars p)) e
+    alt t bound (p, e) =
+        (,) <$> traversePatternCons (onCon t) p <*> go (bound <> S.fromList (patternVars p)) e
 
 lambdaParams :: Expr t s -> ([s], Expr t s)
 lambdaParams = \case

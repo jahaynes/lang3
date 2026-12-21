@@ -1,10 +1,14 @@
 module Support ( checkMain
+               , positioned
+               , unpositioned
                ) where
 
 import Core.Expression         (Expr (..), Term (..), traversePatternCons)
-import Core.Module             (Fun (..), Module (..), TypeSig (..), mainModuleName, qualify)
+import Core.Module             (Fun (..), Module (..), TypeSig (..), mainModuleName, mapBodies, qualify)
+import Core.Position           (Pos (..))
 import Loader                  (fromDisk, libraryDir, loadModule)
 import TypeSystem.CheckProgram (CheckedModule (..), checkProgram)
+import TypeSystem.Common       (mapExprType)
 import TypeSystem.Types        (DCon (..), DataDefn (..), Type (..))
 
 import           Data.ByteString        (ByteString)
@@ -18,12 +22,18 @@ checkMain :: Module (Expr () ByteString) ByteString
           -> IO (Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString))
 checkMain md = do
     lib    <- libraryDir
-    loaded <- loadModule (fromDisk [lib]) [] md
+    loaded <- loadModule (fromDisk [lib]) [] (positioned md)
     pure $ do
         checked <- checkProgram =<< loaded
         case [ cmTyped c | c <- checked, cmName c == mainModuleName ] of
             typed : _ -> Right (unqualifyMain typed)
             []        -> Left "no Main module"
+
+positioned :: Module (Expr t s) s -> Module (Expr Pos s) s
+positioned = mapBodies (mapExprType (const (Pos 1 1)))
+
+unpositioned :: Module (Expr t s) s -> Module (Expr () s) s
+unpositioned = mapBodies (mapExprType (const ()))
 
 unqualifyMain :: Module (Expr (Type ByteString) ByteString) ByteString
               -> Module (Expr (Type ByteString) ByteString) ByteString

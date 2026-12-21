@@ -5,11 +5,13 @@ module TypeSystem.CheckProgram ( CheckedModule (..)
 
 import Core.Expression        (Expr)
 import Core.Module            (Module, ModuleName, inImportOrder, unqualifyOwn)
+import Core.Position          (renderLocated)
 import Loader                 (LoadedModule (..))
 import TypeSystem.InferModule (inferModuleWith)
 import TypeSystem.Interface   (Interface, imported, interfaceOf)
 import TypeSystem.Types       (Type)
 
+import           Data.Bifunctor  (first)
 import           Data.ByteString (ByteString)
 
 data CheckedModule =
@@ -24,7 +26,7 @@ checkProgram :: [LoadedModule] -> Either ByteString [CheckedModule]
 checkProgram = inImportOrder "checked" (\m -> (lmName m, lmImports m)) $
     \(LoadedModule name imports exports md) named -> do
         let deps = map snd named
-        typed <- either (Left . unqualifyOwn name) Right (inferModuleWith (imported deps) md)
+        typed <- first (unqualifyOwn name . renderLocated) (inferModuleWith (imported deps) md)
         iface <- interfaceOf name exports deps typed
         pure (iface, CheckedModule name imports deps iface typed)
 

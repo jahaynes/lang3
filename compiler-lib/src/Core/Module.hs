@@ -7,8 +7,10 @@ module Core.Module ( ClassDefn (..)
                    , Module (..)
                    , ModuleName (..)
                    , TypeSig (..)
+                   , aboutModule
                    , boolConstructor
                    , builtin
+                   , declaredInstance
                    , entryPoint
                    , fromPrelude
                    , startPoint
@@ -16,7 +18,9 @@ module Core.Module ( ClassDefn (..)
                    , inModule
                    , inPrelude
                    , instanceFunName
+                   , instanceHead
                    , mainModuleName
+                   , mapBodies
                    , moduleLabel
                    , preludeName
                    , qualify
@@ -27,10 +31,12 @@ module Core.Module ( ClassDefn (..)
                    , wholeModule
                    ) where
 
+import Core.Position    (Declared (..), Positions)
 import Transform.Names  (instanceFunName, isSymbolChar, startPoint)
-import TypeSystem.Types (DataDefn, Pred, Type)
+import TypeSystem.Types (DataDefn, Pred, Type, splitTyCon)
 
 import           Control.Monad           (foldM)
+import           Data.Bifunctor          (first)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
@@ -52,14 +58,16 @@ data Module a s =
              -- ^ each typed function's context, in its own type variables
            , getPrimitives :: ![TypeSig s]
              -- ^ functions that are instructions, until they're renamed
+           , getPositions :: !(Positions s)
+             -- ^ where they're all declared
            } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Module a s) where
-    Module dds fos tss fds cls ins ctx prs <> Module dds' fos' tss' fds' cls' ins' ctx' prs' =
-        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs')
+    Module dds fos tss fds cls ins ctx prs pos <> Module dds' fos' tss' fds' cls' ins' ctx' prs' pos' =
+        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs') (pos' <> pos)
 
 instance Ord s => Monoid (Module a s) where
-    mempty = Module [] [] [] [] [] [] mempty []
+    mempty = Module [] [] [] [] [] [] mempty [] mempty
 
 -- | A class: its superclasses, its name, its type variable, and its
 -- methods' types.
@@ -72,6 +80,16 @@ data ClassDefn s =
 data InstanceDefn s =
     InstanceDefn ![Pred s] !s !(Type s) ![(s, s)]
         deriving (Eq, Show)
+
+-- | The type constructor an instance is for, if that's what it's for.
+instanceHead :: IsString s => Type s -> s
+instanceHead = maybe "?" fst . splitTyCon
+
+declaredInstance :: IsString s => InstanceDefn s -> Declared s
+declaredInstance (InstanceDefn _ c t _) = Instance c (instanceHead t)
+
+mapBodies :: (a -> b) -> Module a s -> Module b s
+mapBodies f md = md { getFunDefns = [ Fun n (f e) | Fun n e <- getFunDefns md ] }
 
 data Header s =
     Header { headerImports :: ![Import s]
@@ -150,9 +168,9 @@ builtin = qualifyFunction preludeName
 fromPrelude :: ByteString -> Bool
 fromPrelude name =
     case C8.split '$' name of
-        first : rest
-            | (renderModuleName preludeName <> ".") `BS.isPrefixOf` first -> True
-            | not (BS.null first), C8.notElem '.' first, tycon : _ : _ <- rest -> C8.notElem '.' tycon
+        start : rest
+            | (renderModuleName preludeName <> ".") `BS.isPrefixOf` start -> True
+            | not (BS.null start), C8.notElem '.' start, tycon : _ : _ <- rest -> C8.notElem '.' tycon
         _ -> False
 
 moduleLabel :: ModuleName -> ByteString
@@ -161,7 +179,10 @@ moduleLabel name
     | otherwise              = renderModuleName name
 
 inModule :: ModuleName -> Either ByteString a -> Either ByteString a
-inModule name = either (\e -> Left [i|In #{moduleLabel name}: #{e}|]) Right
+inModule = first . aboutModule
+
+aboutModule :: ModuleName -> ByteString -> ByteString
+aboutModule name e = [i|In #{moduleLabel name}: #{e}|]
 
 -- | In a message about a module, which already names it, write the
 -- module's own names unqualified: Main.List as List. Other modules' names,

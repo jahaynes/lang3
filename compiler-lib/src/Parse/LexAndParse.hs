@@ -1,4 +1,4 @@
-module Parse.LexAndParse ( lexAndParseWith
+module Parse.LexAndParse ( Source
                          , runModule
                          , runModuleWithHeader
                          , runModuleWithImports
@@ -7,26 +7,34 @@ module Parse.LexAndParse ( lexAndParseWith
 
 import Core.Expression
 import Core.Module
+import Core.Position
 import Parse.Expression
 import Parse.Lex
 import Parse.Module
 import Parse.Parser
 import Parse.Token
+import TypeSystem.Common (mapExprType)
 
+import           Data.Bifunctor          (first)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as C8
+import           Data.Char               (isSpace)
+import qualified Data.IntMap.Strict as IM
 import           Data.IntSet             (IntSet)
 import qualified Data.IntSet as IS
 import           Data.String.Interpolate (i)
-import           Data.Vector             (Vector)
+import           Data.Vector             (Vector, (!?))
 import qualified Data.Vector as V
 import           Data.Word               (Word8)
 
+type Source = Expr Pos ByteString
+
 runUntypedExpr :: ByteString -> Either ByteString (Expr () ByteString)
-runUntypedExpr input = do
-    (_tokens, eExpr)    <- lexAndParseWith parseExpr input
-    (_parseState, expr) <- eExpr
-    pure expr
+runUntypedExpr input = first renderLocated $ do
+    parsed    <- lexAndParseWith parseExpr input
+    (_, expr) <- orFailure parsed
+    pure (unpositioned expr)
 
 runModule :: ByteString -> Either ByteString (Module (Expr () ByteString) ByteString)
 runModule input = do
@@ -37,43 +45,67 @@ runModule input = do
 
 runModuleWithImports :: ByteString
                      -> Either ByteString ([Import ByteString], Module (Expr () ByteString) ByteString)
-runModuleWithImports input = do
+runModuleWithImports input = first renderLocated $ do
     (header, md) <- runModuleWithHeader input
-    pure (headerImports header, md)
+    pure (headerImports header, (mapBodies unpositioned md) { getPositions = mempty })
+
+unpositioned :: Source -> Expr () ByteString
+unpositioned = mapExprType (const ())
 
 runModuleWithHeader :: ByteString
-                    -> Either ByteString (Header ByteString, Module (Expr () ByteString) ByteString)
+                    -> Either (Located ByteString) (Header ByteString, Module Source ByteString)
 runModuleWithHeader input = do
-    (tokens, eModule) <- lexAndParseWith ((,) <$> parseHeader <*> parseDefns) input
-    (parseState, md)  <- eModule
-    if ps_pos parseState == length tokens
-        then pure md
-        else Left [i|Unparsed input from token #{ps_pos parseState}: #{tokens V.! ps_pos parseState}|]
+    parsed <- lexAndParseWith ((,) <$> parseHeader <*> parseDefns) input
+    (parseState, ((header, positions), md)) <- orFailure parsed
+    if ps_pos parseState == length (ps_tokens parseState)
+        then pure (header, md { getPositions = positions <> getPositions md })
+        else Left (parseError parsed)
 
-lexAndParseWith :: Parser ParseState a
-                -> ByteString
-                -> Either ByteString (Vector Token, Either ByteString (ParseState, a))
+data Parsed a = Parsed ParseState (Result ParseState a)
+
+orFailure :: Parsed a -> Either (Located ByteString) (ParseState, a)
+orFailure parsed@(Parsed _ (Result _ r)) = maybe (Left (parseError parsed)) Right r
+
+-- | The furthest it failed, which might have been in something optional.
+parseError :: Parsed a -> Located ByteString
+parseError (Parsed start (Result (Failure at reasons) _)) =
+    Located (ps_places start !? at) (renderFailure found reasons)
+    where
+    found = maybe "end of input" renderToken (ps_tokens start !? at)
+
+lexAndParseWith :: Parser ParseState a -> ByteString -> Either (Located ByteString) (Parsed a)
 lexAndParseWith p source = do
     let lineStarts = findLineStarts source
-    (positions, tokens) <- runLexer source
-    checkLiterals tokens
-    let pr = runParser p $ ParseState { ps_tokens     = tokens
-                                      , ps_pos        = 0
-                                      , ps_positions  = positions
-                                      , ps_lineStarts = lineStarts
-                                      , ps_blocks     = mempty
-                                      }
-    pure (tokens, pr)
+        place      = placeIn lineStarts
+    (positions, tokens) <- first (\(at, e) -> Located (Just (place at)) e) (runLexer source)
+    let places = V.map place positions `V.snoc` place (BS.length (C8.dropWhileEnd isSpace source))
+        start  = ParseState { ps_tokens     = tokens
+                            , ps_pos        = 0
+                            , ps_positions  = positions
+                            , ps_places     = places
+                            , ps_lineStarts = lineStarts
+                            , ps_blocks     = mempty
+                            }
+    checkLiterals (V.zip places tokens)
+    pure (Parsed start (runParser p start))
+
+placeIn :: IntSet -> Int -> Pos
+placeIn lineStarts = \at -> case IM.lookupLE at numbered of
+    Just (start, line) -> Pos line (at - start + 1)
+    Nothing            -> Pos 1 (at + 1)
+    where
+    numbered = IM.fromDistinctAscList (zip (IS.toAscList lineStarts) [1 ..])
 
 -- | The smallest Int has to follow its minus sign. The parser would reject an
 -- Int that's too big, but couldn't say why.
-checkLiterals :: Vector Token -> Either ByteString ()
-checkLiterals tokens = mapM_ check (V.zip (V.cons TEq tokens) tokens)
+checkLiterals :: Vector (Pos, Token) -> Either (Located ByteString) ()
+checkLiterals tokens = V.zipWithM_ check (V.cons TEq (V.map snd tokens)) tokens
     where
-    check = \case
-        (prev, TLitInt n) | n > largestAfter prev ->
+    check :: Token -> (Pos, Token) -> Either (Located ByteString) ()
+    check prev (pos, t) = locate (Just pos) . first unlocated $ case t of
+        TLitInt n | n > largestAfter prev ->
             Left [i|Int literal #{n} is out of range: an Int is from #{minBound :: Int} to #{maxBound :: Int}|]
-        (_, TLitWord n) | n > toInteger (maxBound :: Word) ->
+        TLitWord n | n > toInteger (maxBound :: Word) ->
             Left [i|Word literal #{n}w is out of range: a Word is from 0w to #{maxBound :: Word}w|]
         _ -> Right ()
 

@@ -6,17 +6,20 @@ module TypeSystem.InferExpression ( Env
 
 import Core.Expression
 import Core.FreeVars               (freeVars)
+import Core.Position               (Located (..), Pos, locate, unlocated)
 import TypeSystem.Class
 import TypeSystem.Common
 import TypeSystem.ConstraintSolver (Constraint (..))
 import TypeSystem.Effects
 import TypeSystem.Types
 
+import           Control.Applicative              ((<|>))
 import           Control.Monad                    (foldM, mapAndUnzipM, replicateM)
 import           Control.Monad.Trans.Class        (lift)
-import           Control.Monad.Trans.State.Strict (StateT)
+import           Control.Monad.Trans.State.Strict (StateT, mapStateT)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
+import           Data.Maybe                       (fromMaybe, listToMaybe)
 import qualified Data.Set as S
 import           Data.String                      (IsString, fromString)
 import           Data.String.Interpolate          (iii)
@@ -27,32 +30,32 @@ type Env s = Map s (Polytype s)
 -- | Infer an expression's type, given the effects allowed where it is.
 inferExpr :: (IsString s, Ord s, Show s) => Effect s
           -> Env s
-          -> Expr () s
-          -> Infer s ( [Constraint s]
+          -> Expr Pos s
+          -> Infer s ( [Located (Constraint s)]
                      , Expr (Type s) s )
 inferExpr allowed env expr =
 
-    case expr of
+    mapStateT (locate (exprPos expr)) $ case expr of
 
         Term t ->
             fmap Term <$> inferTerm env t
 
         -- A hole that's called takes the arguments it's given.
-        App () (Term (Var () x)) xs@(_:_) | x == hole -> do
+        App pos (Term (Var _ x)) xs@(_:_) | x == hole -> do
             (cs, xs') <- mapAndUnzipM (inferExpr allowed env) xs
             e         <- freshEffect
             tv        <- freshTVar
             let t = TyArr (map typeOf xs') e tv
-            pure ( Hole env t : Allow (Within "" e allowed) : concat cs
+            pure ( at pos [Hole env t, Allow (Within "" e allowed)] ++ concat cs
                  , App tv (Term (Var t x)) xs' )
 
         -- \ -> e has e's type, and is evaluated where it is.
-        Lam () [] e -> do
+        Lam _ [] e -> do
             (cs, e') <- inferExpr allowed env e
             pure (cs, Lam (typeOf e') [] e')
 
         -- The body's effects are those of calling the lambda.
-        Lam () vs e -> do
+        Lam _ vs e -> do
             tvs  <- replicateM (length vs) freshTVar
             body <- freshEffect
             params <- mergeBindings "a function's parameters" (zipWith M.singleton vs (Forall [] [] <$> tvs))
@@ -61,18 +64,18 @@ inferExpr allowed env expr =
                  , Lam (TyArr tvs body (typeOf e')) vs e' )
 
         -- e [] has e's type.
-        App () f [] -> do
+        App _ f [] -> do
             (cs, f') <- inferExpr allowed env f
             pure (cs, App (typeOf f') f' [])
 
         -- The head's arity may not be known yet, so the call is typed by
         -- the solver, once it is (see 'solveGroup'). It's never assumed
         -- from how many arguments the call happens to pass.
-        App () f xs -> do
+        App pos f xs -> do
             (c1, f')  <-               inferExpr allowed env  f
             (cs, xs') <- mapAndUnzipM (inferExpr allowed env) xs
             tv        <- freshTVar
-            pure ( c1 ++ concat cs ++ [AppC (describeHead f) (typeOf f') (map typeOf xs') allowed tv]
+            pure ( c1 ++ concat cs ++ at pos [AppC (describeHead f) (typeOf f') (map typeOf xs') allowed tv]
                  , App tv f' xs' )
 
         -- A let group is recursive: every name in it is in scope in every
@@ -87,41 +90,56 @@ inferExpr allowed env expr =
                 recursive = any (\(_, _, e) -> not (S.disjoint names (freeVars e))) bs
                 why       = [iii|in the definition of #{unwords (map renderName (S.toList names))}, which refers to itself|]
             inside     <- if recursive then freshEffect else pure allowed
-            (css, bs') <- mapAndUnzipM (\((_, n, e), ty) -> do
+            (css, bs') <- mapAndUnzipM (\((pos, n, e), ty) -> do
                               (cs, e') <- inferExpr inside env' e
-                              pure (Equal ty (typeOf e') : cs, (ty, n, e')))
+                              pure (at pos [Equal ty (typeOf e')] ++ cs, (ty, n, e')))
                           (zip bs seeds)
             (csBody, body') <- inferExpr allowed env' body
-            pure ( [ Allow (Within why inside mempty) | recursive ] ++ concat css ++ csBody
+            pure ( [ Located (exprPos expr) (Allow (Within why inside mempty)) | recursive ] ++ concat css ++ csBody
                  , Let bs' body' )
 
-        DataCon () c xs -> do
+        DataCon pos c xs -> do
             (cs, xs')        <- mapAndUnzipM (inferExpr allowed env) xs
             (openCs, ct)     <- instantiateCon Covariant c =<< lookupCon env c
             (fieldCs, resTy) <- constructorExpr c ct (map typeOf xs')
-            pure ( openCs ++ concat cs ++ fieldCs
+            pure ( at pos openCs ++ concat cs ++ at pos fieldCs
                  , DataCon resTy c xs' )
 
-        Case () scrut alts -> do
+        Case pos scrut alts -> do
             (csScrut, scrut') <- inferExpr allowed env scrut
             tv                <- freshTVar
             (altCs, alts') <- mapAndUnzipM (\(pat, e) -> do
                 (csPat, patTy, bindings) <- inferPattern env pat
                 (csE, e') <- inferExpr allowed (bindings `M.union` env) e
-                pure ( csPat ++ csE ++ [ Equal patTy (typeOf scrut')
-                                       , Equal (typeOf e') tv ]
+                pure ( at pos csPat ++ csE ++ at pos [Equal patTy (typeOf scrut')]
+                                                 ++ [Located (Just (fromMaybe pos (exprPos e))) (Equal (typeOf e') tv)]
                      , (pat, e') )) alts
             pure ( csScrut ++ concat altCs
                  , Case tv scrut' alts' )
 
         -- Arithmetic is on Ints or Words, and logic on Bools. Equality needs both
         -- operands to have the same type, and gives a Bool.
-        BinOp () op a b -> do
+        BinOp pos op a b -> do
             (csA, a') <- inferExpr allowed env a
             (csB, b') <- inferExpr allowed env b
             let (opCs, resTy) = binOpConstraints op (typeOf a') (typeOf b')
-            pure ( csA ++ csB ++ opCs
+            pure ( csA ++ csB ++ at pos opCs
                  , BinOp resTy op a' b' )
+
+    where
+    at pos = map (Located (Just pos))
+
+-- | A literal doesn't have one.
+exprPos :: Expr Pos s -> Maybe Pos
+exprPos = \case
+    Term (Var pos _)    -> Just pos
+    Term _              -> Nothing
+    App pos _ _         -> Just pos
+    Lam pos _ _         -> Just pos
+    Let bs body         -> listToMaybe [ pos | (pos, _, _) <- bs ] <|> exprPos body
+    DataCon pos _ _     -> Just pos
+    Case pos _ _        -> Just pos
+    BinOp pos _ _ _     -> Just pos
 
 -- | The constraints a binary operator puts on its operands' types, and the
 -- type of its result.
@@ -147,16 +165,16 @@ binOpConstraints op ta tb =
     compares = ([Equal ta tb], typeBool)
 
 -- | A variable's use needs its type scheme's context, at the type it's used at.
-inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term () s -> Infer s ([Constraint s], Term (Type s) s)
+inferTerm :: (IsString s, Ord s, Show s) => Env s -> Term Pos s -> Infer s ([Located (Constraint s)], Term (Type s) s)
 inferTerm env = \case
-    Var () x | x == hole -> do
+    Var pos x | x == hole -> do
         t <- freshTVar
-        pure ([Hole env t], Var t x)
-    Var () x    -> do
+        pure ([Located (Just pos) (Hole env t)], Var t x)
+    Var pos x   -> do
         scheme@(Forall _ _ general) <- lookupVar env x
         (ps, t)  <- instantiateQual scheme
         (cs, t') <- openEffects Covariant [iii|by the type of #{renderName x}, #{renderType general}|] t
-        pure (cs ++ map (Has x) ps, Var t' x)
+        pure (map (Located (Just pos)) (cs ++ map (Has x) ps), Var t' x)
     LitInt n    -> pure ([], LitInt n)
     LitWord n   -> pure ([], LitWord n)
     LitString s -> pure ([], LitString s)
@@ -292,4 +310,4 @@ lookupCon env c =
     maybe (failWith [iii|unknown constructor: #{renderName c}|]) pure (M.lookup c env)
 
 failWith :: IsString s => String -> Infer s a
-failWith = lift . Left . fromString
+failWith = lift . Left . unlocated . fromString

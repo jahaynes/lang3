@@ -8,6 +8,7 @@ module Pipeline ( compile
 
 import Core.Expression                (Expr, Term (..))
 import Core.Module                    (Module (..), ModuleName, TypeSig (..), entryPoint, mainModuleName, startPoint, unitConstructor)
+import Core.Position                  (Pos)
 import Link                           (link)
 import Loader                         (LoadedModule)
 import Transform.Anf                  (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..), anf)
@@ -26,7 +27,7 @@ import           Data.ByteString (ByteString)
 import           Data.Set        (Set)
 import qualified Data.Set as S
 
-compile :: Module (Expr () ByteString) ByteString
+compile :: Module (Expr Pos ByteString) ByteString
         -> Either ByteString (NModule (MType ByteString) ByteString)
 compile md = inferModule md >>= compileTyped
 

@@ -20,6 +20,7 @@ module TypeSystem.Common ( GroupState (..)
                          ) where
 
 import Core.Expression  (Expr (..), Term (..))
+import Core.Position    (Located)
 import TypeSystem.Types
 
 import           Control.Monad                    (foldM)
@@ -38,7 +39,7 @@ newtype GroupState =
     GroupState { getVarNum :: Int
                } deriving Show
 
-type Infer s = StateT GroupState (Either s)
+type Infer s = StateT GroupState (Either (Located s))
 
 newtype Subst s =
     Subst (Map s (Type s))

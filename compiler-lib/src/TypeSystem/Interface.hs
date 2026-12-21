@@ -15,11 +15,13 @@ import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), classEnvOf, methodScheme)
 import TypeSystem.Common           (canonical)
 import TypeSystem.ConstraintSolver (freeInType)
+import Core.Position               (renderLocated)
 import TypeSystem.InferModule      (Imported (..), constructorTypes)
 import TypeSystem.Kinds            (Kind, classKinds, typeKinds)
 import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..), renderName)
 
 import           Data.ByteString         (ByteString)
+import           Data.Bifunctor          (first)
 import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                (Set)
@@ -80,14 +82,14 @@ interfaceOf name exports deps md = do
 
         reexported field = M.restrictKeys (foldMap field deps)
 
-    kinds <- typeKinds (foldMap ifaceTypes deps) (getDataDefns md)
+    kinds <- first renderLocated $ typeKinds (getPositions md) (foldMap ifaceTypes deps) (getDataDefns md)
 
-    clKinds <- classKinds kinds (foldMap ifaceClassKinds deps) (getClasses md)
+    clKinds <- first renderLocated $ classKinds (getPositions md) kinds (foldMap ifaceClassKinds deps) (getClasses md)
 
     let types = M.restrictKeys kinds (S.fromList [ t | DataDefn t _ _ <- getDataDefns md ] `S.intersection` typesOut)
                 `M.union` reexported ifaceTypes typesOut
 
-    ctors <- M.unions <$> traverse constructorTypes
+    ctors <- first renderLocated $ M.unions <$> traverse constructorTypes
                               [ DataDefn t ps [ dc | dc@(DCon c _) <- dcs, c `S.member` consOut ]
                               | DataDefn t ps dcs <- getDataDefns md ]
 

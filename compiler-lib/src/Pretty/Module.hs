@@ -15,7 +15,7 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.List               (intersperse)
 
 buildModule :: Eq s => (s -> ByteString) -> Module (Expr t s) s -> Builder
-buildModule toBS (Module dds fos tss fds _ _ _ prs) =
+buildModule toBS (Module dds fos tss fds _ _ _ prs _) =
     mconcat . intersperse "\n\n" $
            map (buildDataDefn toBS) dds
         <> map (("foreign " <>) . buildTypeSig toBS) fos

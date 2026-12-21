@@ -7,6 +7,7 @@ import Transform.EtaSaturate
 import Transform.Monomorphise.Module (monomorphise)
 import TypeSystem.InferModule
 import TypeSystem.Types (DCon (..), DataDefn (..), Type (..))
+import Support (positioned)
 
 import           Data.ByteString       (ByteString)
 import           Data.Char             (isUpper)
@@ -108,7 +109,7 @@ saturatesTo = saturatesModuleTo []
 
 saturatesModuleTo :: [DataDefn ByteString] -> [(ByteString, ByteString)] -> ByteString -> String -> Assertion
 saturatesModuleTo dataDefns defs name expected =
-    case etaSaturate =<< monomorphise =<< inferModule =<< parseModule dataDefns defs of
+    case etaSaturate =<< monomorphise =<< inferModule . positioned =<< parseModule dataDefns defs of
         Left err -> assertFailure (C8.unpack err)
         Right md -> lookup name [ (unSpec n, shape e) | Fun n e <- getFunDefns md ] @?= Just expected
 

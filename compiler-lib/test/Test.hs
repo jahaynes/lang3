@@ -3,6 +3,7 @@ module Main (main) where
 import qualified LinkTest
 import qualified LoaderTest
 import qualified PipelineTest
+import qualified PositionTest
 import qualified Parse.ExpressionTest
 import qualified Parse.ModuleTest
 import qualified Pretty.AnfTest
@@ -37,4 +38,5 @@ main = defaultMain $ testGroup "compiler-lib"
     , Transform.NamesTest.tests
     , LinkTest.tests
     , PipelineTest.tests
+    , PositionTest.tests
     ]

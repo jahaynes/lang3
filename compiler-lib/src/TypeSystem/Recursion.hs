@@ -2,6 +2,7 @@ module TypeSystem.Recursion ( checkRecursion ) where
 
 import Core.Expression             (Expr, Term (..), traverseScoped)
 import Core.Module                 (Fun (..), InstanceDefn (..), Module (..))
+import Core.Position               (Declared (..), Located, locateDeclared, unlocated)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), findMethod,
@@ -11,6 +12,7 @@ import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.InferExpression  (Env)
 import TypeSystem.Types            (Polytype (..), Pred (..), Type (..), renderName, renderType, splitTyCon)
 
+import           Data.Bifunctor          (first)
 import           Data.Functor.Const      (Const (..))
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -37,20 +39,22 @@ data Call s =
 -- type variables, so a cycle through one, back into this module, shows up
 -- here as a constraint reduced through it. A method's type variables other
 -- than its class's are instantiated by the use itself.
-checkRecursion :: (IsString s, Ord s, Show s) => ClassEnv s -> Env s -> Module (Expr (Type s) s) s -> Either s ()
+checkRecursion :: (IsString s, Ord s, Show s) => ClassEnv s -> Env s -> Module (Expr (Type s) s) s -> Either (Located s) ()
 checkRecursion ce env md = do
 
-    calls <- M.fromList <$> traverse (\(Fun n e) -> (,) n . concat <$> traverse use (uses e)) (getFunDefns md)
+    calls <- M.fromList <$> traverse (\(Fun n e) -> at n ((,) n . concat <$> traverse use (uses e))) (getFunDefns md)
 
     let graph = CallGraph (M.map (S.fromList . map callee) calls)
 
-    sequence_ [ check caller c
+    sequence_ [ at caller (check caller c)
               | grp <- createPlan graph
               , caller <- S.toList grp
               , c <- calls M.! caller
               , callee c `S.member` grp ]
 
     where
+    at = locateDeclared (getPositions md) . Function
+
     check caller c =
         case filter grows (images c) of
             [] -> pure ()
@@ -63,7 +67,7 @@ checkRecursion ce env md = do
     use (x, t) =
         case (findMethod ce x, M.lookup x env) of
             (Just (c, ci, mt), _) -> do
-                is <- matchInstantiation (freeInType mt) mt t
+                is <- first unlocated (matchInstantiation (freeInType mt) mt t)
                 let arg    = M.findWithDefault (TyVar (ciVar ci)) (ciVar ci) is
                     direct = [ Call f (M.elems (M.delete (ciVar ci) is)) $ \caller -> [iii|
                                    #{describeFun caller} calls #{renderName x} at type
@@ -74,7 +78,7 @@ checkRecursion ce env md = do
                              , Just f      <- [M.lookup x (iiMethods ii)] ]
                 (direct <>) <$> viaInstances [Pred c arg]
             (_, Just (Forall vs ps gt)) -> do
-                is <- matchInstantiation (S.fromList vs) gt t
+                is <- first unlocated (matchInstantiation (S.fromList vs) gt t)
                 let ownType = maybe gt typeOf (M.lookup x funs)
                     direct  = Call x (M.elems is) $ \caller -> [iii|
                                   #{describeFun caller} calls #{callName caller x} at type
@@ -84,7 +88,7 @@ checkRecursion ce env md = do
             _ -> pure []
 
     viaInstances ps = do
-        traces <- traverse (fmap snd . reduceTracing ce) (withSupers ce ps)
+        traces <- first unlocated (traverse (fmap snd . reduceTracing ce) (withSupers ce ps))
         pure [ Call f args $ \caller -> [iii|
                    #{describeFun caller} needs #{renderPred (Pred c (applied k args))}, so
                    instance #{renderPred (Pred c (applied k (map TyVar (iiVars ii))))} is used
@@ -107,7 +111,7 @@ checkRecursion ce env md = do
         | otherwise   = describeFun x
 
 uses :: Ord s => Expr t s -> [(s, t)]
-uses = getConst . traverseScoped var (const (Const [])) S.empty
+uses = getConst . traverseScoped var (\_ _ -> Const []) S.empty
     where
     var bound = \case
         Var t x | x `S.notMember` bound -> Const [(x, t)]

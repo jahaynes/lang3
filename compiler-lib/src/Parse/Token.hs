@@ -1,6 +1,9 @@
-module Parse.Token where
+module Parse.Token ( Token (..)
+                   , renderToken
+                   ) where
 
-import Data.ByteString (ByteString)
+import           Data.ByteString (ByteString)
+import qualified Data.ByteString.Char8 as C8
 
 data Token = TImport
            | TExport
@@ -53,3 +56,49 @@ data Token = TImport
            | TOf
            | TWild
                deriving (Eq, Read, Show)
+
+-- | As it's written, quoted.
+renderToken :: Token -> ByteString
+renderToken = \case
+    TLitString _ -> "a string"
+    t            -> "`" <> source t <> "`"
+
+    where
+    source = \case
+        TImport        -> "import"
+        TExport        -> "export"
+        TForeign       -> "foreign"
+        TClass         -> "class"
+        TInstance      -> "instance"
+        TLet           -> "let"
+        TIn            -> "in"
+        TIf            -> "if"
+        TThen          -> "then"
+        TElse          -> "else"
+        TLambda        -> "\\"
+        TDot           -> "."
+        TPipe          -> "|"
+        TLParen        -> "("
+        TRParen        -> ")"
+        TLBrace        -> "{"
+        TRBrace        -> "}"
+        TLitInt n      -> C8.pack (show n)
+        TLitWord n     -> C8.pack (show n) <> "w"
+        TLitString s   -> s
+        TLowerStart s  -> s
+        TUpperStart s  -> s
+        TQualLower s   -> s
+        TQualUpper s   -> s
+        TQualSymbol s  -> s
+        TSymbol s      -> s
+        TEq            -> "="
+        TColon         -> ":"
+        TArr           -> "->"
+        TFatArr        -> "=>"
+        TComma         -> ","
+        TMinus         -> "-"
+        TNegate        -> "-"
+        TAmbiguous     -> "-"
+        TCase          -> "case"
+        TOf            -> "of"
+        TWild          -> "_"

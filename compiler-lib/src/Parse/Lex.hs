@@ -8,29 +8,32 @@ import Transform.Names (isSymbolChar)
 import           Data.ByteString             (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.Char                   (isAlphaNum, isDigit, isLower, isSpace, isUpper)
+import           Data.Char                   (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import           Data.Foldable               (toList)
 import           Data.Vector                 (Vector)
 import qualified Data.Vector as V
+import           Numeric                     (showHex)
 
 data LexState =
     LexState { ls_source :: !ByteString
              , ls_pos    :: !Int
              } deriving Show
 
-runLexer :: ByteString -> Either ByteString (Vector Int, Vector Token)
-runLexer = runLexer' lexer
+instance Input LexState where
+    offset = ls_pos
 
-runLexer' :: Parser LexState a -> ByteString -> Either ByteString a
-runLexer' p s =
-    let ps = LexState { ls_source = s
-                      , ls_pos    = 0
-                      }
-    in
-    case runParser p ps of
-        Left l -> Left l
-        Right (s', x) | ls_pos s' == BS.length (ls_source s') -> Right x
-                      | otherwise                             -> Left $ "Leftover input: " <> C8.pack (show s')
+-- | Each token's position and the tokens, or where the lexer stopped, and why.
+runLexer :: ByteString -> Either (Int, ByteString) (Vector Int, Vector Token)
+runLexer source =
+    case runParser lexer (LexState source 0) of
+        Result _ (Just (s, x)) | ls_pos s == BS.length source -> Right x
+        Result (Failure at reasons) _                         -> Left (at, renderFailure (found at) reasons)
+
+    where
+    found at = case C8.uncons (BS.drop at source) of
+        Nothing                         -> "end of input"
+        Just (c, _) | c < '\DEL'        -> "character " <> C8.pack (show c)
+                    | otherwise         -> "byte 0x" <> C8.pack (showHex (ord c) "")
 
 lexer :: Parser LexState (Vector Int, Vector Token)
 lexer = do
@@ -108,7 +111,7 @@ parseToken = keyword
 
     symbolName = symbolRun >>= \run -> case classify run of
         TSymbol s -> pure s
-        _         -> Parser (const (Left "syntax, not a symbol"))
+        _         -> noMatch
 
     qualifiedConstructor :: Parser LexState Token
     qualifiedConstructor = TQualUpper <$> qualified upperStart
@@ -128,7 +131,7 @@ whitespace = spaces <* many (comment *> spaces)
     comment = string "--" *> pDropWhile (`notElem` ("\r\n" :: String))
 
 getPosition :: Parser LexState Int
-getPosition = Parser $ \ps -> Right (ps, ls_pos ps)
+getPosition = Parser $ \ls -> success ls (ls_pos ls)
 
 -- | Whether each minus subtracts or negates, from the token before it.
 disambiguateNegation :: Vector Token -> Vector Token
@@ -162,9 +165,9 @@ pDropWhile :: (Char -> Bool) -> Parser LexState ()
 pDropWhile p = Parser $ \ls -> f ls (ls_pos ls)
     where
     f ls pos
-        | pos >= BS.length (ls_source ls) = Right (ls {ls_pos = pos}, ())
+        | pos >= BS.length (ls_source ls) = success ls { ls_pos = pos } ()
         | p (C8.index (ls_source ls) pos) = f ls (pos + 1)
-        | otherwise                       = Right (ls {ls_pos = pos}, ())
+        | otherwise                       = success ls { ls_pos = pos } ()
 
 notFollowedBy :: (Char -> Bool) -> Parser LexState ()
 notFollowedBy p = Parser $ \ls ->
@@ -172,10 +175,10 @@ notFollowedBy p = Parser $ \ls ->
         pos    = ls_pos ls
     in
     if pos >= BS.length source
-        then pure (ls, ())
+        then success ls ()
         else if p (C8.index source pos)
-                 then Left "was followed by predicate"
-                 else pure (ls, ())
+                 then failure [] ls
+                 else success ls ()
 
 string :: ByteString -> Parser LexState ()
 string bs = Parser $ \ps ->
@@ -184,10 +187,10 @@ string bs = Parser $ \ps ->
         some = BS.take len . BS.drop (ls_pos ps) . ls_source $ ps
     in
     if pos' > BS.length (ls_source ps)
-        then Left "Insufficient input"
+        then failure [] ps
         else if bs == some
-                 then Right (ps { ls_pos = pos' }, ())
-                 else Left "String mismatch"
+                 then success ps { ls_pos = pos' } ()
+                 else failure [] ps
 
 positioned :: Functor f => b -> f a -> f b
 positioned t s = t <$ s
@@ -197,23 +200,28 @@ alphaNumStartWith p = Parser $ \ls ->
     let some = C8.takeWhile isAlphaNum . BS.drop (ls_pos ls) $ ls_source ls
         len  = C8.length some
     in if len == 0
-           then Left "Expected alphaNum for alphaNumStartWith"
+           then failure [] ls
            else
                if p (C8.head some)
-                   then Right (ls { ls_pos = ls_pos ls + len }, some)
-                   else Left "Unexpected alphaNumStartWith"
+                   then success ls { ls_pos = ls_pos ls + len } some
+                   else failure [] ls
 
 litString :: Parser LexState ByteString
-litString = BS.concat . toList <$> (string "\"" *> many (escape <|> plain)) <* string "\""
+litString = BS.concat . toList <$> (string "\"" *> many (escape <|> plain)) <* (string "\"" <?> "\" to end the string")
 
     where
-    plain = takeWhile1 "string characters" (`notElem` ("\"\\" :: String))
+    plain = takeWhile1 (`notElem` ("\"\\" :: String))
 
     escape = ("\"" <$ string "\\\"")
          <|> ("\\" <$ string "\\\\")
          <|> ("\n" <$ string "\\n")
          <|> ("\t" <$ string "\\t")
          <|> ("\r" <$ string "\\r")
+         <|> unknownEscape
+
+    unknownEscape = Parser $ \ls -> case runParser (string "\\") ls of
+        Result e Nothing -> Result e Nothing
+        _                -> failure [Because "unknown escape in a string: there's \\\", \\\\, \\n, \\t and \\r"] ls
 
 qualified :: Parser LexState ByteString -> Parser LexState ByteString
 qualified name = (\m n -> m <> "." <> n) <$> upperStart <* string "." <*> (qualified name <|> name)
@@ -228,22 +236,22 @@ integer :: Parser LexState Integer
 integer = read . C8.unpack <$> digits
 
 digits :: Parser LexState ByteString
-digits = takeWhile1 "digits" isDigit
+digits = takeWhile1 isDigit
 
 -- | All the symbol characters in a row, except that a longer run can't end
 -- with a minus, so x=-1 is x = -1, or have a comment in it.
 symbolRun :: Parser LexState ByteString
-symbolRun = takeSome "a symbol" (C8.dropWhileEnd (== '-') . fst . BS.breakSubstring "--" . C8.takeWhile isSymbolChar)
+symbolRun = takeSome (C8.dropWhileEnd (== '-') . fst . BS.breakSubstring "--" . C8.takeWhile isSymbolChar)
         <|> ("-" <$ string "-")
 
-takeWhile1 :: ByteString -> (Char -> Bool) -> Parser LexState ByteString
-takeWhile1 what p = takeSome what (C8.takeWhile p)
+takeWhile1 :: (Char -> Bool) -> Parser LexState ByteString
+takeWhile1 p = takeSome (C8.takeWhile p)
 
 -- | What a function takes from the start of the remaining input.
-takeSome :: ByteString -> (ByteString -> ByteString) -> Parser LexState ByteString
-takeSome what start = Parser $ \ls ->
+takeSome :: (ByteString -> ByteString) -> Parser LexState ByteString
+takeSome start = Parser $ \ls ->
     let some = start . BS.drop (ls_pos ls) $ ls_source ls
     in
     if BS.null some
-        then Left ("Expected " <> what)
-        else Right (ls { ls_pos = ls_pos ls + BS.length some }, some)
+        then failure [] ls
+        else success ls { ls_pos = ls_pos ls + BS.length some } some

@@ -6,7 +6,9 @@ module TypeSystem.InferModule ( Imported (..)
 
 import Core.Expression             (Expr (..), Term (..), hole)
 import Core.FreeVars               (freeVars)
-import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), entryPoint)
+import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), declaredInstance, entryPoint)
+import Core.Position               (Declared (..), Located (..), Pos, Positions, locate, locateDeclared, renderLocated, renderPos,
+                                    unlocated)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
 import Core.Primitive              (inlinePrimitives)
@@ -23,12 +25,15 @@ import TypeSystem.TypesCallGraph   (buildModuleGraph)
 
 import           Control.Monad                    (foldM, forM_, mapAndUnzipM, unless, when)
 import           Control.Monad.Trans.Class        (lift)
-import           Control.Monad.Trans.State.Strict (evalStateT)
+import           Control.Monad.Trans.State.Strict (evalStateT, mapStateT)
+import           Data.Bifunctor                   (first)
+import           Data.ByteString                  (ByteString)
 import           Data.Char                        (isAlphaNum)
 import           Data.Containers.ListUtils        (nubOrd)
 import           Data.List                        (group, intercalate, sort)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
+import           Data.Maybe                       (listToMaybe)
 import           Data.Set                         (Set)
 import qualified Data.Set as S
 import           Data.String                      (IsString, fromString)
@@ -48,10 +53,9 @@ import           Data.String.Interpolate          (iii)
 -- signature, so nothing needs its definition inferred first, and it's
 -- checked on its own, against the signature (see 'checkSigned'). Its type
 -- variables are implicitly quantified.
-inferModule :: (IsString s, Ord s, Show s)
-            => Module (Expr () s) s
-            -> Either s (Module (Expr (Type s) s) s)
-inferModule = inferModuleWith mempty
+inferModule :: Module (Expr Pos ByteString) ByteString
+            -> Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString)
+inferModule = first renderLocated . inferModuleWith mempty
 
 data Imported s =
     Imported { importedEnv         :: !(Env s)
@@ -68,44 +72,47 @@ instance Ord s => Monoid (Imported s) where
 
 inferModuleWith :: (IsString s, Ord s, Show s)
                 => Imported s
-                -> Module (Expr () s) s
-                -> Either s (Module (Expr (Type s) s) s)
+                -> Module (Expr Pos s) s
+                -> Either (Located s) (Module (Expr (Type s) s) s)
 inferModuleWith imported md = inlinePrimitives <$> do
 
     let dataDefns = getDataDefns md
         funDefns  = getFunDefns md
         untyped  = M.fromList [ (n, e) | Fun n e <- funDefns ]
 
-    checkDuplicates $ [ t | DataDefn t _ _ <- dataDefns ] <> [ c | ClassDefn _ c _ _ <- getClasses md ]
+    checkDuplicates positions $ [ (t, DataType t) | DataDefn t _ _ <- dataDefns ]
+                             <> [ (c, Class c) | ClassDefn _ c _ _ <- getClasses md ]
 
-    tyKinds <- typeKinds (importedTypeKinds imported) dataDefns
+    tyKinds <- typeKinds positions (importedTypeKinds imported) dataDefns
 
-    foreignEnv <- M.fromList <$> traverse (checkForeign tyKinds) (getForeigns md)
+    foreignEnv <- M.fromList <$> traverse (\ts@(TypeSig f _ _) -> at (Function f) (checkForeign tyKinds ts)) (getForeigns md)
 
-    ctorEnv <- foldM dataDefnToType (importedEnv imported `M.union` foreignEnv) dataDefns
+    ctorEnv <- foldM (\env dd@(DataDefn t _ _) -> at (DataType t) (dataDefnToType env dd))
+                     (importedEnv imported `M.union` foreignEnv) dataDefns
 
     let knownClasses = S.fromList [ c | ClassDefn _ c _ _ <- getClasses md ]
                        <> M.keysSet (ceClasses (importedClasses imported))
 
-    classes <- M.fromList <$> traverse (checkClass knownClasses) (getClasses md)
+    classes <- M.fromList <$> traverse (\cd@(ClassDefn _ c _ _) -> at (Class c) (checkClass knownClasses cd)) (getClasses md)
 
-    clKinds <- classKinds tyKinds (importedClassKinds imported) (getClasses md)
+    clKinds <- classKinds positions tyKinds (importedClassKinds imported) (getClasses md)
 
-    checkSuperclassCycles classes
+    checkSuperclassCycles positions classes
 
     let ownTypes = S.fromList [ t | DataDefn t _ _ <- dataDefns ]
         classesOnly = ClassEnv classes mempty <> importedClasses imported
 
-    ce <- foldM (checkInstance tyKinds clKinds (M.keysSet classes) ownTypes) classesOnly (getInstances md)
+    ce <- foldM (\ce ins -> at (declaredInstance ins) (checkInstance tyKinds clKinds (M.keysSet classes) ownTypes ce ins))
+                classesOnly (getInstances md)
 
-    mapM_ (checkSuperInstances ce) (getInstances md)
+    mapM_ (\ins -> at (declaredInstance ins) (checkSuperInstances ce ins)) (getInstances md)
 
-    checkDuplicates $ [ n | Fun n _ <- funDefns ]
-                   <> [ n | TypeSig n _ _ <- getForeigns md ]
-                   <> [ c | DataDefn _ _ cs <- dataDefns, DCon c _ <- cs ]
-                   <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
+    checkDuplicates positions $ [ (n, Function n) | Fun n _ <- funDefns ]
+                             <> [ (n, Function n) | TypeSig n _ _ <- getForeigns md ]
+                             <> [ (c, DataType t) | DataDefn t _ cs <- dataDefns, DCon c _ <- cs ]
+                             <> [ (m, Class c) | ClassDefn _ c _ ms <- getClasses md, (m, _) <- ms ]
 
-    sigs <- checkTypeSigs tyKinds clKinds ce (M.keysSet untyped) (getTypeSigs md)
+    sigs <- checkTypeSigs positions tyKinds clKinds ce (M.keysSet untyped) (getTypeSigs md)
 
     let sigEnv = sigs `M.union` M.fromList (concatMap (instanceSigs ce) (getInstances md))
 
@@ -121,18 +128,21 @@ inferModuleWith imported md = inlinePrimitives <$> do
         step (env, done) grp =
             case [ (n, untyped M.! n) | n <- S.toList grp ] of
                 [(n, e)] | Just sig <- M.lookup n sigEnv -> do
-                    typed <- checkSigned ce (M.lookup n instanceOf) atTopLevel env n sig e
+                    typed <- mapStateT (at (Function n)) $
+                                 checkSigned ce (M.lookup n instanceOf) atTopLevel env n sig e
                     pure (env, M.insert n typed done)
                 defs -> do
-                    (envDelta, typed) <- inferGroup ce describeDefn atTopLevel env defs
+                    (envDelta, typed) <- inferGroup ce positions describeDefn atTopLevel env defs
                     pure (envDelta `M.union` env, M.fromList typed `M.union` done)
 
         -- Running the program evaluates its entry point once, so that can
         -- do IO. A definition using it would evaluate it again.
         atTopLevel n e
-            | n /= entryPoint = Allow (Within "in a top-level value, which must be pure" e mempty)
-            | entryPointUsed  = Allow (Within "in the program's entry point, as a definition uses it" e mempty)
-            | otherwise       = Allow (Within "in the program's entry point" e (Effect knownEffects mempty))
+            | n /= entryPoint = from n (Allow (Within "in a top-level value, which must be pure" e mempty))
+            | entryPointUsed  = from n (Allow (Within "in the program's entry point, as a definition uses it" e mempty))
+            | otherwise       = from n (Allow (Within "in the program's entry point" e (Effect knownEffects mempty)))
+
+        from n = Located (M.lookup (Function n) positions)
 
         entryPointUsed = any (S.member entryPoint . freeVars) untyped
 
@@ -145,12 +155,16 @@ inferModuleWith imported md = inlinePrimitives <$> do
     let typedMd = md { getFunDefns = [ Fun n (fst (typed M.! n)) | Fun n _ <- funDefns ]
                      , getContexts = M.filter (not . null) (M.map snd typed) }
 
-    checkEntryPoint typed
+    at (Function entryPoint) (checkEntryPoint typed)
 
     typedMd <$ checkRecursion ce env typedMd
 
+    where
+    positions = getPositions md
+    at        = locateDeclared positions
+
 -- | A foreign function's type is only over what every host can represent.
-checkForeign :: (IsString s, Ord s, Show s) => Map s Kind -> TypeSig s -> Either s (s, Polytype s)
+checkForeign :: (IsString s, Ord s, Show s) => Map s Kind -> TypeSig s -> Either (Located s) (s, Polytype s)
 checkForeign tyKinds (TypeSig n ctx t) = do
     checkTypeKinds tyKinds mempty [iii|the type of foreign function #{renderName n}|] [] t
     case t of
@@ -163,7 +177,7 @@ checkForeign tyKinds (TypeSig n ctx t) = do
 
 -- | The entry point is the program's exit code, or (), which exits with 0,
 -- or a function of () that returns one of them, which can do IO.
-checkEntryPoint :: (IsString s, Ord s, Show s) => Map s (Expr (Type s) s, [Pred s]) -> Either s ()
+checkEntryPoint :: (IsString s, Ord s, Show s) => Map s (Expr (Type s) s, [Pred s]) -> Either (Located s) ()
 checkEntryPoint typed =
     case M.lookup entryPoint typed of
         Just (e, ctx) | ctx /= [] || not (runnable (typeOf e)) -> failS [iii|
@@ -181,7 +195,7 @@ checkEntryPoint typed =
 -- | A class's methods' types must each mention its type variable: a use of
 -- a method then says which instance it needs. Its superclasses are known
 -- classes, of its own type variable.
-checkClass :: (IsString s, Ord s, Show s) => Set s -> ClassDefn s -> Either s (s, ClassInfo s)
+checkClass :: (IsString s, Ord s, Show s) => Set s -> ClassDefn s -> Either (Located s) (s, ClassInfo s)
 checkClass known (ClassDefn ctx c v ms) = do
     forM_ ctx $ \p@(Pred s t) -> do
         unless (s `S.member` known) $
@@ -200,18 +214,18 @@ checkClass known (ClassDefn ctx c v ms) = do
 
 -- | Imports are acyclic, so a cycle of superclasses can only be among a
 -- module's own classes.
-checkSuperclassCycles :: (IsString s, Ord s, Show s) => Map s (ClassInfo s) -> Either s ()
-checkSuperclassCycles classes =
+checkSuperclassCycles :: (IsString s, Ord s, Show s) => Positions s -> Map s (ClassInfo s) -> Either (Located s) ()
+checkSuperclassCycles positions classes =
     case [ grp | grp <- createPlan (CallGraph (M.map (S.fromList . ciSupers) classes))
                , S.size grp > 1 || any (\c -> c `elem` ciSupers (classes M.! c)) grp ] of
         []      -> pure ()
-        grp : _ -> failS [iii|
+        grp : _ -> locateDeclared positions (Class (S.findMin grp)) $ failS [iii|
             the superclasses of #{intercalate ", " (map renderName (S.toList grp))} form a cycle
         |]
 
 -- | An instance needs an instance of each of its class's superclasses at
 -- its head, whose context follows from its own.
-checkSuperInstances :: (IsString s, Ord s, Show s) => ClassEnv s -> InstanceDefn s -> Either s ()
+checkSuperInstances :: (IsString s, Ord s, Show s) => ClassEnv s -> InstanceDefn s -> Either (Located s) ()
 checkSuperInstances ce (InstanceDefn ctx c t _) =
     forM_ (ciSupers (ceClasses ce M.! c)) $ \s -> do
         let super = Pred s t
@@ -241,7 +255,7 @@ checkInstance :: (IsString s, Ord s, Show s) => Map s Kind
                                              -> Set s
                                              -> ClassEnv s
                                              -> InstanceDefn s
-                                             -> Either s (ClassEnv s)
+                                             -> Either (Located s) (ClassEnv s)
 checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t ms) = do
 
     ci <- maybe (failS [iii|unknown class #{renderName c} in instance #{described}|]) pure
@@ -310,16 +324,16 @@ instanceSigs ce (InstanceDefn ctx c t ms) =
     vs = S.toList (freeInType t)
 
 -- | Top-level functions and data constructors share one namespace.
-checkDuplicates :: (IsString s, Ord s, Show s) => [s] -> Either s ()
-checkDuplicates names =
-    case duplicates names of
+checkDuplicates :: (IsString s, Ord s, Show s) => Positions s -> [(s, Declared s)] -> Either (Located s) ()
+checkDuplicates positions names =
+    case duplicates (map fst names) of
         []    -> Right ()
-        n : _ -> Left $ fromString [iii|duplicate definition of #{renderName n}|]
+        n : _ -> locate (maximum [ M.lookup d positions | (n', d) <- names, n' == n ]) $ failS [iii|duplicate definition of #{renderName n}|]
 
 duplicates :: Ord s => [s] -> [s]
 duplicates names = [ n | n : _ : _ <- group (sort names) ]
 
-constructorTypes :: (IsString s, Ord s, Show s) => DataDefn s -> Either s (Env s)
+constructorTypes :: (IsString s, Ord s, Show s) => DataDefn s -> Either (Located s) (Env s)
 constructorTypes = dataDefnToType mempty
 
 -- Every constructor of a type is quantified over exactly that type's own
@@ -333,7 +347,7 @@ constructorTypes = dataDefnToType mempty
 -- itself application of the same type constructor than `List a`.
 dataDefnToType :: (IsString s, Ord s, Show s) => Env s
                                               -> DataDefn s
-                                              -> Either s (Env s)
+                                              -> Either (Located s) (Env s)
 dataDefnToType env (DataDefn typeName params dcons) =
 
     case duplicates params of
@@ -351,7 +365,7 @@ dataDefnToType env (DataDefn typeName params dcons) =
         let escaping = foldMap freeInType fields S.\\ declared
         in if S.null escaping
             then (dc, Forall params [] (tyArr fields resultTy)) <$ forM_ (concatMap effectVarsOf fields) noEffectVar
-            else Left $ fromString [iii|
+            else failS [iii|
                      undeclared type variable(s) #{unwords (map renderName (S.toList escaping))}
                      in constructor #{renderName dc} of data type #{renderName typeName}
                  |]
@@ -363,13 +377,14 @@ dataDefnToType env (DataDefn typeName params dcons) =
 
 -- | Each signature is for a function defined in the module, and there's at
 -- most one per function. Its context only constrains its type's variables.
-checkTypeSigs :: (IsString s, Ord s, Show s) => Map s Kind
+checkTypeSigs :: (IsString s, Ord s, Show s) => Positions s
+                                             -> Map s Kind
                                              -> Map s Kind
                                              -> ClassEnv s
                                              -> Set s
                                              -> [TypeSig s]
-                                             -> Either s (Map s (Polytype s))
-checkTypeSigs tyKinds clKinds ce defined = foldM add mempty
+                                             -> Either (Located s) (Map s (Polytype s))
+checkTypeSigs positions tyKinds clKinds ce defined = foldM (\acc ts@(TypeSig n _ _) -> locateDeclared positions (Signature n) (add acc ts)) mempty
 
     where
     add acc (TypeSig n ctx t)
@@ -392,7 +407,7 @@ checkTypeSigs tyKinds clKinds ce defined = foldM add mempty
 -- | A variable stands for a type or an effect, not both. A function that's
 -- passed in, or in a type's argument, can only have one effect variable:
 -- with two, nothing would say which of them its effects belong to.
-checkEffectVars :: (IsString s, Ord s, Show s) => String -> Type s -> Either s ()
+checkEffectVars :: (IsString s, Ord s, Show s) => String -> Type s -> Either (Located s) ()
 checkEffectVars context t = do
     forM_ (filter (`S.member` freeInType t) (effectVarsOf t)) $ \v ->
         failS [iii|#{renderName v} is both a type and an effect in #{context}|]
@@ -418,10 +433,10 @@ effectVarsOf = \case
 -- The effects of the functions its members are passed are left as
 -- variables: see 'solveEffects'. So are those of a function a hole needs,
 -- which is passed in just the same.
-solve :: (IsString s, Ord s, Show s) => String -> Map s s -> [Type s] -> [Constraint s] -> Either s (Type s -> Type s)
+solve :: (IsString s, Ord s, Show s) => String -> Map s s -> [Type s] -> [Located (Constraint s)] -> Either (Located s) (Type s -> Type s)
 solve who rigid members cs = do
     (su, within) <- solveGroup cs
-    effects      <- solveEffects who rigid (foldMap (inputEffects . substituteType su) (members <> [ tyArr [t] t | Hole _ t <- cs ])) within
+    effects      <- solveEffects who rigid (foldMap (inputEffects . substituteType su) (members <> [ tyArr [t] t | Located _ (Hole _ t) <- cs ])) within
     pure (mapEffects effects . substituteType su)
 
 -- | Check a function's definition against its declared type. The declared
@@ -433,11 +448,11 @@ solve who rigid members cs = do
 -- instance.
 checkSigned :: (IsString s, Ord s, Show s) => ClassEnv s
                                            -> Maybe (Pred s)
-                                           -> (s -> Effect s -> Constraint s)
+                                           -> (s -> Effect s -> Located (Constraint s))
                                            -> Env s
                                            -> s
                                            -> Polytype s
-                                           -> Expr () s
+                                           -> Expr Pos s
                                            -> Infer s (Expr (Type s) s, [Pred s])
 checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
 
@@ -448,10 +463,10 @@ checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
     allowed                <- freshEffect
     (csBody, e')           <- inferExpr allowed env e
 
-    let cs = csDeclared ++ csBody
+    let cs = map unlocated csDeclared ++ csBody
 
     solved <- lift (solve who (M.fromList [ (u, v) | (v, TyVar u) <- zip vs rigid ]) []
-                          (Equal expected (typeOf e') : atTopLevel n allowed : cs))
+                          (unlocated (Equal expected (typeOf e')) : atTopLevel n allowed : cs))
 
     let images = map solved rigid
         clash  = [ (v, t) | (v, t) <- zip vs images
@@ -461,7 +476,7 @@ checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
 
     case clash of
         [] -> pure ()
-        (v, t) : _ -> lift . Left $ fromString [iii|
+        (v, t) : _ -> lift $ failS [iii|
             #{who} is less polymorphic than #{signature}: type variable
             #{renderName v} would have to be
             #{describe t}
@@ -471,14 +486,14 @@ checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
 
     lift (reportHoles ce who (substituteType fromRigid . solved) vs env cs)
 
-    wanted <- lift (reduceUses ce who [ (x, Pred c (solved t)) | Has x (Pred c t) <- cs ])
+    wanted <- lift (reduceUses ce who [ Located pos (x, Pred c (solved t)) | Located pos (Has x (Pred c t)) <- cs ])
 
     case filter (`notElem` withSupers ce given) (map (substitutePred fromRigid) wanted) of
         [] -> pure ()
-        p@(Pred _ (TyVar v)) : _ | v `elem` vs -> lift . Left $ fromString [iii|
+        p@(Pred _ (TyVar v)) : _ | v `elem` vs -> lift $ failS [iii|
             #{who} needs #{renderPred p}, which #{context} doesn't provide
         |]
-        p : _ -> lift . Left $ fromString [iii|
+        p : _ -> lift $ failS [iii|
             #{who} needs #{renderPred p}, which is ambiguous: no type
             variable of its type says which instance to use
         |]
@@ -498,19 +513,20 @@ checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
     describe (TyVar _) = "the same type as another of its type variables"
     describe t         = renderType (eraseEffects t)
 
-failS :: IsString s => String -> Either s a
-failS = Left . fromString
+failS :: IsString s => String -> Either (Located s) a
+failS = Left . unlocated . fromString
 
 -- | Infer a binding group. Every member gets the whole group's context,
 -- since each uses the others, so each member's type must mention every
 -- type variable the context constrains.
 inferGroup :: (IsString s, Ord s, Show s) => ClassEnv s
+                                          -> Positions s
                                           -> (s -> String)
-                                          -> (s -> Effect s -> Constraint s)
+                                          -> (s -> Effect s -> Located (Constraint s))
                                           -> Env s
-                                          -> [(s, Expr () s)]
+                                          -> [(s, Expr Pos s)]
                                           -> Infer s (Env s, [(s, (Expr (Type s) s, [Pred s]))])
-inferGroup ce describeDefn atTopLevel prevEnv grp = do
+inferGroup ce positions describeDefn atTopLevel prevEnv grp = do
 
     -- Assign fresh metavariables to all function names in this group (an
     -- arrow of them, for a lambda: see 'seedType')
@@ -522,25 +538,25 @@ inferGroup ce describeDefn atTopLevel prevEnv grp = do
 
     (css, typed) <- mapAndUnzipM (\((n, e), seed) -> do
                         allowed  <- freshEffect
-                        (cs, e') <- inferExpr allowed env e
-                        pure (Equal seed (typeOf e') : atTopLevel n allowed : entryPointIs n e' cs <> cs, (n, e')))
+                        (cs, e') <- mapStateT (at n) (inferExpr allowed env e)
+                        pure (from n (Equal seed (typeOf e')) : atTopLevel n allowed : map (from n) (entryPointIs n e' cs) <> cs, (n, e')))
                     (zip grp seeds)
 
-    solved <- lift (solve (intercalate ", " (map (describeDefn . fst) grp)) mempty seeds (concat css))
+    solved <- lift . atGroup $ solve (intercalate ", " (map (describeDefn . fst) grp)) mempty seeds (concat css)
 
-    lift $ sequence_ [ reportHoles ce (describeDefn n) solved [] env cs | ((n, _), cs) <- zip grp css ]
+    lift $ sequence_ [ at n $ reportHoles ce (describeDefn n) solved [] env cs | ((n, _), cs) <- zip grp css ]
 
     wanted <- lift $ nubOrd . concat <$> sequence
-                  [ reduceUses ce (describeDefn n) [ (x, Pred c (solved t)) | Has x (Pred c t) <- cs ]
+                  [ at n $ reduceUses ce (describeDefn n) [ Located pos (x, Pred c (solved t)) | Located pos (Has x (Pred c t)) <- cs ]
                   | ((n, _), cs) <- zip grp css ]
 
     -- Apply the mapping of metavariables to monotypes, and generalise
-    generalised <- lift $ traverse (\(n, e') -> do
+    generalised <- lift $ traverse (\(n, e') -> at n $ do
         let (rename, e'') = generaliseWith solved e'
             ctx           = map (renamePred rename) (dropImplied ce wanted)
         case [ p | p@(Pred _ (TyVar v)) <- ctx, v `S.notMember` freeInType (typeOf e'') ] of
             [] -> pure (n, (e'', ctx))
-            p : _ -> Left $ fromString [iii|
+            p : _ -> failS [iii|
                 ambiguous constraint #{renderPred p} in #{renderName n}: its type
                 #{renderType (typeOf e'')} doesn't say which instance to use
             |]) typed
@@ -551,6 +567,10 @@ inferGroup ce describeDefn atTopLevel prevEnv grp = do
     pure (envDelta, generalised)
 
     where
+    at n    = locateDeclared positions (Function n)
+    from n  = Located (M.lookup (Function n) positions)
+    atGroup = maybe id (at . fst) (listToMaybe grp)
+
     renamePred rename (Pred c t) = Pred c (rename t)
 
     -- What an unsigned entry point must be, for a hole there.
@@ -563,8 +583,8 @@ inferGroup ce describeDefn atTopLevel prevEnv grp = do
             _                          -> []
 
     isHole = \case
-        Hole{} -> True
-        _      -> False
+        Located _ Hole{} -> True
+        _                -> False
 
 -- | Stop at a definition's holes, with the type each needs, and the local
 -- variables there.
@@ -573,12 +593,14 @@ reportHoles :: (IsString s, Ord s, Show s) => ClassEnv s
                                            -> (Type s -> Type s)
                                            -> [s]
                                            -> Env s
-                                           -> [Constraint s]
-                                           -> Either s ()
+                                           -> [Located (Constraint s)]
+                                           -> Either (Located s) ()
 reportHoles ce who solved declared topLevel cs =
-    case [ (solved t, M.map (\(Forall _ _ lt) -> solved lt) (M.filterWithKey isLocal env)) | Hole env t <- cs ] of
-        []    -> pure ()
-        holes -> failS (intercalate "\n" (map report holes))
+    case [ Located pos (solved t, M.map (\(Forall _ _ lt) -> solved lt) (M.filterWithKey isLocal env))
+         | Located pos (Hole env t) <- cs ] of
+        [] -> pure ()
+        Located pos hole1 : holes -> Left . Located pos . fromString $
+            intercalate "\n" (report hole1 : [ foldMap ((<> ": ") . renderPos) pos' <> report h | Located pos' h <- holes ])
     where
     report (t, locals) =
         let vs     = filter (`notElem` declared) (varsInOrder (t : M.elems locals))
@@ -587,17 +609,17 @@ reportHoles ce who solved declared topLevel cs =
         in intercalate "\n" $ [iii|#{who} has a hole _ : #{renderQualType needs (rename t)}|]
                           : [ "    " ++ renderName x ++ " : " ++ renderType (rename lt) | (x, lt) <- M.toList locals ]
 
-    wanted = nubOrd (concat [ ps | Has _ (Pred c t) <- cs, Right ps <- [reduceOrMissing ce (Pred c (solved t))] ])
+    wanted = nubOrd (concat [ ps | Located _ (Has _ (Pred c t)) <- cs, Right ps <- [reduceOrMissing ce (Pred c (solved t))] ])
 
     -- Generated names, like a () parameter's, aren't alphanumeric.
     isLocal x _ = x `M.notMember` topLevel && all isAlphaNum (renderName x)
 
 -- | Reduce the class constraints a definition's uses need. With no
 -- instance, say which definition and which use needed it.
-reduceUses :: (IsString s, Ord s, Show s) => ClassEnv s -> String -> [(s, Pred s)] -> Either s [Pred s]
+reduceUses :: (IsString s, Ord s, Show s) => ClassEnv s -> String -> [Located (s, Pred s)] -> Either (Located s) [Pred s]
 reduceUses ce who = fmap (nubOrd . concat) . traverse one
     where
-    one (x, p) = either (Left . noInstance x p) Right (reduceOrMissing ce p)
+    one (Located pos (x, p)) = either (Left . Located pos . noInstance x p) Right (reduceOrMissing ce p)
 
     noInstance x p missing =
         let names = canonicalNames (nubOrd (concatMap predVars [p, missing]))

@@ -12,7 +12,7 @@ data-files:         **/*.s
 
 common common
     ghc-options: -Wall -O2
-    default-extensions: InstanceSigs, LambdaCase, OverloadedStrings, QuasiQuotes
+    default-extensions: DeriveFunctor, InstanceSigs, LambdaCase, OverloadedStrings, QuasiQuotes
     build-depends:
         base,
         bytestring,
@@ -29,6 +29,7 @@ library
     exposed-modules:  Core.Expression
                       Core.FreeVars
                       Core.Module
+                      Core.Position
                       Core.Primitive
                       Link
                       Loader
@@ -82,6 +83,7 @@ test-suite compiler-lib-test
     other-modules:    LinkTest
                       LoaderTest
                       PipelineTest
+                      PositionTest
                       Support
                       Parse.ExpressionTest
                       Parse.ModuleTest

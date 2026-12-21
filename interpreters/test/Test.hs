@@ -666,7 +666,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "a Utf8String is made only by checking" $
             loadSource [] "import String.UTF8\nmain = case Utf8String \"x\" of\n    _ -> 0"
-                >>= (@?= Left "In <main>: Not in scope: constructor Utf8String") . fmap (const ())
+                >>= (@?= Left "In <main>: 2:13: Not in scope: constructor Utf8String") . fmap (const ())
 
         , testCase "String.UTF8.IO prints Bytes, and Utf8Strings" $
             prints (C8.unlines

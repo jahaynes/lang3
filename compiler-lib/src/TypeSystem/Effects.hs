@@ -6,6 +6,7 @@ module TypeSystem.Effects ( Polarity (..)
                           , solveEffects
                           ) where
 
+import Core.Position    (Located (..))
 import TypeSystem.Types
 
 import           Data.Map.Strict         (Map)
@@ -54,13 +55,13 @@ solveEffects :: (IsString s, Ord s, Show s)
              => String
              -> Map s s
              -> Set s
-             -> [Within s]
-             -> Either s (Effect s -> Effect s)
+             -> [Located (Within s)]
+             -> Either (Located s) (Effect s -> Effect s)
 solveEffects who rigidNames inputs constraints =
 
-    case [ (why, e) | (why, e, _) <- excess solution, e /= mempty ] of
-        []           -> Right (valueOf solution)
-        (why, e) : _ -> Left $ fromString [iii|#{who}: effect #{renderEffect (declared e)} isn't allowed #{why}|]
+    case [ (pos, why, e) | (pos, why, e, _) <- excess solution, e /= mempty ] of
+        []                -> Right (valueOf solution)
+        (pos, why, e) : _ -> Left . Located pos $ fromString [iii|#{who}: effect #{renderEffect (declared e)} isn't allowed #{why}|]
 
     where
     rigid = M.keysSet rigidNames
@@ -69,7 +70,7 @@ solveEffects who rigidNames inputs constraints =
 
     free = M.fromSet (Effect mempty . S.singleton) inputs
 
-    limits = M.fromListWith common [ (v, limit) | (_, e, limit) <- excess (grow free)
+    limits = M.fromListWith common [ (v, limit) | (_, _, e, limit) <- excess (grow free)
                                                 , v <- S.toList (effectVars e `S.intersection` inputs) ]
 
     solution = grow (limits `M.union` free)
@@ -80,13 +81,13 @@ solveEffects who rigidNames inputs constraints =
         where
         values' = foldl raise values constraints
 
-    raise values (Within _ e limit) =
+    raise values (Located _ (Within _ e limit)) =
         case S.lookupMin (effectVars limit \\ rigid) of
             Just v  -> M.insertWith (<>) v (valueOf values e `without` valueOf values limit) values
             Nothing -> values
 
-    excess values = [ (why, valueOf values e `without` limit, limit)
-                    | Within why e limit <- constraints, effectVars limit `S.isSubsetOf` rigid ]
+    excess values = [ (pos, why, valueOf values e `without` limit, limit)
+                    | Located pos (Within why e limit) <- constraints, effectVars limit `S.isSubsetOf` rigid ]
 
     valueOf values (Effect ns vs) = Effect ns mempty <> foldMap value vs
         where

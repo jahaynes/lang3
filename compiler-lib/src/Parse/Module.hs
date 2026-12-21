@@ -11,6 +11,7 @@ module Parse.Module ( parseClassDefn
 
 import Core.Expression
 import Core.Module
+import Core.Position
 import Parse.Expression
 import Parse.Parser
 import Parse.Token
@@ -20,6 +21,7 @@ import           Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Foldable   (fold)
 import qualified Data.IntSet as IS
+import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Vector as V
 import           Data.Vector     ((!?))
@@ -28,25 +30,30 @@ data ModuleElement s = ModuleDataDefn (DataDefn s)
                      | ModuleForeign (TypeSig s)
                      | ModulePrimitive (TypeSig s)
                      | ModuleTypeSig (TypeSig s)
-                     | ModuleFunDefn (Fun (Expr () s) s)
+                     | ModuleFunDefn (Fun (Expr Pos s) s)
                      | ModuleClass (ClassDefn s)
-                     | ModuleInstance (InstanceDefn s) [Fun (Expr () s) s]
+                     | ModuleInstance (InstanceDefn s) [(Pos, Fun (Expr Pos s) s)]
 
-parseDefns :: Parser ParseState (Module (Expr () ByteString) ByteString)
-parseDefns = foldMap element . V.toList <$> many parseDefn
+parseDefns :: Parser ParseState (Module (Expr Pos ByteString) ByteString)
+parseDefns = foldMap (uncurry element) . V.toList <$> many ((,) <$> here <*> parseDefn)
 
     where
-    element = \case
-        ModuleDataDefn dd    -> mempty { getDataDefns = [dd] }
-        ModuleForeign ts     -> mempty { getForeigns = [ts] }
-        ModulePrimitive ts   -> mempty { getPrimitives = [ts] }
-        ModuleTypeSig ts     -> mempty { getTypeSigs = [ts] }
-        ModuleFunDefn fd     -> mempty { getFunDefns = [fd] }
-        ModuleClass cd       -> mempty { getClasses = [cd] }
-        ModuleInstance i fds -> mempty { getInstances = [i], getFunDefns = fds }
+    element pos = \case
+        ModuleDataDefn dd@(DataDefn t _ _) -> (at (DataType t)) { getDataDefns = [dd] }
+        ModuleForeign ts@(TypeSig f _ _)   -> (at (Function f)) { getForeigns = [ts] }
+        ModulePrimitive ts@(TypeSig f _ _) -> (at (Function f) <> at (Signature f)) { getPrimitives = [ts] }
+        ModuleTypeSig ts@(TypeSig f _ _)   -> (at (Signature f)) { getTypeSigs = [ts] }
+        ModuleFunDefn fd                   -> function pos fd
+        ModuleClass cd@(ClassDefn _ c _ _) -> (at (Class c)) { getClasses = [cd] }
+        ModuleInstance ins fds             -> (at (declaredInstance ins)) { getInstances = [ins] }
+                                              <> foldMap (uncurry function) fds
+        where
+        at d = mempty { getPositions = M.singleton d pos }
 
-parseImports :: Parser ParseState [Import ByteString]
-parseImports = V.toList <$> many (atLineStart (token TImport) *> (onlyQualified <|> parseImport))
+    function pos fd@(Fun f _) = mempty { getFunDefns = [fd], getPositions = M.singleton (Function f) pos }
+
+parseImports :: Parser ParseState [(Pos, Import ByteString)]
+parseImports = V.toList <$> many ((,) <$> here <* atLineStart (token TImport) <*> (onlyQualified <|> parseImport))
 
     where
     onlyQualified = do
@@ -70,7 +77,7 @@ parseImports = V.toList <$> many (atLineStart (token TImport) *> (onlyQualified 
     optional p = (Just <$> p) <|> pure Nothing
 
 parseModuleName :: Parser ParseState ModuleName
-parseModuleName = notAtLineStart . parseSatisfy "module name" $ \case
+parseModuleName = notAtLineStart . parseSatisfy "a module name" $ \case
     TUpperStart x -> Just (ModuleName [x])
     TQualUpper x  -> Just (ModuleName (C8.split '.' x))
     _             -> Nothing
@@ -81,11 +88,13 @@ parseImportList = notAtLineStart (token TLParen) *> (names <|> pure []) <* token
     where
     names = (:) <$> parseExport <*> (V.toList <$> many (token TComma *> parseExport))
 
-parseHeader :: Parser ParseState (Header ByteString)
+parseHeader :: Parser ParseState (Header ByteString, Positions ByteString)
 parseHeader = do
     imports <- parseImports
-    exports <- V.toList <$> many (atLineStart (token TExport) *> parseImportList)
-    pure $ Header imports (if null exports then Nothing else Just (concat exports))
+    exports <- V.toList <$> many ((,) <$> here <* atLineStart (token TExport) <*> parseImportList)
+    pure ( Header (map snd imports) (if null exports then Nothing else Just (concatMap snd exports))
+         , M.fromList $ zip (map ImportNumber [0 ..]) (map fst imports)
+                     <> [ (ExportList, pos) | (pos, _) <- take 1 exports ] )
 
 parseExport :: Parser ParseState (Export ByteString)
 parseExport = (ExportFun <$> parseFunctionName)
@@ -100,13 +109,16 @@ parseExport = (ExportFun <$> parseFunctionName)
     member = parseUpperStart <|> parseFunctionName
 
 parseDefn :: Parser ParseState (ModuleElement ByteString)
-parseDefn = atLineStart $ (ModuleClass    <$> parseClassDefn)
-                      <|> (uncurry ModuleInstance <$> parseInstanceDefn)
-                      <|> (ModuleForeign  <$> parseForeign)
-                      <|> (ModulePrimitive <$> parsePrimitive)
-                      <|> (ModuleDataDefn <$> parseDataDefn)
-                      <|> (ModuleTypeSig  <$> parseTypeSig)
-                      <|> (ModuleFunDefn  <$> parseFunDefn)
+parseDefn = atLineStart definition <?> "a definition at the start of a line"
+
+    where
+    definition = (ModuleClass <$> parseClassDefn)
+             <|> (uncurry ModuleInstance <$> parseInstanceDefn)
+             <|> (ModuleForeign <$> parseForeign)
+             <|> (ModulePrimitive <$> parsePrimitive)
+             <|> (ModuleDataDefn <$> parseDataDefn)
+             <|> (ModuleTypeSig <$> parseTypeSig)
+             <|> (ModuleFunDefn <$> parseFunDefn)
 
 parseClassDefn :: Parser ParseState (ClassDefn ByteString)
 parseClassDefn = do
@@ -118,15 +130,15 @@ parseClassDefn = do
     where
     parseMethodSig = (,) <$> parseFunctionName <* token TColon <*> parseType
 
-parseInstanceDefn :: Parser ParseState (InstanceDefn ByteString, [Fun (Expr () ByteString) ByteString])
+parseInstanceDefn :: Parser ParseState (InstanceDefn ByteString, [(Pos, Fun (Expr Pos ByteString) ByteString)])
 parseInstanceDefn = do
     ctx     <- token TInstance *> (parseContext <|> pure [])
     cls     <- notAtLineStart parseConName
     ty      <- parseAtomicType
-    methods <- indented (notAtLineStart parseFunDefn)
-    let named = [ (m, instanceFunName cls (maybe "?" fst (splitTyCon ty)) m, e) | Fun m e <- methods ]
+    methods <- indented (notAtLineStart ((,) <$> here <*> parseFunDefn))
+    let named = [ (m, instanceFunName cls (instanceHead ty) m, (p, e)) | (p, Fun m e) <- methods ]
     pure ( InstanceDefn ctx cls ty [ (m, f) | (m, f, _) <- named ]
-         , [ Fun f e | (_, f, e) <- named ] )
+         , [ (p, Fun f e) | (_, f, (p, e)) <- named ] )
 
 indented :: Parser ParseState a -> Parser ParseState [a]
 indented p = (uncurry (:) <$> parseWhileColumns1 NotLeft p) <|> pure []
@@ -140,12 +152,13 @@ parseContext = (preds <|> fmap pure parsePred) <* notAtLineStart (token TFatArr)
 parsePred :: Parser ParseState (Pred ByteString)
 parsePred = Pred <$> notAtLineStart parseConName <*> parseAtomicType
 
-parseFunDefn :: Parser ParseState (Fun (Expr () ByteString) ByteString)
+parseFunDefn :: Parser ParseState (Fun (Expr Pos ByteString) ByteString)
 parseFunDefn = do
+    pos            <- here
     (name, params) <- parseNamed
     token TEq
     expr <- parseBlock
-    pure $ Fun name (parameters params expr)
+    pure $ Fun name (parameters pos params expr)
 
 parseDataDefn :: Parser ParseState (DataDefn ByteString)
 parseDataDefn = do
@@ -203,7 +216,7 @@ touchingArrow p = Parser $ \ps ->
     let position n = ps_positions ps !? n
     in if position (ps_pos ps) == fmap (+ C8.length "->") (position (ps_pos ps - 1))
         then runParser p ps
-        else Left "Not touching the arrow"
+        else failure [] ps
 
 data TypeAtom = One (Type ByteString)
               | Params [Type ByteString]
@@ -211,11 +224,12 @@ data TypeAtom = One (Type ByteString)
 -- | A bracket is parsed once, whether it turns out to be parameters or a
 -- type.
 parseTypeAtom :: Parser ParseState TypeAtom
-parseTypeAtom = notAtLineStart $
-        (One . TyVar <$> parseLowerStart)
+parseTypeAtom = notAtLineStart
+    (   (One . TyVar <$> parseLowerStart)
     <|> (One . TyCon <$> parseConName)
     <|> (One (TyCon (builtin unitConstructor)) <$ parseUnit)
-    <|> (bracketed <$> (token TLParen *> parseType) <*> many (token TComma *> parseType) <* token TRParen)
+    <|> (bracketed <$> (token TLParen *> parseType) <*> many (token TComma *> parseType) <* token TRParen))
+    <?> "a type"
 
     where
     bracketed t ts
@@ -228,18 +242,18 @@ parseAtomicType = parseTypeAtom >>= single
 single :: TypeAtom -> Parser ParseState (Type ByteString)
 single = \case
     One t    -> pure t
-    Params _ -> Parser (const (Left "bracketed types are an arrow's parameters"))
+    Params _ -> because "bracketed types are an arrow's parameters"
 
 atLineStart :: Parser ParseState a -> Parser ParseState a
 atLineStart p = Parser $ \ps ->
     if isAtLineStart ps
         then runParser p ps
-        else Left "Not at line start"
+        else failure [] ps
 
 notAtLineStart :: Parser ParseState a -> Parser ParseState a
 notAtLineStart p = Parser $ \ps ->
     if isAtLineStart ps
-        then Left "At line start"
+        then failure [] ps
         else runParser p ps
 
 notAtLineStarts :: Parser ParseState a -> Parser ParseState [a]
