@@ -1,4 +1,4 @@
-import Data.List
+import Collections.List (List(..))
 
 export (Color(..), RedBlackTree(..), insert, member, fromList, toList, size, depth)
 

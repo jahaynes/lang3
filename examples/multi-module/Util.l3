@@ -1,12 +1,15 @@
-import Data.List
+import Collections.List (List(..))
 
-export (double, range, decimal)
+export (double, range, sum, decimal)
 
 double x = x * 2
 
 range n = if n == 0 then Nil else Cons n (range (n - 1))
 
 hidden = 99
+
+sum : List Int -> Int
+sum xs = fold (+) 0 xs
 
 -- How an Int is written in decimal.
 decimal : Int -> Bytes
