@@ -139,6 +139,11 @@ tests = testGroup "Parse.Expression"
         parsesTo "a <+> b <> c" (call "<+>" (var "a") (call "<>" (var "b") (var "c")))
         parsesTo "a <> b == c" (call "==" (call "<>" (var "a") (var "b")) (var "c"))
 
+    , testCase ">>= and |> bind equally, and loosest" $ do
+        parsesTo "a |> b >>= c |> d" (call "|>" (call ">>=" (call "|>" (var "a") (var "b")) (var "c")) (var "d"))
+        parsesTo "a |> b M.>>= c" (call "M.>>=" (call "|>" (var "a") (var "b")) (var "c"))
+        parsesTo "a >>= b == c" (call ">>=" (var "a") (call "==" (var "b") (var "c")))
+
     , testCase "<> and ^ group to the right, and others to the left" $ do
         parsesTo "a <> b <> c" (call "<>" (var "a") (call "<>" (var "b") (var "c")))
         parsesTo "a ^ b ^ c" (call "^" (var "a") (call "^" (var "b") (var "c")))

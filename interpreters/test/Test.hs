@@ -740,6 +740,34 @@ main = defaultMain $ testGroup "interpreters"
                 , "main = S.begin (Cons 1 (Cons 2 (Cons 3 Nil))) |> S.map (\\x. x + 1) |> S.fold (\\acc x. acc * 10 + x) 0"
                 ]) "234"
 
+        , testCase "streams are joined in order" $ do
+            let source body = C8.unlines (
+                    [ "import Collections.List"
+                    , "import Collections.Stream ((>>=)) qualified as S"
+                    , "say : (Bytes, Bytes) ->IO Bytes"
+                    , "say p s ="
+                    , "    putLine (p <> s)"
+                    , "    s"
+                    , "ab : List Bytes"
+                    , "ab = Cons \"a\" (Cons \"b\" Nil)"
+                    , "cd : List Bytes"
+                    , "cd = Cons \"c\" (Cons \"d\" Nil)"
+                    , "main : () ->IO Int"
+                    , "main () ="
+                    ] <> map ("    " <>) body)
+            given [] (source
+                [ "let xs = S.begin ab S.<> (S.begin cd |> S.map (\\x. say \"1\" x)) |> S.map (\\x. say \"2\" x) |> S.end"
+                , "putLine (concat xs)"
+                , "length xs" ]) ["2a", "2b", "1c", "2c", "1d", "2d", "abcd"] "4"
+            given [] (source
+                [ "let xs = S.begin (Cons ab (Cons Nil (Cons cd Nil))) |> S.map S.begin |> S.concat |> S.map (\\x. say \"1\" x) |> S.end"
+                , "putLine (concat xs)"
+                , "length xs" ]) ["1a", "1b", "1c", "1d", "abcd"] "4"
+            given [] (source
+                [ "let xs = S.begin ab |> S.map (\\x. say \"1\" x) >>= (\\x. S.begin cd |> S.map (\\y. say x y)) |> S.end"
+                , "putLine (concat xs)"
+                , "length xs" ]) ["1a", "ac", "ad", "1b", "bc", "bd", "cdcd"] "4"
+
         , testCase "map and iter at any Functor and Iterable" $
             given ["x"] (C8.unlines
                 [ "import Collections.List"

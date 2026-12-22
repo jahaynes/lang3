@@ -53,7 +53,8 @@ andThen :: Pos -> Pattern ByteString -> Expr Pos ByteString -> Expr Pos ByteStri
 andThen pos p e rest = Case pos e [(p, rest)]
 
 -- | How tightly a symbol binds, loosest first, which is up to its first
--- character, or two for <>. Comparisons don't chain.
+-- character, or two for <>. >>= is as loose as |>, so that they chain from
+-- left to right. Comparisons don't chain.
 data Level = Disjunction | Conjunction | Comparison | Other | Joining | Addition | Multiplication | Power
     deriving Eq
 
@@ -61,6 +62,7 @@ level :: ByteString -> Level
 level s
     | s `elem` ["==", "/=", "<", "<=", ">", ">="] = Comparison
     | "<>" `C8.isPrefixOf` s = Joining
+    | s == ">>=" = Disjunction
     | otherwise = case C8.take 1 s of
         "|" -> Disjunction
         "&" -> Conjunction
