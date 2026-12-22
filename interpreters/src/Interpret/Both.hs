@@ -15,7 +15,8 @@ import Interpret.Core                         (runCore)
 import Interpret.Eval                         (Eval)
 import Interpret.RegisterMachine              (runRegisterMachine)
 import Loader                                 (LoadedModule)
-import Pipeline                               (Inlining, compileChecked)
+import Optimisation                           (Optimisations)
+import Pipeline                               (compileChecked)
 import Transform.Anf                          (NModule)
 import Transform.Monomorphise.Program         (monomorphiseProgram)
 import TypeSystem.CheckProgram                (CheckedModule (..), checkProgram)
@@ -32,9 +33,9 @@ data Both =
          , bothRegisterMachine :: Target -> Either ByteString (Eval ByteString Int)
          }
 
--- | Core is run as it is before inlining.
-runBoth :: Inlining -> [LoadedModule] -> Both
-runBoth inlining mods = Both compiled
+-- | Core is run as it is before any optimisation.
+runBoth :: Optimisations -> [LoadedModule] -> Both
+runBoth optimisations mods = Both compiled
                     generated
                     (runCore <$> (checked >>= monomorphiseProgram))
                     (runAnf <$> foreigns <*> compiled)
@@ -43,5 +44,5 @@ runBoth inlining mods = Both compiled
     where
     checked   = checkProgram mods
     foreigns  = concatMap (getForeigns . cmTyped) <$> checked
-    compiled  = checked >>= compileChecked inlining
-    generated = checked >>= codegen inlining
+    compiled  = checked >>= compileChecked optimisations
+    generated = checked >>= codegen optimisations

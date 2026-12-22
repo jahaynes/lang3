@@ -1,10 +1,11 @@
-module Transform.InlineTest ( tests ) where
+module Optimisation.InlineTest ( tests ) where
 
 import Core.Expression        (Op (..), Term (..))
 import Core.Module            (ModuleName (..), startPoint)
 import Link                   (reachable)
 import Loader                 (fromDisk, libraryDir, loadWith)
-import Pipeline               (Inlining (..), compileModules, compileProgram)
+import Optimisation           (Optimisation (..), Optimisations)
+import Pipeline               (compileModules, compileProgram)
 import Transform.Anf          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.CheckProgram (checkProgram)
 import TypeSystem.Types       (MType)
@@ -27,40 +28,40 @@ tests = testGroup "Inline"
         mainIs "double x = x * 2\nf x = double (double x)\nmain = f (f 1)" (AExpr (int 16))
 
     , testCase "without inlining, it isn't" $ do
-        fs <- program NoInline "double x = x * 2\nmain = double 2"
+        fs <- program mempty "double x = x * 2\nmain = double 2"
         [ n | NFun n _ _ _ _ <- fs ] @?= ["Main.double", "Main.main", startPoint]
 
     , testCase "matching on compare's result is only comparisons" $ do
-        fs <- program Inline (C8.unlines
+        fs <- program inlined (C8.unlines
             [ "f : (Int, Int) -> Int", "f a b = case compare a b of", "    LT -> f a (b - 1)", "    EQ -> 0", "    GT -> f (a - 1) b", "main = f 1 2" ])
         [ c | f <- fs, CBinOp _ op _ _ <- complex f, let c = op, op /= Minus ] @?= [LtEq, LtEq]
         [ c | f <- fs, ACon _ c <- atoms f, c `elem` ["LT", "EQ", "GT"] ] @?= []
 
     , testCase "a recursive function given a lambda is a loop that calls nothing else" $ do
-        fs <- program Inline (list <> "main = sum (map (\\x. x + 1) (Cons 1 Nil))")
+        fs <- program inlined (list <> "main = sum (map (\\x. x + 1) (Cons 1 Nil))")
         [ () | f <- fs, CMkClo {} <- complex f ] @?= []
         let names = S.fromList [ n | NFun n _ _ _ _ <- fs ]
         [ g | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= []
         [ n | n <- S.toList names, "Main.map" `C8.isPrefixOf` n ] @?= []
 
     , testCase "an argument that's not used is evaluated, if it could fail" $ do
-        fs <- program Inline "first : (Int, Int) -> Int\nfirst a b = a\nf : Int -> Int\nf n = if n == 0 then 0 else first (f (n - 1)) (n * n)\nmain = f 3"
+        fs <- program inlined "first : (Int, Int) -> Int\nfirst a b = a\nf : Int -> Int\nf n = if n == 0 then 0 else first (f (n - 1)) (n * n)\nmain = f 3"
         length [ () | f <- fs, CBinOp _ Times _ _ <- complex f ] @?= 1
 
     , testCase "an error isn't folded away" $
         mapM_ (\e -> do
-                  fs <- program Inline ("main = " <> e)
+                  fs <- program inlined ("main = " <> e)
                   length (concatMap (\f -> [ () | CBinOp {} <- complex f ]) fs) @?= 1)
             ["9223372036854775807 + 1", "1 / 0", "(-9223372036854775808) / (-1)"]
 
     , testCase "a top-level value is still one" $ do
-        fs <- program Inline (list <> "xs = map (\\x. x + 1) (Cons 1 Nil)\nmain = sum xs + sum xs")
+        fs <- program inlined (list <> "xs = map (\\x. x + 1) (Cons 1 Nil)\nmain = sum xs + sum xs")
         [ length ps | NFun "Main.xs" _ _ ps _ <- fs ] @?= [0]
 
     , testCase "a chain of calls doesn't grow without limit" $ do
         let f n = "f" <> C8.pack (show (n :: Int)) <> " x = "
             chain = f 0 <> "x / 3 + x * x\n" <> C8.concat [ f n <> "f" <> p <> " (x + 1) + f" <> p <> " (x - 1)\n" | n <- [1 .. 40 :: Int], let p = C8.pack (show (n - 1)) ]
-        fs <- program Inline (chain <> "main = f40 1")
+        fs <- program inlined (chain <> "main = f40 1")
         assertBool "too big" (length (concatMap complex fs) < 5000)
 
     , testCase "a module's code doesn't depend on what imports it" $ do
@@ -89,13 +90,16 @@ list = C8.unlines
 
 mainIs :: ByteString -> NExpr (MType ByteString) ByteString -> Assertion
 mainIs src expected = do
-    fs <- program Inline src
+    fs <- program inlined src
     [ e | NFun "Main.main" _ _ _ e <- fs ] @?= [expected]
 
-program :: Inlining -> ByteString -> IO [Fn]
-program inlining src = do
+inlined :: Optimisations
+inlined = S.singleton Inlining
+
+program :: Optimisations -> ByteString -> IO [Fn]
+program optimisations src = do
     lib <- libraryDir
-    loadWith (fromDisk [lib]) src >>= \loaded -> case loaded >>= compileProgram inlining of
+    loadWith (fromDisk [lib]) src >>= \loaded -> case loaded >>= compileProgram optimisations of
         Left err           -> assertFailure (C8.unpack err)
         Right (NModule fs) -> pure (reachable startPoint fs)
 
@@ -106,7 +110,7 @@ library src = do
     let lib = ModuleName ["Lib"]
         fetch name | name == lib = pure (Right "export (twice, inc, four)\ntwice : (a -> a, a) -> a\ntwice f x = f (f x)\ninc x = x + 1\nfour = twice inc 2\n")
                    | otherwise   = fromDisk [dir] name
-    loadWith fetch src >>= \loaded -> case loaded >>= checkProgram >>= compileModules Inline of
+    loadWith fetch src >>= \loaded -> case loaded >>= checkProgram >>= compileModules inlined of
         Left err -> assertFailure (C8.unpack err)
         Right ms -> pure (concat [ fs | (m, NModule fs) <- ms, m == lib ])
 

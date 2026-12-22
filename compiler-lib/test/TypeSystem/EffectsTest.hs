@@ -3,7 +3,7 @@ module TypeSystem.EffectsTest ( tests ) where
 import Core.Module             (Fun (..), Module (..), ModuleName (..))
 import Loader                  (fromDisk, libraryDir, loadWith)
 import Parse.LexAndParse       (runModule)
-import Pipeline                (Inlining (..), compileProgram)
+import Pipeline                (compileProgram)
 import Support                 (checkMain)
 import TypeSystem.Class        (TypeOf (..))
 import TypeSystem.Types        (renderType)
@@ -240,7 +240,7 @@ prelude =
     , "main = 1" ]
 
 compiles :: [(ByteString, ByteString)] -> ByteString -> IO (Either ByteString ())
-compiles modules src = fmap ((() <$) . (>>= compileProgram NoInline)) (loadWith fetch src)
+compiles modules src = fmap ((() <$) . (>>= compileProgram mempty)) (loadWith fetch src)
     where
     fetch name@(ModuleName parts) =
         case lookup (C8.intercalate "." parts) modules of

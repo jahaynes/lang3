@@ -3,7 +3,7 @@ module PipelineTest ( tests ) where
 import Core.Expression  (Op (..), Term (..))
 import Core.Module      (ModuleName (..), fromPrelude, startPoint)
 import Loader           (fromDisk, libraryDir, loadWith)
-import Pipeline         (Inlining (..), compileProgram)
+import Pipeline         (compileProgram)
 import Transform.Anf    (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 import TypeSystem.Types (MType (..))
 
@@ -164,7 +164,7 @@ compiled :: ByteString -> IO (Either ByteString (NModule (MType ByteString) Byte
 compiled = compiledWith []
 
 compiledWith :: [(ByteString, ByteString)] -> ByteString -> IO (Either ByteString (NModule (MType ByteString) ByteString))
-compiledWith mods src = fmap (>>= compileProgram NoInline) (loadWith fetch src)
+compiledWith mods src = fmap (>>= compileProgram mempty) (loadWith fetch src)
     where
     fetch (ModuleName parts) = case lookup (C8.intercalate "." parts) mods of
         Just m  -> pure (Right m)

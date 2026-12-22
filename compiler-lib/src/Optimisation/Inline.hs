@@ -1,5 +1,5 @@
-module Transform.Inline ( inlineModules
-                        ) where
+module Optimisation.Inline ( inlineModules
+                           ) where
 
 import Core.Expression  (Expr (..), Op (..), Pattern (..), Term (..), patternVars, takesArguments)
 import Core.FreeVars    (freeVars)

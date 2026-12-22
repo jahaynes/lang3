@@ -33,6 +33,8 @@ library
                       Core.Primitive
                       Link
                       Loader
+                      Optimisation
+                      Optimisation.Inline
                       Parse.Expression
                       Parse.Lex
                       Parse.LexAndParse
@@ -51,7 +53,6 @@ library
                       Transform.ClosureConvert
                       Transform.EtaSaturate
                       Transform.Hoist
-                      Transform.Inline
                       Transform.Monomorphise.Module
                       Transform.Monomorphise.Program
                       Transform.Monomorphise.Specialise
@@ -87,6 +88,7 @@ test-suite compiler-lib-test
                       PipelineTest
                       PositionTest
                       Support
+                      Optimisation.InlineTest
                       Parse.ExpressionTest
                       Parse.ModuleTest
                       Pretty.AnfTest
@@ -94,7 +96,6 @@ test-suite compiler-lib-test
                       Transform.ClosureConvertTest
                       Transform.EtaSaturateTest
                       Transform.HoistTest
-                      Transform.InlineTest
                       Transform.MonomorphiseProgramTest
                       Transform.MonomorphiseTest
                       Transform.NamesTest

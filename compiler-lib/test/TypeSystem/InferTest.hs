@@ -4,7 +4,7 @@ import Core.Expression
 import Core.Module
 import Loader                  (loadSource)
 import Parse.LexAndParse
-import Pipeline                (Inlining (..), compileProgram)
+import Pipeline                (compileProgram)
 import Support                 (checkMain)
 import TypeSystem.CheckProgram (inferProgram)
 import TypeSystem.Classes      (renderPred)
@@ -497,7 +497,7 @@ tests = testGroup "Infer"
 
 compiles :: ByteString -> Assertion
 compiles src =
-    fmap (>>= compileProgram NoInline) (loadSource [] src) >>= \case
+    fmap (>>= compileProgram mempty) (loadSource [] src) >>= \case
             Left err -> assertFailure (C8.unpack err)
             Right _  -> pure ()
 
@@ -553,7 +553,7 @@ contextIs src name expected =
 
 rejectsWith :: ByteString -> String -> Assertion
 rejectsWith src msg =
-    fmap (>>= compileProgram NoInline) (loadSource [] src) >>= \case
+    fmap (>>= compileProgram mempty) (loadSource [] src) >>= \case
             Left err | msg `isInfixOf` C8.unpack err -> pure ()
                      | otherwise -> assertFailure [i|wrong error: #{err}|]
             Right _  -> assertFailure "expected an error"

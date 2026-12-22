@@ -10,7 +10,7 @@ import Interpret.Eval                         (Eval, collect)
 import Core.Module                            (fromPrelude, inPrelude, renderModuleName, startPoint)
 import Link                                   (reachable, reachableFrom)
 import Loader                                 (LoadedModule (..), loadSource)
-import Pipeline                               (Inlining (..))
+import Optimisation                           (Optimisation, Optimisations, optimisationNamed)
 import Pretty.Class                           (prettyAnf, prettyModule)
 import Transform.Anf                          (NFun (..), NModule (..))
 import TypeSystem.Types                       (MType)
@@ -38,13 +38,18 @@ import           System.Exit              (die)
 import           System.Timeout           (timeout)
 import           WaiAppStatic.Storage.Filesystem (defaultWebAppSettings)
 import           WaiAppStatic.Types       (ssIndices, unsafeToPiece)
-import           Web.FormUrlEncoded       (FromForm (..), parseUnique)
+import           Web.FormUrlEncoded       (FromForm (..), parseAll, parseUnique)
 
-newtype CompileReq =
-    CompileReq Text
+-- | The source, and what to do to the program that's shown optimised.
+data CompileReq =
+    CompileReq Text Optimisations
 
 instance FromForm CompileReq where
     fromForm f = CompileReq <$> parseUnique "source" f
+                            <*> (S.fromList <$> (parseAll "optimise" f >>= traverse named))
+        where
+        named :: Text -> Either Text Optimisation
+        named n = maybe (Left [i|no optimisation called #{n}|]) Right (optimisationNamed (T.unpack n))
 
 data HTML
 
@@ -76,14 +81,14 @@ server staticDir libDir = compileH libDir
 -- Errors are returned as 200 so htmx swaps them into the output panes.
 -- The response replaces #output (the pretty-printed parse) and, out of band,
 -- #compiled (the ANF) and #codegen (the generated instructions), and the same
--- once they're optimised, #optimised and #optimised-codegen, leaving out what
+-- once they're optimised as asked, #optimised and #optimised-codegen, leaving out what
 -- comes from the prelude. The interpreter panes are reset, since their results
 -- no longer match the source.
 -- Imports in the source are resolved against libDir.
 compileH :: FilePath -> CompileReq -> Handler CompileResult
-compileH libDir (CompileReq src) = do
+compileH libDir (CompileReq src optimisations) = do
     loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
-    let (status, panes) = compilePanes (compiledBoth loaded)
+    let (status, panes) = compilePanes (compiledBoth optimisations loaded)
     pure . addHeader status $ panes <> notRun
   where
     notRun = foldMap (\p -> pane p Skipped "not run: press Run") ["core", "anf", "machine"]
@@ -94,8 +99,8 @@ data Compiled =
              , optimised :: Both
              }
 
-compiledBoth :: Either ByteString [LoadedModule] -> Either ByteString Compiled
-compiledBoth = fmap (\mods -> Compiled mods (runBoth NoInline mods) (runBoth Inline mods))
+compiledBoth :: Optimisations -> Either ByteString [LoadedModule] -> Either ByteString Compiled
+compiledBoth optimisations = fmap (\mods -> Compiled mods (runBoth mempty mods) (runBoth optimisations mods))
 
 compilePanes :: Either ByteString Compiled -> (Text, Text)
 compilePanes = \case
@@ -148,9 +153,9 @@ ownLabel = \case
     _         -> True
 
 runH :: FilePath -> CompileReq -> Handler RunResult
-runH libDir (CompileReq src) = do
+runH libDir (CompileReq src optimisations) = do
     loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
-    let results         = compiledBoth loaded
+    let results         = compiledBoth optimisations loaded
         (status, panes) = compilePanes results
     (core, anf, machine) <- liftIO $ case results of
         Left _  -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed", NotRun "not run: parse failed")

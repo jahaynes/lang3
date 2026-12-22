@@ -1,5 +1,4 @@
-module Pipeline ( Inlining (..)
-                , compile
+module Pipeline ( compile
                 , compileChecked
                 , compileProgram
                 , compileModules
@@ -11,11 +10,12 @@ import Core.Module                    (Module (..), ModuleName, TypeSig (..), en
 import Core.Position                  (Pos)
 import Link                           (link)
 import Loader                         (LoadedModule)
+import Optimisation                   (Optimisation (..), Optimisations)
+import Optimisation.Inline            (inlineModules)
 import Transform.Anf                  (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..), anf)
 import Transform.ClosureConvert       (closureConvert)
 import Transform.EtaSaturate          (etaSaturateWith)
 import Transform.Hoist                (hoist)
-import Transform.Inline               (inlineModules)
 import Transform.Monomorphise.Module  (monomorphise)
 import Transform.Monomorphise.Program (monomorphiseChecked)
 import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
@@ -29,29 +29,24 @@ import           Data.Set        (Set)
 import qualified Data.Set as S
 import           Data.Functor.Identity (Identity (..))
 
--- | Whether calls are replaced with the bodies of what they call, and the
--- result simplified: see 'Transform.Inline'.
-data Inlining = Inline | NoInline
-    deriving (Bounded, Enum, Eq, Show)
-
-compile :: Inlining
+compile :: Optimisations
         -> Module (Expr Pos ByteString) ByteString
         -> Either ByteString (NModule (MType ByteString) ByteString)
-compile inlining md = inferModule md >>= compileTyped inlining
+compile optimisations md = inferModule md >>= compileTyped optimisations
 
-compileProgram :: Inlining -> [LoadedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
-compileProgram inlining = checkProgram >=> compileChecked inlining
+compileProgram :: Optimisations -> [LoadedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
+compileProgram optimisations = checkProgram >=> compileChecked optimisations
 
-compileChecked :: Inlining -> [CheckedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
-compileChecked inlining checked = compileModules inlining checked >>= link (foreignsOf checked) . map snd
+compileChecked :: Optimisations -> [CheckedModule] -> Either ByteString (NModule (MType ByteString) ByteString)
+compileChecked optimisations checked = compileModules optimisations checked >>= link (foreignsOf checked) . map snd
 
 -- | Each module on its own, with copies of what it specialises, checked as a
 -- whole program; Main also has the program's start.
-compileModules :: Inlining -> [CheckedModule] -> Either ByteString [(ModuleName, NModule (MType ByteString) ByteString)]
-compileModules inlining checked = do
+compileModules :: Optimisations -> [CheckedModule] -> Either ByteString [(ModuleName, NModule (MType ByteString) ByteString)]
+compileModules optimisations checked = do
     checkInstanceOrigins (map cmInterface checked)
     saturated <- traverse saturate checked
-    ms <- traverse lower (inlineWith inlining saturated)
+    ms <- traverse lower (inlineWith optimisations saturated)
     NModule fs <- link (foreignsOf checked) ms
     pure [ (cmName c, if cmName c == mainModuleName then NModule (gs <> [start fs]) else m)
          | (c, m@(NModule gs)) <- zip checked ms ]
@@ -63,20 +58,20 @@ foreignsOf checked = S.fromList [ f | c <- checked, TypeSig f _ _ <- getForeigns
 
 type Saturated = Module (Expr (MType ByteString) ByteString) ByteString
 
-inlineWith :: (Functor f, Foldable f) => Inlining -> f Saturated -> f Saturated
-inlineWith = \case
-    Inline   -> inlineModules
-    NoInline -> id
+inlineWith :: (Functor f, Foldable f) => Optimisations -> f Saturated -> f Saturated
+inlineWith optimisations
+    | Inlining `S.member` optimisations = inlineModules
+    | otherwise                         = id
 
 lower :: Saturated -> Either ByteString (NModule (MType ByteString) ByteString)
 lower md = closureConvert md >>= hoist >>= anf
 
-compileTyped :: Inlining
+compileTyped :: Optimisations
              -> Module (Expr (Type ByteString) ByteString) ByteString
              -> Either ByteString (NModule (MType ByteString) ByteString)
-compileTyped inlining typed = do
+compileTyped optimisations typed = do
     saturated <- monomorphise typed >>= etaSaturateWith mempty
-    withStart <$> lower (runIdentity (inlineWith inlining (Identity saturated)))
+    withStart <$> lower (runIdentity (inlineWith optimisations (Identity saturated)))
 
 -- | Add the program's start, which calls the entry point, with () if it's a
 -- function, and terminates with its result, or with 0 if that's (). An entry

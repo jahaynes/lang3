@@ -72,13 +72,16 @@ textarea, .column pre {
    by grid, so size it explicitly; the dividers live on .column. */
 textarea { resize: none; width: 100%; height: 100%; min-width: 0; }
 .column pre { color: #9cdcfe; }
-.column .size { text-transform: none; letter-spacing: 0; }
+.column .size, .column .with { text-transform: none; letter-spacing: 0; }
 /* Compiling is usually too quick to be worth dimming for. */
 .htmx-request .column pre { opacity: .5; transition: opacity .1s .3s; }
 
 /* Views: the last column, and in the optimised one, only what has an
    optimised version beside it, unless the source doesn't parse. */
-#views { display: flex; margin-left: auto; }
+#optimisations { display: flex; gap: 1rem; margin: 0 0 0 auto; padding: 0; border: 0; color: #999; }
+#optimisations label { display: flex; align-items: center; gap: .4rem; cursor: pointer; }
+#optimisations input { margin: 0; accent-color: #0e639c; }
+#views { display: flex; }
 #views button { border-radius: 0; color: #999; }
 #views button:first-child { border-radius: 3px 0 0 3px; border-right: 0; }
 #views button:last-child { border-radius: 0 3px 3px 0; }

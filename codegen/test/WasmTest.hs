@@ -4,7 +4,7 @@ import CodeGen                 (codegenUnits)
 import CodeGen.Wasm            (buildWasm)
 import Core.Module             (ModuleName (..))
 import Loader                  (LoadedModule, fromDisk, libraryDir, loadSource, loadWith)
-import Pipeline                (Inlining (..))
+import Optimisation            (Optimisations, allOptimisations)
 import TypeSystem.CheckProgram (checkProgram)
 
 import           Control.Exception       (bracket)
@@ -221,8 +221,8 @@ tests = testGroup "WebAssembly"
 
         -- Pad, loaded first, moves where Lib's strings, statics and functions go.
         , testCase "and is the same wherever it's loaded" $ do
-            one <- withLibAs NoInline mainOne (\dir -> B.readFile (dir </> "Lib.wasm"))
-            two <- withLibAs NoInline mainTwo (\dir -> (,) <$> B.readFile (dir </> "Lib.wasm") <*> readProcessWithExitCode "node" [dir </> "main.mjs"] "")
+            one <- withLibAs mempty mainOne (\dir -> B.readFile (dir </> "Lib.wasm"))
+            two <- withLibAs mempty mainTwo (\dir -> (,) <$> B.readFile (dir </> "Lib.wasm") <*> readProcessWithExitCode "node" [dir </> "main.mjs"] "")
             case (one, two) of
                 (Right a, Right (b, ran)) -> (a == b, ran) @?= (True, (ExitFailure 116, "", ""))
                 _                         -> assertFailure (show (one, two))
@@ -275,8 +275,8 @@ embedded src host = built src $ \dir -> do
 withLib :: (Eq a, Show a) => ByteString -> (FilePath -> IO a) -> IO (Either ByteString a)
 withLib src = builtFrom (loadWithLib src)
 
-withLibAs :: Inlining -> ByteString -> (FilePath -> IO a) -> IO (Either ByteString a)
-withLibAs inlining src = builtWith inlining (loadWithLib src)
+withLibAs :: Optimisations -> ByteString -> (FilePath -> IO a) -> IO (Either ByteString a)
+withLibAs optimisations src = builtWith optimisations (loadWithLib src)
 
 loadWithLib :: ByteString -> IO (Either ByteString [LoadedModule])
 loadWithLib src = do
@@ -323,19 +323,19 @@ loadWithLib src = do
 built :: (Eq a, Show a) => ByteString -> (FilePath -> IO a) -> IO (Either ByteString a)
 built src = builtFrom (loadSource [] src)
 
--- | What this gives has to be the same with and without inlining.
+-- | What this gives has to be the same optimised and not.
 builtFrom :: (Eq a, Show a) => IO (Either ByteString [LoadedModule]) -> (FilePath -> IO a) -> IO (Either ByteString a)
 builtFrom load k = do
-    inlined <- builtWith Inline load k
-    builtWith NoInline load k >>= (@?= inlined)
-    pure inlined
+    optimised <- builtWith allOptimisations load k
+    builtWith mempty load k >>= (@?= optimised)
+    pure optimised
 
-builtWith :: Inlining -> IO (Either ByteString [LoadedModule]) -> (FilePath -> IO a) -> IO (Either ByteString a)
-builtWith inlining load k =
+builtWith :: Optimisations -> IO (Either ByteString [LoadedModule]) -> (FilePath -> IO a) -> IO (Either ByteString a)
+builtWith optimisations load k =
     bracket scratchDirectory removeDirectoryRecursive $ \dir -> do
         let out = dir </> "out"
         loaded <- load
-        case loaded >>= checkProgram >>= codegenUnits inlining of
+        case loaded >>= checkProgram >>= codegenUnits optimisations of
             Left err   -> pure (Left err)
             Right prog -> buildWasm out prog >>= either (pure . Left) (const (Right <$> k out))
     where

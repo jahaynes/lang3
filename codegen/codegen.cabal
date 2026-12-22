@@ -51,6 +51,7 @@ library
                       CodeGen.X86_64.Emit
                       CodeGen.X86_64.Runtime
                       CodeGen.X86_64.Target
+                      Optimisation.Dataflow
     hs-source-dirs:   src
 
 executable l3c
@@ -69,6 +70,7 @@ test-suite codegen-test
     other-modules:    ColouringTest
                       CompileTest
                       HostTest
+                      Optimisation.DataflowTest
                       WasmTest
     build-depends:
         codegen,

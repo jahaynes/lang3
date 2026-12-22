@@ -6,7 +6,7 @@ import CodeGen.Platforms          (linuxX86_64, thisPlatform)
 import CodeGen.RegisterMachine    (registerMachine)
 import Core.Module                (ModuleName (..))
 import Loader                     (loadSource, loadWith)
-import Pipeline                   (Inlining (..))
+import Optimisation               (Optimisations, allOptimisations)
 import TypeSystem.CheckProgram    (checkProgram)
 
 import CodeGen.PortableHostInterface             (HostFunction (..), HostType (..), hostSymbol)
@@ -251,7 +251,7 @@ tests = testGroup "PortableHostInterface"
             ]) "11408"
 
     , testCase "the prelude's Bool has to be in the order of what comparisons give" $ do
-        let withBool b = (\mods -> mods >>= checkProgram >>= codegen NoInline >>= \_ -> pure ()) <$> loadWith (pure . prelude) "main = 1"
+        let withBool b = (\mods -> mods >>= checkProgram >>= codegen mempty >>= \_ -> pure ()) <$> loadWith (pure . prelude) "main = 1"
                 where
                 prelude = \case
                     ModuleName ["Core"] -> Right "import Core.Bool\nexport (Int, Bool(..))"
@@ -271,8 +271,8 @@ bounds = "big = 9223372036854775807\nsmall = -9223372036854775808\n"
 platform :: Platform
 platform = fromMaybe linuxX86_64 thisPlatform
 
-native :: Inlining -> Platform -> ByteString -> IO (Either ByteString (Program Reg))
-native inlining p src = (\mods -> mods >>= checkProgram >>= codegen inlining >>= registerMachine (platformTarget p)) <$> loadSource [] src
+native :: Optimisations -> Platform -> ByteString -> IO (Either ByteString (Program Reg))
+native optimisations p src = (\mods -> mods >>= checkProgram >>= codegen optimisations >>= registerMachine (platformTarget p)) <$> loadSource [] src
 
 -- | Built with these C files, and given this input, a program prints this,
 -- and succeeds.
@@ -285,23 +285,23 @@ gives :: [ByteString] -> ByteString -> ByteString -> Assertion
 gives cs src n = run cs (src <> "\nmain = if result == (" <> n <> ") then 0 else 1") "" >>= (@?= (n, Right (ExitSuccess, ""))) . (,) n
 
 -- | Built with these C files, and given this input, what a program prints,
--- which has to be the same with and without inlining.
+-- which has to be the same optimised and not.
 run :: [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString))
 run cs src input = fmap (\(code, printed, _) -> (code, printed)) <$> runWithErrors cs src input
 
 runWithErrors :: [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))
 runWithErrors cs src input = do
-    inlined <- runBuilt Inline cs src input
-    runBuilt NoInline cs src input >>= (@?= inlined)
-    pure inlined
+    optimised <- runBuilt allOptimisations cs src input
+    runBuilt mempty cs src input >>= (@?= optimised)
+    pure optimised
 
-runBuilt :: Inlining -> [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))
-runBuilt inlining cs src input =
+runBuilt :: Optimisations -> [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))
+runBuilt optimisations cs src input =
     bracket scratchDirectory removeDirectoryRecursive $ \dir -> do
         let files = [ dir </> [i|c#{n}.c|] | (n, _) <- zip [1 :: Int ..] cs ]
             out   = dir </> "out"
         zipWithM_ (\f c -> C8.writeFile f ("#include \"lang3.h\"\n" <> c)) files cs
-        native inlining platform src >>= either (pure . Left) (buildExecutable platform files [] out) >>= \case
+        native optimisations platform src >>= either (pure . Left) (buildExecutable platform files [] out) >>= \case
             Left err -> pure (Left err)
             Right () -> do
                 (code, printed, errors) <- readProcessWithExitCode out [] (C8.unpack input)

@@ -4,7 +4,7 @@ import Interpret.Both            (Both (..), runBoth)
 import Interpret.Common          (Value (..), renderValue)
 import Interpret.Eval            (Eval (..), collect)
 import Loader                    (loadFile)
-import Pipeline                  (Inlining (..))
+import Optimisation              (Optimisations, allOptimisations, optimisationFlag, optimisationFlags)
 
 import           Control.Monad           (when)
 import           Data.ByteString         (ByteString)
@@ -17,12 +17,12 @@ import           System.Exit             (ExitCode (..), exitFailure, exitWith)
 import           System.IO               (hPutStrLn, stderr)
 
 main :: IO ()
-main = getArgs >>= parseArgs Inline [] >>= \case
+main = getArgs >>= parseArgs allOptimisations [] >>= \case
 
-    Just (inlining, roots, path) -> do
+    Just (optimisations, roots, path) -> do
         mods <- orDie "load" =<< loadFile roots path
         input <- map BL.toStrict . BLC.lines <$> BLC.getContents
-        let both = runBoth inlining mods
+        let both = runBoth optimisations mods
         (output, core) <- collect input <$> orDie "type" (bothCore both)
         let (anfOutput, anf)         = collect input (either Failed id (bothAnf both))
             (machineOutput, machine) = collect input (either Failed id (bothAbstractMachine both))
@@ -41,15 +41,14 @@ main = getArgs >>= parseArgs Inline [] >>= \case
             _ | fmap renderValue core == fmap renderValue anf -> exitFailure
               | otherwise -> hPutStrLn stderr "interpreters disagree" >> exitFailure
 
-    Nothing -> hPutStrLn stderr "usage: interpret [--inline|--no-inline] [-I DIR]... FILE" >> exitFailure
+    Nothing -> hPutStrLn stderr [i|usage: interpret #{optimisationFlags} [-I DIR]... FILE|] >> exitFailure
 
     where
-    parseArgs :: Inlining -> [FilePath] -> [String] -> IO (Maybe (Inlining, [FilePath], FilePath))
-    parseArgs inlining roots = \case
-        "--inline" : rest    -> parseArgs Inline roots rest
-        "--no-inline" : rest -> parseArgs NoInline roots rest
-        "-I" : dir : rest -> parseArgs inlining (roots <> [dir]) rest
-        [path]            -> pure (Just (inlining, roots, path))
+    parseArgs :: Optimisations -> [FilePath] -> [String] -> IO (Maybe (Optimisations, [FilePath], FilePath))
+    parseArgs optimisations roots = \case
+        flag : rest | Just change <- optimisationFlag flag -> parseArgs (change optimisations) roots rest
+        "-I" : dir : rest -> parseArgs optimisations (roots <> [dir]) rest
+        [path]            -> pure (Just (optimisations, roots, path))
         _                 -> pure Nothing
 
     -- As a compiled program's, one past what an exit status holds is 255.

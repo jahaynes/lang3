@@ -10,11 +10,13 @@
 <body data-view="run">
   <!-- Compile POSTs `source` to /compile; the HTML response replaces #output (parsed,
        pretty-printed) and, out of band, #compiled (ANF) and #codegen (generated
-       instructions), #optimised and #optimised-codegen (the same, with inlining),
+       instructions), #optimised and #optimised-codegen (the same, with the
+       optimisations that are checked),
        and resets #core, #anf and #machine.
        Run POSTs to /run, which does the same and also fills #core (core interpreter),
        #anf (ANF interpreter) and #machine (abstract machine running the generated code),
        checking that the optimised program gives the same.
+       Changing which optimisations are checked compiles too; editing the source doesn't.
        The tabs choose the last column: what running gives, or the optimised code.
        The X-Compile-Status (ok|error) and X-Run-Status (ok|disagree|error) response
        headers drive the status bar. -->
@@ -22,11 +24,15 @@
     <header>
       <strong>lang3</strong>
       <button type="button" hx-post="/compile" data-action="compile"
-              hx-trigger="click, keydown[(metaKey||ctrlKey)&&!shiftKey&&key=='Enter'] from:#source">Compile</button>
+              hx-trigger="click, keydown[(metaKey||ctrlKey)&&!shiftKey&&key=='Enter'] from:#source, change from:#optimisations">Compile</button>
       <span class="hint">⌘/Ctrl+Enter</span>
       <button type="button" hx-post="/run" data-action="run"
               hx-trigger="click, keydown[(metaKey||ctrlKey)&&shiftKey&&key=='Enter'] from:#source">Run</button>
       <span class="hint">⌘/Ctrl+Shift+Enter</span>
+      <fieldset id="optimisations" aria-label="optimisations">
+        <label><input type="checkbox" name="optimise" value="inline" autocomplete="off" checked> Inlining</label>
+        <label><input type="checkbox" name="optimise" value="dataflow" autocomplete="off" checked> Dataflow</label>
+      </fieldset>
       <div id="views" role="tablist" aria-label="last column">
         <button type="button" role="tab" data-view="run" aria-controls="view-run">Results</button>
         <button type="button" role="tab" data-view="optimised" aria-controls="view-optimised">Optimised</button>
@@ -68,8 +74,8 @@ main =
         <section><h2>abstract-machine</h2><pre id="machine"></pre></section>
       </div>
       <div class="column" id="view-optimised" role="tabpanel">
-        <section><h2>optimised anf <span class="size"></span></h2><pre id="optimised"></pre></section>
-        <section><h2>optimised compiled <span class="size"></span></h2><pre id="optimised-codegen"></pre></section>
+        <section><h2>optimised anf <span class="with"></span> <span class="size"></span></h2><pre id="optimised"></pre></section>
+        <section><h2>optimised compiled <span class="with"></span> <span class="size"></span></h2><pre id="optimised-codegen"></pre></section>
       </div>
     </main>
   </form>
@@ -196,6 +202,9 @@ main =
     document.body.addEventListener('htmx:beforeRequest', e => {
       if (!action(e)) return;
       if (action(e) === 'run') show('run');
+      // The checkboxes might change before the panes do again.
+      const chosen = [...document.querySelectorAll('#optimisations input:checked')].map(o => o.value);
+      for (const el of document.querySelectorAll('.with')) el.textContent = `(${chosen.join(', ') || 'nothing on'})`;
       sentAt = performance.now();
       set(compileEl, 'pending', action(e) === 'run' ? 'running…' : 'compiling…');
     });
