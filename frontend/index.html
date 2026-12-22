@@ -26,6 +26,8 @@
       <span class="hint">⌘/Ctrl+Shift+Enter</span>
     </header>
     <main>
+      <div class="editor">
+      <pre id="gutter" aria-hidden="true"></pre>
       <textarea id="source" name="source" spellcheck="false" autofocus
                 autocomplete="off" autocapitalize="off">
 import Collections.List (List(..), foldl, length)
@@ -47,6 +49,7 @@ main =
   let scores = insert 1 10 (insert 2 20 (insert 3 30 empty)) in
   sum xs + length xs + size scores + orZero (lookup 2 scores) + orZero (lookup 7 scores)
 </textarea>
+      </div>
       <div class="column">
         <section><h2>parsed</h2><pre id="output"></pre></section>
         <section><h2>anf</h2><pre id="compiled"></pre></section>
@@ -73,6 +76,57 @@ main =
       if (e.key !== 'Tab' || e.shiftKey) return;
       e.preventDefault();
       document.execCommand('insertText', false, '  '); // keeps native undo
+    });
+
+    // Line numbers, beside the source. An error in it gives its line and
+    // column ("In <main>: 3:8: ..."): its line is marked, and its position
+    // moves the cursor there. Columns count bytes.
+    const source = document.getElementById('source');
+    const gutter = document.getElementById('gutter');
+
+    const renumber = () => {
+      const lines = source.value.split('\n').length;
+      while (gutter.childElementCount < lines)
+        gutter.appendChild(document.createElement('span')).textContent = gutter.childElementCount;
+      while (gutter.childElementCount > lines)
+        gutter.lastElementChild.remove();
+    };
+    source.addEventListener('input', renumber);
+    source.addEventListener('scroll', () => { gutter.scrollTop = source.scrollTop; });
+    renumber();
+
+    const jump = (line, column) => {
+      const lines = source.value.split('\n');
+      const start = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
+      const bytes = new TextEncoder().encode(lines[line - 1] ?? '').slice(0, column - 1);
+      const at = start + new TextDecoder().decode(bytes).length;
+      const height = parseFloat(getComputedStyle(source).lineHeight);
+      source.focus();
+      source.setSelectionRange(at, at);
+      source.scrollTop = (line - 1) * height - source.clientHeight / 2;
+    };
+
+    const located = /^(In <main>: )(\d+):(\d+)/;
+    document.body.addEventListener('htmx:afterSettle', () => {
+      for (const n of gutter.querySelectorAll('.error')) n.classList.remove('error');
+      for (const pre of document.querySelectorAll('.column pre.error')) {
+        const pos = pre.querySelector('.pos');
+        const m = pos ? null : pre.textContent.match(located);
+        const [line, column] = pos ? [pos.dataset.line, pos.dataset.column] : m ? [m[2], m[3]] : [];
+        if (!line) continue;
+        if (m) {
+          const link = document.createElement('button');
+          link.type = 'button';
+          link.className = 'pos';
+          link.title = 'go to the source';
+          link.dataset.line = line;
+          link.dataset.column = column;
+          link.textContent = `${line}:${column}`;
+          link.addEventListener('click', () => jump(+line, +column));
+          pre.replaceChildren(m[1], link, pre.textContent.slice(m[0].length));
+        }
+        gutter.children[line - 1]?.classList.add('error');
+      }
     });
 
     // Status bar. Every htmx request ends in htmx:afterRequest; xhr.status 0
