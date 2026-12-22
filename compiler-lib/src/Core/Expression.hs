@@ -14,9 +14,11 @@ module Core.Expression ( Expr (..)
 
 import TypeSystem.Class (LitTypes (..), TypeOf (..))
 
+import           Codec.Serialise (Serialise)
 import           Data.Set    (Set)
 import qualified Data.Set as S
 import           Data.String (IsString)
+import           GHC.Generics (Generic)
 
 data Expr t s
     = Term !(Term t s)
@@ -26,7 +28,9 @@ data Expr t s
     | DataCon !t !s ![Expr t s]
     | Case !t !(Expr t s) ![(Pattern s, Expr t s)]
     | BinOp !t !Op !(Expr t s) !(Expr t s)
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Serialise t, Serialise s) => Serialise (Expr t s)
 
 instance TypeOf Expr where
     typeOf = \case
@@ -48,7 +52,9 @@ instance TypeOf Term where
 data Op = Plus | Minus | Times | Div
         | Equals | NotEquals | Lt | LtEq | Gt | GtEq
         | And | Or
-    deriving (Bounded, Enum, Eq, Ord, Show)
+    deriving (Bounded, Enum, Eq, Ord, Show, Generic)
+
+instance Serialise Op
 
 -- | The symbols that aren't functions: logic, as it might not evaluate its
 -- second operand, and arithmetic, as it's on both Ints and Words.
@@ -60,7 +66,9 @@ data Term t s
     | LitInt !Int
     | LitWord !Word
     | LitString !s
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Serialise t, Serialise s) => Serialise (Term t s)
 
 -- | A variable no definition can bind: the type checker stops at one, to say
 -- what's needed there.
@@ -73,7 +81,9 @@ data Pattern s
     | PVar !s
     | PDataCon !s ![Pattern s]
     | PWild
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance Serialise s => Serialise (Pattern s)
 
 patternVars :: Pattern s -> [s]
 patternVars = \case

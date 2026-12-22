@@ -1,6 +1,10 @@
-module TypeSystem.CheckProgram ( CheckedModule (..)
+module TypeSystem.CheckProgram ( Cache
+                               , Checked
+                               , CheckedModule (..)
                                , checkProgram
+                               , checkProgramWith
                                , inferProgram
+                               , uncached
                                ) where
 
 import Core.Expression        (Expr)
@@ -11,8 +15,10 @@ import TypeSystem.InferModule (inferModuleWith)
 import TypeSystem.Interface   (Interface, imported, interfaceOf)
 import TypeSystem.Types       (Type)
 
-import           Data.Bifunctor  (first)
-import           Data.ByteString (ByteString)
+import           Control.Monad.Trans.Except (ExceptT (..), runExceptT)
+import           Data.Bifunctor             (first)
+import           Data.ByteString            (ByteString)
+import           Data.Functor.Identity      (runIdentity)
 
 data CheckedModule =
     CheckedModule { cmName      :: !ModuleName
@@ -22,13 +28,31 @@ data CheckedModule =
                   , cmTyped     :: !(Module (Expr (Type ByteString) ByteString) ByteString)
                   } deriving Show
 
+-- | What checking a module gives.
+type Checked = (Interface, Module (Expr (Type ByteString) ByteString) ByteString)
+
+-- | Given a module, the interfaces it imports, and the result of checking it,
+-- which is only evaluated if it's needed, gives that result. It depends on
+-- nothing but the module and those interfaces.
+type Cache m = LoadedModule -> [Interface] -> Either ByteString Checked -> m (Either ByteString Checked)
+
+uncached :: Applicative m => Cache m
+uncached _ _ = pure
+
 checkProgram :: [LoadedModule] -> Either ByteString [CheckedModule]
-checkProgram = inImportOrder "checked" (\m -> (lmName m, lmImports m)) $
-    \(LoadedModule name imports exports md) named -> do
-        let deps = map snd named
-        typed <- first (unqualifyOwn name . renderLocated) (inferModuleWith (imported deps) md)
-        iface <- interfaceOf name exports deps typed
-        pure (iface, CheckedModule name imports deps iface typed)
+checkProgram = runIdentity . checkProgramWith uncached
+
+checkProgramWith :: Monad m => Cache m -> [LoadedModule] -> m (Either ByteString [CheckedModule])
+checkProgramWith cache = runExceptT . inImportOrder "checked" (\m -> (lmName m, lmImports m)) (\m named -> do
+    let deps = map snd named
+    (iface, typed) <- ExceptT (cache m deps (checkModule m deps))
+    pure (iface, CheckedModule (lmName m) (lmImports m) deps iface typed))
+
+checkModule :: LoadedModule -> [Interface] -> Either ByteString Checked
+checkModule (LoadedModule name _ exports md) deps = do
+    typed <- first (unqualifyOwn name . renderLocated) (inferModuleWith (imported deps) md)
+    iface <- interfaceOf name exports deps typed
+    pure (iface, typed)
 
 inferProgram :: [LoadedModule] -> Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString)
 inferProgram = fmap (foldMap cmTyped) . checkProgram

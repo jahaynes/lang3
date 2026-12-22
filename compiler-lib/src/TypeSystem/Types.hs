@@ -31,10 +31,12 @@ module TypeSystem.Types ( DataDefn (..)
 import Pretty.Common    (parensIf)
 import TypeSystem.Class (LitTypes (..))
 
+import           Codec.Serialise (Serialise)
 import           Data.List   (intercalate, intersperse)
 import           Data.Set    (Set)
 import qualified Data.Set as S
 import           Data.String (IsString)
+import           GHC.Generics (Generic)
 
 -- | Type application is curried: @Either a b@ is
 -- @TyApp (TyApp (TyCon "Either") a) b@, and 'TyCon' is always nullary.
@@ -55,14 +57,18 @@ data Type s = TyVar s
               -- ^ A type that has no slot for an effect, where one that has is
               -- needed: the f of f{e} a, at List a. Given an effect, which can
               -- only be {}, it's just the type (see 'tyApp').
-                deriving (Eq, Ord)
+                deriving (Eq, Ord, Generic)
+
+instance (Ord s, Serialise s) => Serialise (Type s)
 
 -- | What a call may do: named effects, and effect variables. A pure call
 -- has none. Type and effect variables share one namespace.
 data Effect s =
     Effect { effectNames :: !(Set s)
            , effectVars  :: !(Set s)
-           } deriving (Eq, Ord, Show)
+           } deriving (Eq, Ord, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (Effect s)
 
 instance Ord s => Semigroup (Effect s) where
     Effect ns vs <> Effect ns' vs' = Effect (ns <> ns') (vs <> vs')
@@ -216,23 +222,31 @@ splitTyCon = go []
 -- | A class constraint: a class, and the type it constrains.
 data Pred s =
     Pred !s !(Type s)
-        deriving (Eq, Ord, Show)
+        deriving (Eq, Ord, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (Pred s)
 
 data Polytype s =
     Forall [s] [Pred s] (Type s)
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (Polytype s)
 
 -- | A data type declaration: its name, its type parameters, and its
 -- constructors. Every constructor is quantified over exactly the declared
 -- parameters (see 'TypeSystem.InferModule.dataDefnToType').
 data DataDefn s =
     DataDefn !s ![s] ![DCon s]
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (DataDefn s)
 
 -- | A data constructor and its field types.
 data DCon s =
     DCon !s ![Type s]
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (DCon s)
 
 typeBool, typeInt, typeBytes, typeUnit, typeWord :: IsString s => Type s
 typeBool   = TyCon "Bool"

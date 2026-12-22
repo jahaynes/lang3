@@ -21,6 +21,7 @@ import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.Types            (Effect (..), Polytype (..), Pred (..), Type (..), layoutTypeAt,
                                     renderName, splitTyCon)
 
+import           Codec.Serialise (Serialise)
 import           Data.Containers.ListUtils (nubOrd)
 import           Data.Map.Strict           (Map)
 import qualified Data.Map.Strict as M
@@ -28,6 +29,7 @@ import           Data.Maybe                (listToMaybe)
 import qualified Data.Set as S
 import           Data.String               (IsString, fromString)
 import           Data.String.Interpolate   (iii)
+import           GHC.Generics (Generic)
 
 -- | A class's superclasses, its type variable, and its methods' types,
 -- which mention it.
@@ -35,7 +37,9 @@ data ClassInfo s =
     ClassInfo { ciSupers  :: ![s]
               , ciVar     :: !s
               , ciMethods :: !(Map s (Type s))
-              } deriving (Eq, Show)
+              } deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (ClassInfo s)
 
 -- | An instance's head's type variables, its context, and the function
 -- defining each method.
@@ -43,7 +47,9 @@ data InstanceInfo s =
     InstanceInfo { iiVars    :: ![s]
                  , iiContext :: ![Pred s]
                  , iiMethods :: !(Map s s)
-                 } deriving (Eq, Show)
+                 } deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (InstanceInfo s)
 
 -- | The classes, and the instances by class and head constructor.
 data ClassEnv s =

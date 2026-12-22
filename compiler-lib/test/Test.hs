@@ -15,6 +15,7 @@ import qualified Transform.HoistTest
 import qualified Transform.MonomorphiseProgramTest
 import qualified Transform.MonomorphiseTest
 import qualified Transform.NamesTest
+import qualified TypeSystem.CacheTest
 import qualified TypeSystem.CheckProgramTest
 import qualified TypeSystem.EffectsTest
 import qualified TypeSystem.InferTest
@@ -29,6 +30,7 @@ main = defaultMain $ testGroup "compiler-lib"
     , TypeSystem.InferTest.tests
     , TypeSystem.EffectsTest.tests
     , TypeSystem.CheckProgramTest.tests
+    , TypeSystem.CacheTest.tests
     , Transform.MonomorphiseTest.tests
     , Transform.MonomorphiseProgramTest.tests
     , Transform.EtaSaturateTest.tests

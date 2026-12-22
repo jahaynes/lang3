@@ -7,10 +7,12 @@ module TypeSystem.Slots ( Slots
 import TypeSystem.Common (Subst (..), substituteEffect, substituteRaw, varsInOrder)
 import TypeSystem.Types
 
+import           Codec.Serialise (Serialise)
 import           Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set        (Set)
 import qualified Data.Set as S
+import           GHC.Generics    (Generic)
 
 -- | What a data type keeps in the types it's given: in
 --
@@ -21,7 +23,9 @@ import qualified Data.Set as S
 data TypeSlots s =
     TypeSlots { tsParams :: ![s]
               , tsKept   :: !(Set (Type s, Effect s))
-              } deriving (Eq, Show)
+              } deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (TypeSlots s)
 
 type Slots s = Map s (TypeSlots s)
 

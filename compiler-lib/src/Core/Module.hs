@@ -35,7 +35,9 @@ import Core.Position    (Declared (..), Positions)
 import Transform.Names  (instanceFunName, isSymbolChar, startPoint)
 import TypeSystem.Types (DataDefn, Pred, Type, splitTyCon)
 
+import           Codec.Serialise (Serialise)
 import           Control.Monad           (foldM)
+import           Control.Monad.Trans.Except (ExceptT, throwE, withExceptT)
 import           Data.Bifunctor          (first)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
@@ -45,6 +47,7 @@ import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
+import           GHC.Generics (Generic)
 
 data Module a s =
     Module { getDataDefns :: ![DataDefn s]
@@ -60,7 +63,9 @@ data Module a s =
              -- ^ functions that are instructions, until they're renamed
            , getPositions :: !(Positions s)
              -- ^ where they're all declared
-           } deriving (Eq, Show)
+           } deriving (Eq, Show, Generic)
+
+instance (Serialise a, Ord s, Serialise s) => Serialise (Module a s)
 
 instance Ord s => Semigroup (Module a s) where
     Module dds fos tss fds cls ins ctx prs pos <> Module dds' fos' tss' fds' cls' ins' ctx' prs' pos' =
@@ -73,13 +78,17 @@ instance Ord s => Monoid (Module a s) where
 -- methods' types.
 data ClassDefn s =
     ClassDefn ![Pred s] !s !s ![(s, Type s)]
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (ClassDefn s)
 
 -- | An instance: its context, class and head. Its methods are top-level
 -- functions: each method's name, and the function defining it.
 data InstanceDefn s =
     InstanceDefn ![Pred s] !s !(Type s) ![(s, s)]
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (InstanceDefn s)
 
 -- | The type constructor an instance is for, if that's what it's for.
 instanceHead :: IsString s => Type s -> s
@@ -117,15 +126,21 @@ data Export s = ExportFun !s            -- ^ f
 
 data TypeSig s =
     TypeSig !s ![Pred s] !(Type s)
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Ord s, Serialise s) => Serialise (TypeSig s)
 
 data Fun a s =
     Fun !s !a
-        deriving (Eq, Show)
+        deriving (Eq, Show, Generic)
+
+instance (Serialise a, Serialise s) => Serialise (Fun a s)
 
 newtype ModuleName =
     ModuleName [ByteString]
-        deriving (Eq, Ord, Show)
+        deriving (Eq, Ord, Show, Generic)
+
+instance Serialise ModuleName
 
 renderModuleName :: ModuleName -> ByteString
 renderModuleName (ModuleName parts) = BS.intercalate "." parts
@@ -200,17 +215,18 @@ unqualifyOwn name = C8.concat . map unqualify . C8.groupBy (\a b -> isNameChar a
 
     isNameChar c = isAlphaNum c || isSymbolChar c || c `elem` ("_'.$" :: String)
 
-inImportOrder :: ByteString
+inImportOrder :: Monad m
+              => ByteString
               -> (a -> (ModuleName, [ModuleName]))
-              -> (a -> [(ModuleName, r)] -> Either ByteString (r, b))
+              -> (a -> [(ModuleName, r)] -> ExceptT ByteString m (r, b))
               -> [a]
-              -> Either ByteString [b]
+              -> ExceptT ByteString m [b]
 inImportOrder verb nameAndImports step = fmap (reverse . snd) . foldM go (M.empty, [])
     where
     go (done, acc) x = do
         let (name, imports) = nameAndImports x
-        deps   <- traverse (\imp -> maybe (Left (missing name imp)) (\r -> Right (imp, r)) (M.lookup imp done)) imports
-        (r, y) <- inModule name (step x deps)
+        deps   <- traverse (\imp -> maybe (throwE (missing name imp)) (\r -> pure (imp, r)) (M.lookup imp done)) imports
+        (r, y) <- withExceptT (aboutModule name) (step x deps)
         pure (M.insert name r done, y : acc)
 
     missing :: ModuleName -> ModuleName -> ByteString

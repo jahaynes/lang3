@@ -21,6 +21,7 @@ import TypeSystem.Kinds            (Kind, classKinds, typeKinds)
 import TypeSystem.Slots            (Slots, slotsOf)
 import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..), renderName)
 
+import           Codec.Serialise (Serialise)
 import           Data.ByteString         (ByteString)
 import           Data.Bifunctor          (first)
 import           Data.Foldable           (fold)
@@ -32,6 +33,7 @@ import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 import qualified Data.ByteString.Char8 as C8
 import           GHC.Fingerprint         (Fingerprint, fingerprintString)
+import           GHC.Generics (Generic)
 
 data Interface =
     Interface { ifaceTypes        :: !(Map ByteString Kind)
@@ -69,7 +71,9 @@ data Interface =
               , ifaceHash         :: !Fingerprint
                 -- ^ of all the above: an importer only needs re-checking
                 -- when the interfaces it imports change hash
-              } deriving (Eq, Show)
+              } deriving (Eq, Show, Generic)
+
+instance Serialise Interface
 
 -- | A generic instance's methods go in 'ifaceGenerics', as any of them
 -- may be needed wherever a method is used, and every instance's methods'

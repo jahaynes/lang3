@@ -9,16 +9,20 @@ module Core.Position ( Declared (..)
                      , unlocated
                      ) where
 
+import           Codec.Serialise (Serialise)
 import           Data.Bifunctor          (first)
 import           Data.ByteString         (ByteString)
 import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
 import           Data.String             (IsString (..))
 import           Data.String.Interpolate (i)
+import           GHC.Generics (Generic)
 
 -- | A line and column, each from 1. Columns count bytes.
 data Pos = Pos !Int !Int
-    deriving (Eq, Ord, Show)
+    deriving (Eq, Ord, Show, Generic)
+
+instance Serialise Pos
 
 -- | Something, such as an error, and where in its module's source it's from.
 data Located a = Located !(Maybe Pos) !a
@@ -51,7 +55,9 @@ data Declared s = Function !s
                 | Instance !s !s
                 | ImportNumber !Int  -- ^ from 0
                 | ExportList
-                    deriving (Eq, Ord, Show)
+                    deriving (Eq, Ord, Show, Generic)
+
+instance Serialise s => Serialise (Declared s)
 
 type Positions s = Map (Declared s) Pos
 

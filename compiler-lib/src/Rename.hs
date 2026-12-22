@@ -15,6 +15,7 @@ import Core.Primitive   (primitives)
 import Transform.Names  (isSymbolic)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), renderType)
 
+import           Codec.Serialise (Serialise)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
@@ -25,6 +26,7 @@ import qualified Data.Map.Strict as M
 import           Data.Set                (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate (i)
+import           GHC.Generics (Generic)
 
 -- | The names a module exports, and the module each is defined in: another
 -- one, if it's re-exported.
@@ -34,7 +36,9 @@ data Exports =
             , exTypes        :: !(Map ByteString (ModuleName, Set ByteString))
               -- ^ types with all their constructors, and classes with all their
               -- methods, whether or not those are exported
-            } deriving (Eq, Show)
+            } deriving (Eq, Show, Generic)
+
+instance Serialise Exports
 
 instance Semigroup Exports where
     Exports f c t <> Exports f' c' t' = Exports (f <> f') (c <> c') (t <> t')

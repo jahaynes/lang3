@@ -22,7 +22,7 @@ import Rename            (Exports, renameModule)
 import Paths_compiler_lib (getDataDir)
 
 import           Control.Monad              (filterM, foldM)
-import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
+import           Control.Monad.Trans.Except (ExceptT (..), except, runExcept, runExceptT, throwE)
 import           Data.Bifunctor             (first)
 import           Data.ByteString            (ByteString)
 import qualified Data.ByteString as BS
@@ -175,10 +175,10 @@ withPrelude self imports
     | otherwise      = unlocated (wholeModule preludeName) : imports
 
 renameAll :: [Parsed] -> Either ByteString [LoadedModule]
-renameAll = inImportOrder "renamed" (\p@(Parsed name _ _ _) -> (name, importsOf p)) $
-    \p@(Parsed name imports exportList md) importExports -> do
-        (ex, md') <- first renderLocated (renameModule name (zip imports (map snd importExports)) exportList md)
-        pure (ex, LoadedModule name (nub (importsOf p)) ex md')
+renameAll = runExcept . inImportOrder "renamed" (\p@(Parsed name _ _ _) -> (name, importsOf p))
+    (\p@(Parsed name imports exportList md) importExports -> do
+        (ex, md') <- except (first renderLocated (renameModule name (zip imports (map snd importExports)) exportList md))
+        pure (ex, LoadedModule name (nub (importsOf p)) ex md'))
 
 liftE :: Monad m => Either e a -> ExceptT e m a
 liftE = ExceptT . pure

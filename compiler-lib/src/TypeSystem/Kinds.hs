@@ -15,6 +15,7 @@ import TypeSystem.Effects (knownEffects)
 import TypeSystem.Types (DataDefn (..), DCon (..), Effect (..), Pred (..), Type (..), renderName, renderType,
                          typeBytes, typeInt, typeWord)
 
+import           Codec.Serialise (Serialise)
 import           Control.Monad                    (foldM, forM_, unless)
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (StateT, evalStateT, gets, mapStateT, modify)
@@ -25,13 +26,16 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.String                      (IsString, fromString)
 import           Data.String.Interpolate          (iii)
+import           GHC.Generics (Generic)
 
 -- | A type's kind is Star, or it takes a type of one kind to a type of
 -- another: Maybe is Star -> Star. Or it's an effect, which only a type's
 -- argument can be: in Parser e a = Parser (Slice ->e Result a), Parser is
 -- KEffect -> Star -> Star.
 data Kind = Star | KEffect | KArr !Kind !Kind
-    deriving (Eq, Ord, Show)
+    deriving (Eq, Ord, Show, Generic)
+
+instance Serialise Kind
 
 renderKind :: Kind -> String
 renderKind = \case

@@ -5,9 +5,10 @@ import CodeGen.Platform        (Platform (..), buildExecutable)
 import CodeGen.Platforms       (platforms, thisPlatform)
 import CodeGen.RegisterMachine (registerMachine)
 import CodeGen.Wasm            (buildWasm)
-import Loader                  (loadFile, sourceExtension)
+import Loader                  (LoadedModule, loadFile, sourceExtension)
 import Optimisation            (Optimisations, allOptimisations, optimisationFlag, optimisationFlags)
-import TypeSystem.CheckProgram (checkProgram)
+import TypeSystem.Cache        (openCache)
+import TypeSystem.CheckProgram (CheckedModule, checkProgramWith, uncached)
 
 import qualified Data.ByteString.Lazy as BL
 import           Data.ByteString         (ByteString)
@@ -24,6 +25,7 @@ data Opts =
          , asmOnly :: Bool
          , target  :: Maybe Backend
          , optimisations :: Optimisations
+         , caching :: Bool
          , files   :: [FilePath]
          , libs    :: [String]
          }
@@ -34,27 +36,34 @@ data Backend
     | Wasm
 
 main :: IO ()
-main = getArgs >>= parseArgs (Opts [] Nothing False (Native <$> thisPlatform) allOptimisations [] []) >>= \case
+main = getArgs >>= parseArgs (Opts [] Nothing False (Native <$> thisPlatform) allOptimisations True [] []) >>= \case
 
     Just (opts, path) | Just Wasm <- target opts -> do
         orDie "wasm" (if null (files opts) && null (libs opts) && not (asmOnly opts) then Right () else Left "takes only the .l3 file: foreign functions are given in JS, to main")
         mods <- orDie "load" =<< loadFile (roots opts) path
-        units <- orDie "codegen" (checkProgram mods >>= codegenUnits (optimisations opts))
+        checked <- check opts mods
+        units <- orDie "codegen" (checked >>= codegenUnits (optimisations opts))
         buildWasm (maybe (dropExtension path) id (output opts)) units >>= orDie "build"
 
     Just (opts, path) -> do
         platform <- orDie "target" (maybe (Left [i|none for this machine: give one of #{names} with --target|]) Right (nativeTarget opts))
         mods <- orDie "load" =<< loadFile (roots opts) path
-        prog <- orDie "codegen" (checkProgram mods >>= codegen (optimisations opts) >>= registerMachine (platformTarget platform))
+        checked <- check opts mods
+        prog <- orDie "codegen" (checked >>= codegen (optimisations opts) >>= registerMachine (platformTarget platform))
         let out = maybe (dropExtension path) id (output opts)
         if asmOnly opts
             then orDie "codegen" (platformAssembly platform prog) >>= BL.writeFile out
             else buildExecutable platform (files opts) (libs opts) out prog >>= orDie "build"
 
-    Nothing -> hPutStrLn stderr [i|usage: l3c [-I DIR]... [-o OUT] [-S] #{optimisationFlags} [--target #{names}] FILE.l3 [FILE.c|.s|.o|.a]... [-LDIR]... [-lLIB]...|] >> exitFailure
+    Nothing -> hPutStrLn stderr [i|usage: l3c [-I DIR]... [-o OUT] [-S] [--no-cache] #{optimisationFlags} [--target #{names}] FILE.l3 [FILE.c|.s|.o|.a]... [-LDIR]... [-lLIB]...|] >> exitFailure
 
     where
     names = intercalate "|" (map platformName platforms <> ["wasm"])
+
+    check :: Opts -> [LoadedModule] -> IO (Either ByteString [CheckedModule])
+    check opts mods = do
+        cache <- if caching opts then openCache else pure uncached
+        checkProgramWith cache mods
 
     nativeTarget opts = case target opts of
         Just (Native p) -> Just p
@@ -65,6 +74,7 @@ main = getArgs >>= parseArgs (Opts [] Nothing False (Native <$> thisPlatform) al
         "-I" : dir : rest -> parseArgs opts { roots = roots opts <> [dir] } rest
         "-o" : out : rest -> parseArgs opts { output = Just out } rest
         "-S" : rest       -> parseArgs opts { asmOnly = True } rest
+        "--no-cache" : rest -> parseArgs opts { caching = False } rest
         flag : rest | Just change <- optimisationFlag flag -> parseArgs opts { optimisations = change (optimisations opts) } rest
         "--target" : "wasm" : rest -> parseArgs opts { target = Just Wasm } rest
         "--target" : name : rest | Just p <- find ((== name) . platformName) platforms ->
