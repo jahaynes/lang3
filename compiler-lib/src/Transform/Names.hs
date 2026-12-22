@@ -72,7 +72,7 @@ lifted top n = top <> numbered "$" n
 
 -- | A variable of an inlined body.
 inlined :: IsString s => Int -> s
-inlined = numbered "inline$"
+inlined = numbered "inl$"
 
 anfTemp :: IsString s => Int -> s
 anfTemp = numbered "anf_"

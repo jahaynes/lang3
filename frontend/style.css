@@ -27,7 +27,7 @@ main {
 }
 .column {
   display: grid;
-  grid-template-rows: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
   min-height: 0; min-width: 0;
   border-left: 1px solid #333;
 }
@@ -72,7 +72,20 @@ textarea, .column pre {
    by grid, so size it explicitly; the dividers live on .column. */
 textarea { resize: none; width: 100%; height: 100%; min-width: 0; }
 .column pre { color: #9cdcfe; }
-.htmx-request .column pre { opacity: .5; }
+.column .size { text-transform: none; letter-spacing: 0; }
+/* Compiling is usually too quick to be worth dimming for. */
+.htmx-request .column pre { opacity: .5; transition: opacity .1s .3s; }
+
+/* Views: the last column, and in the optimised one, only what has an
+   optimised version beside it, unless the source doesn't parse. */
+#views { display: flex; margin-left: auto; }
+#views button { border-radius: 0; color: #999; }
+#views button:first-child { border-radius: 3px 0 0 3px; border-right: 0; }
+#views button:last-child { border-radius: 0 3px 3px 0; }
+#views button[aria-selected="true"] { background: #094771; color: #fff; }
+[data-view="run"] #view-optimised, [data-view="optimised"] #view-run,
+[data-view="optimised"] section:has(> #output:not(.error)) { display: none; }
+[data-view="optimised"] section:has(> #output:not(.error)) + section { border-top: 0; }
 
 /* Status bar */
 #status {

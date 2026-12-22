@@ -15,6 +15,7 @@ executable compiler-server
         base,
         codegen,
         compiler-lib,
+        containers,
         directory,
         bytestring,
         http-api-data,

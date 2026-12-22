@@ -1,6 +1,7 @@
 module Link ( link
             , linkBy
             , reachable
+            , reachableFrom
             , references
             ) where
 
@@ -41,7 +42,10 @@ linkBy name = fmap (reverse . snd) . foldM add (M.empty, []) . concat
 
 -- | The functions a program can use, starting from this one.
 reachable :: Ord s => s -> [NFun t s] -> [NFun t s]
-reachable root fs = filter ((`S.member` go S.empty [root]) . funName) fs
+reachable root = reachableFrom [root]
+
+reachableFrom :: Ord s => [s] -> [NFun t s] -> [NFun t s]
+reachableFrom roots fs = filter ((`S.member` go S.empty roots) . funName) fs
     where
     uses = M.fromList [ (funName f, references f) | f <- fs ]
 

@@ -7,15 +7,18 @@
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-view="run">
   <!-- Compile POSTs `source` to /compile; the HTML response replaces #output (parsed,
        pretty-printed) and, out of band, #compiled (ANF) and #codegen (generated
-       instructions), and resets #core, #anf and #machine.
+       instructions), #optimised and #optimised-codegen (the same, with inlining),
+       and resets #core, #anf and #machine.
        Run POSTs to /run, which does the same and also fills #core (core interpreter),
-       #anf (ANF interpreter) and #machine (abstract machine running the generated code).
+       #anf (ANF interpreter) and #machine (abstract machine running the generated code),
+       checking that the optimised program gives the same.
+       The tabs choose the last column: what running gives, or the optimised code.
        The X-Compile-Status (ok|error) and X-Run-Status (ok|disagree|error) response
        headers drive the status bar. -->
-  <form hx-target="#output" hx-swap="outerHTML" hx-indicator="main" onsubmit="return false">
+  <form hx-target="#output" hx-swap="outerHTML" hx-indicator="main" hx-sync="this:queue last" onsubmit="return false">
     <header>
       <strong>lang3</strong>
       <button type="button" hx-post="/compile" data-action="compile"
@@ -24,6 +27,10 @@
       <button type="button" hx-post="/run" data-action="run"
               hx-trigger="click, keydown[(metaKey||ctrlKey)&&shiftKey&&key=='Enter'] from:#source">Run</button>
       <span class="hint">⌘/Ctrl+Shift+Enter</span>
+      <div id="views" role="tablist" aria-label="last column">
+        <button type="button" role="tab" data-view="run" aria-controls="view-run">Results</button>
+        <button type="button" role="tab" data-view="optimised" aria-controls="view-optimised">Optimised</button>
+      </div>
     </header>
     <main>
       <div class="editor">
@@ -52,13 +59,17 @@ main =
       </div>
       <div class="column">
         <section><h2>parsed</h2><pre id="output"></pre></section>
-        <section><h2>anf</h2><pre id="compiled"></pre></section>
-        <section><h2>compiled</h2><pre id="codegen"></pre></section>
+        <section><h2>anf <span class="size"></span></h2><pre id="compiled"></pre></section>
+        <section><h2>compiled <span class="size"></span></h2><pre id="codegen"></pre></section>
       </div>
-      <div class="column">
+      <div class="column" id="view-run" role="tabpanel">
         <section><h2>interpreted</h2><pre id="core"></pre></section>
         <section><h2>anf-interpreted</h2><pre id="anf"></pre></section>
         <section><h2>abstract-machine</h2><pre id="machine"></pre></section>
+      </div>
+      <div class="column" id="view-optimised" role="tabpanel">
+        <section><h2>optimised anf <span class="size"></span></h2><pre id="optimised"></pre></section>
+        <section><h2>optimised compiled <span class="size"></span></h2><pre id="optimised-codegen"></pre></section>
       </div>
     </main>
   </form>
@@ -129,6 +140,46 @@ main =
       }
     });
 
+    // Views. The URL's hash is the one shown, so a reload keeps it.
+    const tabs = [...document.querySelectorAll('#views button')];
+    const show = view => {
+      document.body.dataset.view = view;
+      for (const tab of tabs) {
+        tab.setAttribute('aria-selected', tab.dataset.view === view);
+        tab.tabIndex = tab.dataset.view === view ? 0 : -1;
+      }
+      history.replaceState(null, '', view === 'run' ? location.pathname + location.search : `#${view}`);
+    };
+
+    for (const tab of tabs) {
+      tab.addEventListener('click', () => show(tab.dataset.view));
+      tab.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        const other = tabs[(tabs.indexOf(tab) + 1) % tabs.length];
+        other.focus();
+        other.click();
+      });
+    }
+    show(location.hash === '#optimised' ? 'optimised' : 'run');
+
+    // New panes replace the old ones, so keep them scrolled to the same place,
+    // and say how long each is.
+    let scrolled = [];
+    document.body.addEventListener('htmx:beforeSwap', () => {
+      scrolled = [...document.querySelectorAll('.column pre')].map(p => [p.id, p.scrollTop, p.scrollLeft]);
+    });
+    document.body.addEventListener('htmx:afterSwap', () => {
+      for (const [id, top, left] of scrolled) document.getElementById(id).scrollTo(left, top);
+    });
+    // Until it settles, a new pane has the old one's class.
+    document.body.addEventListener('htmx:afterSettle', () => {
+      for (const size of document.querySelectorAll('.column .size')) {
+        const pre = size.closest('section').querySelector('pre');
+        const lines = pre.textContent.split('\n').filter(l => l.trim()).length;
+        size.textContent = pre.matches('.error, .skipped') ? '' : `${lines} line${lines === 1 ? '' : 's'}`;
+      }
+    });
+
     // Status bar. Every htmx request ends in htmx:afterRequest; xhr.status 0
     // means it never got a response (refused, timed out, aborted).
     const compileEl = document.getElementById('compile-status');
@@ -144,6 +195,7 @@ main =
 
     document.body.addEventListener('htmx:beforeRequest', e => {
       if (!action(e)) return;
+      if (action(e) === 'run') show('run');
       sentAt = performance.now();
       set(compileEl, 'pending', action(e) === 'run' ? 'running…' : 'compiling…');
     });

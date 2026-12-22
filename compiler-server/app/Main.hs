@@ -7,14 +7,17 @@ import CodeGen.AbstractMachine.Pretty         (renderProgramWhere)
 import Interpret.Both                         (Both (..), runBoth)
 import Interpret.Common                       (renderValue)
 import Interpret.Eval                         (Eval, collect)
-import Core.Module                            (fromPrelude, inPrelude, renderModuleName)
+import Core.Module                            (fromPrelude, inPrelude, renderModuleName, startPoint)
+import Link                                   (reachable, reachableFrom)
 import Loader                                 (LoadedModule (..), loadSource)
 import Pipeline                               (Inlining (..))
 import Pretty.Class                           (prettyAnf, prettyModule)
 import Transform.Anf                          (NFun (..), NModule (..))
+import TypeSystem.Types                       (MType)
 
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.Set as S
 import           Data.Text                (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
@@ -72,36 +75,64 @@ server staticDir libDir = compileH libDir
 
 -- Errors are returned as 200 so htmx swaps them into the output panes.
 -- The response replaces #output (the pretty-printed parse) and, out of band,
--- #compiled (the ANF from Pipeline.compile) and #codegen (the generated
--- instructions), leaving out what comes from the prelude. The interpreter
--- panes are reset, since their results no longer match the source.
+-- #compiled (the ANF) and #codegen (the generated instructions), and the same
+-- once they're optimised, #optimised and #optimised-codegen, leaving out what
+-- comes from the prelude. The interpreter panes are reset, since their results
+-- no longer match the source.
 -- Imports in the source are resolved against libDir.
 compileH :: FilePath -> CompileReq -> Handler CompileResult
 compileH libDir (CompileReq src) = do
     loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
-    let (status, panes) = compilePanes (withBoth loaded)
+    let (status, panes) = compilePanes (compiledBoth loaded)
     pure . addHeader status $ panes <> notRun
   where
     notRun = foldMap (\p -> pane p Skipped "not run: press Run") ["core", "anf", "machine"]
 
-withBoth :: Either ByteString [LoadedModule] -> Either ByteString ([LoadedModule], Both)
-withBoth = fmap (\mods -> (mods, runBoth Inline mods))
+data Compiled =
+    Compiled { modules   :: [LoadedModule]
+             , plain     :: Both
+             , optimised :: Both
+             }
 
-compilePanes :: Either ByteString ([LoadedModule], Both) -> (Text, Text)
+compiledBoth :: Either ByteString [LoadedModule] -> Either ByteString Compiled
+compiledBoth = fmap (\mods -> Compiled mods (runBoth NoInline mods) (runBoth Inline mods))
+
+compilePanes :: Either ByteString Compiled -> (Text, Text)
 compilePanes = \case
     Left err -> ( "error"
                 , pane "output" Failed (decode err)
-               <> pane "compiled" Skipped "not run: parse failed"
-               <> pane "codegen" Skipped "not run: parse failed" )
-    Right (mods, both) ->
-        let parsed = pane "output" Succeeded (decode (prettyModules mods))
-        in case (bothCompiled both, bothCodegen both) of
-            (Left err, _) -> ("error", parsed <> pane "compiled" Failed (decode err)
-                                              <> pane "codegen" Skipped "not run: compile failed")
-            (Right nm, Left err) -> ("error", parsed <> pane "compiled" Succeeded (decode (prettyAnf (ownAnf nm)))
-                                                     <> pane "codegen" Failed (decode err))
-            (Right nm, Right prog) -> ("ok", parsed <> pane "compiled" Succeeded (decode (prettyAnf (ownAnf nm)))
-                                                    <> pane "codegen" Succeeded (T.pack (renderProgramWhere ownLabel prog)))
+               <> foldMap (\p -> pane p Skipped "not run: parse failed") ["compiled", "codegen", "optimised", "optimised-codegen"] )
+    Right c ->
+        let (ok, panes) = codePanes "compiled" "codegen" ownAnf (plain c)
+            (ok', panes')
+                | Left _ <- bothCompiled (plain c) = (False, foldMap (\p -> pane p Skipped "not run: compile failed") ["optimised", "optimised-codegen"])
+                | otherwise                        = codePanes "optimised" "optimised-codegen" (ownAnf . withoutInlined (plain c)) (optimised c)
+        in ( if ok && ok' then "ok" else "error"
+           , pane "output" Succeeded (decode (prettyModules (modules c))) <> panes <> panes' )
+
+-- | Whether it compiled, and the panes with these names for its ANF, or as much
+-- as this gives of it, and for its generated instructions.
+codePanes :: Text -> Text -> (Anf -> Anf) -> Both -> (Bool, Text)
+codePanes anfPane codePane shown both =
+    case (bothCompiled both, bothCodegen both) of
+        (Left err, _)          -> (False, pane anfPane Failed (decode err) <> pane codePane Skipped "not run: compile failed")
+        (Right nm, Left err)   -> (False, anf nm <> pane codePane Failed (decode err))
+        (Right nm, Right prog) -> (True, anf nm <> pane codePane Succeeded (T.pack (renderProgramWhere ownLabel prog)))
+    where
+    anf = pane anfPane Succeeded . decode . prettyAnf . shown
+
+type Anf = NModule (MType ByteString) ByteString
+
+-- | The optimised program without the functions that are no longer called,
+-- but with those that never were, so one can be looked at before it's used.
+withoutInlined :: Both -> Anf -> Anf
+withoutInlined before (NModule fs) = NModule (reachableFrom (startPoint : unused) fs)
+    where
+    unused = case bothCompiled before of
+        Left _              -> []
+        Right (NModule fs') -> S.toList (names fs' `S.difference` names (reachable startPoint fs'))
+
+    names gs = S.fromList [ n | NFun n _ _ _ _ <- gs ]
 
 prettyModules :: [LoadedModule] -> ByteString
 prettyModules mods = C8.intercalate "\n" [ [i|-- #{renderModuleName (lmName m)}\n#{prettyModule (lmModule m)}|]
@@ -119,28 +150,47 @@ ownLabel = \case
 runH :: FilePath -> CompileReq -> Handler RunResult
 runH libDir (CompileReq src) = do
     loaded <- liftIO $ loadSource [libDir] (TE.encodeUtf8 src)
-    let results         = withBoth loaded
+    let results         = compiledBoth loaded
         (status, panes) = compilePanes results
     (core, anf, machine) <- liftIO $ case results of
-        Left _   -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed", NotRun "not run: parse failed")
-        Right (_, both) -> do
-            core    <- either (pure . NotRun . ("not run: " <>) . decode) (interpret renderValue) (bothCore both)
-            anf     <- either (const (pure (NotRun "not run: compile failed"))) (interpret renderValue) (bothAnf both)
-            machine <- either (const (pure (NotRun "not run: codegen failed"))) (interpret show) (bothAbstractMachine both)
+        Left _  -> pure (NotRun "not run: parse failed", NotRun "not run: parse failed", NotRun "not run: parse failed")
+        Right c -> do
+            core    <- either (pure . NotRun . ("not run: " <>) . decode) (interpret renderValue) (bothCore (plain c))
+            anf     <- withOptimised c (either (const (pure (NotRun "not run: compile failed"))) (interpret renderValue) . bothAnf)
+            machine <- withOptimised c (either (const (pure (NotRun "not run: codegen failed"))) (interpret show) . bothAbstractMachine)
             pure (core, anf, machine)
     let runStatus = case (core, anf, machine) of
             (Ran a, Ran b, Ran c) | a == b && b == c -> "ok"
                                   | otherwise        -> "disagree"
+            (_, Differs _, _)                        -> "disagree"
+            (_, _, Differs _)                        -> "disagree"
             _                                        -> "error"
     pure . addHeader status . addHeader runStatus $
         panes <> runPane "core" core <> runPane "anf" anf <> runPane "machine" machine
 
 data Run = Ran Text | Crashed Text | NotRun Text
+         | Differs Text  -- ^ optimised, it gave something else
+    deriving Eq
+
+-- | Run the program as it is, and if that works, optimised too.
+withOptimised :: Compiled -> (Both -> IO Run) -> IO Run
+withOptimised c go = go (plain c) >>= \case
+    Ran v -> go (optimised c) >>= \result -> pure $ case result of
+        Ran v' | v' == v -> Ran v
+               | otherwise -> differs v v'
+        Crashed e -> differs v e
+        NotRun e  -> differs v e
+        Differs e -> differs v e
+    failed -> pure failed
+    where
+    differs :: Text -> Text -> Run
+    differs v v' = Differs [i|#{v}\n\noptimised, it gives something else:\n#{v'}|]
 
 runPane :: Text -> Run -> Text
 runPane ident = \case
     Ran v     -> pane ident Succeeded v
     Crashed e -> pane ident Failed e
+    Differs e -> pane ident Failed e
     NotRun r  -> pane ident Skipped r
 
 interpret :: (a -> String) -> Eval ByteString a -> IO Run
