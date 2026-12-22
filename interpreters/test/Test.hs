@@ -768,6 +768,45 @@ main = defaultMain $ testGroup "interpreters"
                 , "putLine (concat xs)"
                 , "length xs" ]) ["1a", "ac", "ad", "1b", "bc", "bd", "cdcd"] "4"
 
+        , testCase "a stream can stop early, and be infinite" $ do
+            let source body = C8.unlines (
+                    [ "import Collections.List"
+                    , "import Collections.Stream ((>>=)) qualified as S"
+                    , "say : (Bytes, Int) ->IO Int"
+                    , "say p x ="
+                    , "    putLine p"
+                    , "    x"
+                    , "sum : (((Int, Int) ->e S.Next Int, Int) ->e S.Next Int) ->e Int"
+                    , "sum s = S.fold (\\a x. a + x) 0 s"
+                    , "main : () ->IO Int"
+                    , "main () ="
+                    ] <> map ("    " <>) body)
+            -- Nothing is asked for past the last element taken, from any stage.
+            given [] (source
+                [ "S.iterate (\\x. x + 1) 1 |> S.map (\\x. say \"m\" x) |> S.filter (\\x. x /= 2) |> S.take 2 |> sum" ]) ["m", "m", "m"] "4"
+            given [] (source
+                [ "S.iterate (\\x. say \"f\" (x + 1)) 1 |> S.take 3 |> sum" ]) ["f", "f"] "6"
+            given [] (source
+                [ "let a = S.begin (Cons 1 (Cons 2 Nil)) |> S.take 0 |> S.end"
+                , "let b = S.begin (Cons 1 (Cons 2 Nil)) |> S.take 5 |> S.end"
+                , "length a * 10 + length b" ]) [] "2"
+            -- Each take counts what reaches it.
+            given [] (source
+                [ "S.iterate (\\x. x + 1) 1 |> S.take 10 |> S.filter (\\x. x / 2 * 2 == x) |> S.take 3 |> sum" ]) [] "12"
+            given [] (source
+                [ "S.iterate (\\x. x + 1) 1 |> S.take 3 |> S.take 10 |> sum" ]) [] "6"
+            -- A stop inside a join stops the join, and the streams after it.
+            given [] (source
+                [ "S.iterate (\\x. x + 1) 1 S.<> (S.begin (Cons 10 Nil) |> S.map (\\x. say \"never\" x)) |> S.take 2 |> sum" ]) [] "3"
+            given [] (source
+                [ "(S.iterate (\\x. x + 1) 1 |> S.take 2) S.<> S.begin (Cons 10 (Cons 20 Nil)) |> S.take 3 |> sum" ]) [] "13"
+            given [] (source
+                [ "S.iterate (\\x. x + 1) 1 >>= (\\x. S.begin (Cons x (Cons x Nil))) |> S.take 3 |> sum" ]) [] "4"
+            given [] (source
+                [ "S.begin (Cons 1 (Cons 2 Nil)) >>= (\\x. S.iterate (\\y. y + 1) x |> S.take 2) |> sum" ]) [] "8"
+            given [] (source
+                [ "S.iterate (\\x. x + 1) 1 |> S.map (\\x. S.iterate (\\y. say \"g\" y) x) |> S.concat |> S.take 3 |> sum" ]) ["g", "g"] "3"
+
         , testCase "map and iter at any Functor and Iterable" $
             given ["x"] (C8.unlines
                 [ "import Collections.List"

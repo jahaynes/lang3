@@ -392,10 +392,7 @@ simplifyLet env bs body
     | any (`S.member` foldMap (\(_, _, e) -> freeVars e) bs) names =
         if all (\(_, _, e) -> isLam e) bs && not (any (`S.member` freeVars body) names)
             then simplify env body
-            else do
-                bs'   <- traverse (\(t, n, e) -> (,,) t n <$> simplify env e) bs
-                body' <- simplify env body
-                splitFields env bs' body'
+            else Let <$> traverse (\(t, n, e) -> (,,) t n <$> simplify env e) bs <*> simplify env body
 
     | otherwise = case bs of
         []            -> simplify env body
@@ -429,82 +426,6 @@ simplifyLet env bs body
 
 know :: Ord s => s -> Known s -> Env s -> Env s
 know v k env = env { envKnown = M.insert v k (envKnown env) }
-
--- | A loop that's always called with a constructor in some position, both
--- from outside and by itself, takes that constructor's fields there instead,
--- and builds it inside, where it can usually be matched on without being
--- built at all:
---
---     let go c x = case c of Counted k r -> ... go (Counted (k - 1) r') x' ...
---     in go (Counted n r0) x0
---   ~>
---     let go k r x = let c = Counted k r in case c of ...  ... go (k - 1) r' x' ...
---     in go n r0 x0
---
--- An argument's fields are evaluated where they were, in the same order. A
--- variable bound to a constructor counts too, if its fields are atoms, which
--- can be used in its place.
-splitFields :: (IsString s, Ord s) => Env s -> [(MType s, s, E s)] -> E s -> M s (E s)
-splitFields env bs body = case bs of
-    [(_, go, Lam (MTyArr ts r) ps lbody)]
-        | Just calls <- (<>) <$> callsTo go lbody <*> callsTo go body
-        , not (null calls)
-        , let cons = [ sameCon p (map (!! k) calls) | (k, p) <- zip [0 ..] ps ]
-        , any isJust' cons -> do
-            fields <- traverse (traverse (\(_, tys) -> traverse (\ty -> (,) ty <$> fresh) tys)) cons
-            let ts'    = concat [ maybe [t] (map fst) fs | (t, fs) <- zip ts fields ]
-                ps'    = concat [ maybe [p] (map snd) fs | (p, fs) <- zip ps fields ]
-                goType = MTyArr ts' r
-                goVar  = Term (Var goType go)
-                rebuilt = [ [(t, p, DataCon t c [ Term (Var ty f) | (ty, f) <- fs ])]
-                          | (t, p, Just (c, _), Just fs) <- zip4' ts ps cons fields ]
-                expand xs = concat [ case (c, x) of
-                                         (Nothing, _) -> [x]
-                                         (Just _, Term (Var _ v)) | v == p, Just fs' <- fs -> [ Term (Var ty f) | (ty, f) <- fs' ]
-                                         (Just _, _) -> conFields x
-                                   | (x, c, p, fs) <- zip4' xs cons ps fields ]
-                redirect = rewrite $ \case
-                    App t (Term (Var _ g)) xs | g == go -> Just (App t goVar (expand (map redirect xs)))
-                    _                                   -> Nothing
-                loop = Lam goType ps' (lets rebuilt (redirect lbody))
-            pure (Let [(goType, go, loop)] (redirect body))
-    _ -> pure (Let bs body)
-    where
-    -- Constructors bound by a let, anywhere: names are unique.
-    bound = M.fromList [ (v, (c, xs)) | Let [(_, v, DataCon _ c xs)] _ <- universe (Let bs body), all isAtom xs ]
-         <> M.fromList [ (v, (c, xs)) | (v, KnownCon c mxs) <- M.toList (envKnown env)
-                                      , Just xs <- [sequence mxs], all isAtom xs, all typed xs ]
-
-    typed x = typeOf x /= MTyCon "?"
-
-    con = \case
-        DataCon _ c xs@(_ : _) -> Just (c, xs)
-        Term (Var _ v)         -> M.lookup v bound
-        _                      -> Nothing
-
-    conFields x = maybe [x] snd (con x)
-
-    -- The constructor every call passes, and its fields' types. The loop can
-    -- also pass on what it was given there, which is the same constructor.
-    sameCon p args = case traverse con [ a | a <- args, not (isVar p a) ] of
-        Just ((c, xs) : rest) | all ((== c) . fst) rest, all ((== length xs) . length . snd) rest
-                              , all typed xs -> Just (c, map typeOf xs)
-        _ -> Nothing
-
-    isVar p = \case
-        Term (Var _ v) -> v == p
-        _              -> False
-
-    isJust' = \case
-        Just _  -> True
-        Nothing -> False
-
-    zip4' (a : as) (b : bs') (c : cs) (d : ds) = (a, b, c, d) : zip4' as bs' cs ds
-    zip4' _ _ _ _ = []
-
--- | An expression and every expression in it.
-universe :: Expr t s -> [Expr t s]
-universe e = e : concatMap universe (children e)
 
 -- | Replace a variable, used once, by what it's bound to, if that's the first
 -- thing its scope evaluates. It isn't put in a constructor that's bound or

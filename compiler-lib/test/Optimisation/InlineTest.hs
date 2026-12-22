@@ -64,6 +64,24 @@ tests = testGroup "Inline"
         fs <- program inlined (chain <> "main = f40 1")
         assertBool "too big" (length (concatMap complex fs) < 5000)
 
+    , testCase "a stream's loop builds nothing as it goes round, and calls nothing it's given" $
+        mapM_ (\body -> do
+                  fs <- program inlined (C8.unlines
+                      [ "import Collections.List"
+                      , "import Collections.Stream qualified as S"
+                      , "f : List Int -> Int"
+                      , "f xs = " <> body
+                      , "main = f (Cons 1 (Cons 2 Nil))" ])
+                  let names = S.fromList [ n | NFun n _ _ _ _ <- fs ]
+                      loops = [ f | f <- fs, not (null (turns f)) ]
+                  assertBool ("no loop in " <> C8.unpack body) (not (null loops))
+                  [ (body, c) | f <- loops, path <- turns f, c <- path ] @?= []
+                  [ g | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= [])
+            -- Only compiled. take still builds its count on each turn.
+            [ "S.begin xs |> S.map (\\x. x + 1) |> S.filter (\\x. x / 2 * 2 == x) |> S.map (\\x. x * 2) |> S.fold (\\a x. a + x) 0"
+            , "S.iterate (\\x. x + 1) 1 |> S.map (\\x. x * 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.fold (\\a x. a + x) 0"
+            ]
+
     , testCase "a module's code doesn't depend on what imports it" $ do
         one <- library "import Lib\nmain = twice inc 1"
         two <- library "import Lib\nother f x = twice f (inc x)\nmain = other (\\y. y * four) 2 + inc 1"
@@ -115,7 +133,10 @@ library src = do
         Right ms -> pure (concat [ fs | (m, NModule fs) <- ms, m == lib ])
 
 complex :: NFun t s -> [CExpr t s]
-complex (NFun _ _ _ _ body) = go body
+complex (NFun _ _ _ _ body) = complexIn body
+
+complexIn :: NExpr t s -> [CExpr t s]
+complexIn = go
     where
     go = \case
         AExpr _      -> []
@@ -127,6 +148,32 @@ complex (NFun _ _ _ _ body) = go body
     inside c = c : case c of
         CCase _ _ alts -> concatMap (go . snd) alts
         _              -> []
+
+-- | For each way through a function that ends by calling it again, the
+-- constructors and closures it builds on the way. What an expression bound by
+-- a let builds counts for every way through what follows, which can only
+-- count too much.
+turns :: Eq s => NFun t s -> [[CExpr t s]]
+turns (NFun self _ _ _ body) = go body
+    where
+    go = \case
+        AExpr _      -> []
+        NTerminate _ -> []
+        CExpr c      -> inside c
+        NLet _ _ e b -> go e <> map (built e <>) (go b)
+        NLetRec bs b -> concat [ go e | (_, _, e) <- bs ] <> go b
+
+    inside = \case
+        CApp _ (ATerm (Var _ g)) _ | g == self -> [[]]
+        CCase _ _ alts                        -> concatMap (go . snd) alts
+        _                                     -> []
+
+    built e = [ c | c <- complexIn e, allocates c ]
+
+    allocates = \case
+        CDataCon {} -> True
+        CMkClo {}   -> True
+        _           -> False
 
 atoms :: NFun t s -> [Atom t s]
 atoms f@(NFun _ _ _ _ body) = results body <> concatMap operands (complex f)
