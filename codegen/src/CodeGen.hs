@@ -9,7 +9,7 @@ import CodeGen.AbstractMachine.Link           (LinkedProgram, link)
 import CodeGen.PortableHostInterface          (hostFunction)
 import Core.Module                            (Module (..), TypeSig (..), startPoint)
 import Link                                   (reachable, references)
-import Pipeline                               (compileModules)
+import Pipeline                               (Inlining, compileModules)
 import Transform.Anf                          (NFun (..), NModule (..))
 import TypeSystem.CheckProgram                (CheckedModule (..))
 
@@ -17,16 +17,16 @@ import           Data.ByteString (ByteString)
 import           Data.Map.Strict (Map)
 import qualified Data.Set as S
 
-codegenChecked :: [CheckedModule] -> Either ByteString LinkedProgram
-codegenChecked checked = codegen checked >>= link
+codegenChecked :: Inlining -> [CheckedModule] -> Either ByteString LinkedProgram
+codegenChecked inlining checked = codegen inlining checked >>= link
 
-codegen :: [CheckedModule] -> Either ByteString (Program Label)
-codegen checked = codegenUnits checked >>= uncurry mergeUnits
+codegen :: Inlining -> [CheckedModule] -> Either ByteString (Program Label)
+codegen inlining checked = codegenUnits inlining checked >>= uncurry mergeUnits
 
 -- | Only what the program can reach, so a host has to implement no more.
-codegenUnits :: [CheckedModule] -> Either ByteString (Map Label (Function Label), [Unit Label])
-codegenUnits checked = do
-    ms <- compileModules checked
+codegenUnits :: Inlining -> [CheckedModule] -> Either ByteString (Map Label (Function Label), [Unit Label])
+codegenUnits inlining checked = do
+    ms <- compileModules inlining checked
     let needed = reachable startPoint (concat [ fs | (_, NModule fs) <- ms ])
         names  = S.fromList [ n | NFun n _ _ _ _ <- needed ]
         used   = foldMap references needed

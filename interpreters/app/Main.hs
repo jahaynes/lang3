@@ -4,6 +4,7 @@ import Interpret.Both            (Both (..), runBoth)
 import Interpret.Common          (Value (..), renderValue)
 import Interpret.Eval            (Eval (..), collect)
 import Loader                    (loadFile)
+import Pipeline                  (Inlining (..))
 
 import           Control.Monad           (when)
 import           Data.ByteString         (ByteString)
@@ -16,12 +17,12 @@ import           System.Exit             (ExitCode (..), exitFailure, exitWith)
 import           System.IO               (hPutStrLn, stderr)
 
 main :: IO ()
-main = getArgs >>= parseArgs [] >>= \case
+main = getArgs >>= parseArgs Inline [] >>= \case
 
-    Just (roots, path) -> do
+    Just (inlining, roots, path) -> do
         mods <- orDie "load" =<< loadFile roots path
         input <- map BL.toStrict . BLC.lines <$> BLC.getContents
-        let both = runBoth mods
+        let both = runBoth inlining mods
         (output, core) <- collect input <$> orDie "type" (bothCore both)
         let (anfOutput, anf)         = collect input (either Failed id (bothAnf both))
             (machineOutput, machine) = collect input (either Failed id (bothAbstractMachine both))
@@ -40,13 +41,15 @@ main = getArgs >>= parseArgs [] >>= \case
             _ | fmap renderValue core == fmap renderValue anf -> exitFailure
               | otherwise -> hPutStrLn stderr "interpreters disagree" >> exitFailure
 
-    Nothing -> hPutStrLn stderr "usage: interpret [-I DIR]... FILE" >> exitFailure
+    Nothing -> hPutStrLn stderr "usage: interpret [--inline|--no-inline] [-I DIR]... FILE" >> exitFailure
 
     where
-    parseArgs :: [FilePath] -> [String] -> IO (Maybe ([FilePath], FilePath))
-    parseArgs roots = \case
-        "-I" : dir : rest -> parseArgs (roots <> [dir]) rest
-        [path]            -> pure (Just (roots, path))
+    parseArgs :: Inlining -> [FilePath] -> [String] -> IO (Maybe (Inlining, [FilePath], FilePath))
+    parseArgs inlining roots = \case
+        "--inline" : rest    -> parseArgs Inline roots rest
+        "--no-inline" : rest -> parseArgs NoInline roots rest
+        "-I" : dir : rest -> parseArgs inlining (roots <> [dir]) rest
+        [path]            -> pure (Just (inlining, roots, path))
         _                 -> pure Nothing
 
     -- As a compiled program's, one past what an exit status holds is 255.

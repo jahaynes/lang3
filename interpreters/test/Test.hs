@@ -11,11 +11,12 @@ import Interpret.Eval                 (Eval, collect)
 import Interpret.Host                 (implementations)
 import Core.Module                    (Module (..), ModuleName (..), TypeSig (..))
 import Loader                         (LoadedModule (..), fromDisk, libraryDir, loadPrelude, loadSource, loadWith)
-import Pipeline                       (compile, compileProgram)
+import Pipeline                       (Inlining (..), compile, compileProgram)
 import Transform.Monomorphise.Module  (monomorphise)
 import TypeSystem.CheckProgram        (inferProgram)
 import TypeSystem.InferModule         (inferModule)
 
+import           Control.Monad           (forM_)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import qualified Data.Map.Lazy as M
@@ -1088,7 +1089,11 @@ runsModuleTo mods = runsModulePrinting mods [] []
 
 -- | Given these lines, every interpreter outputs these, and gives this result.
 runsModulePrinting :: [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Assertion
-runsModulePrinting mods input output expected = do
+runsModulePrinting mods input output expected =
+    mapM_ (runsInlining mods input output expected) [NoInline, Inline]
+
+runsInlining :: [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Inlining -> Assertion
+runsInlining mods input output expected inlining = do
     check "core"               (bothCore both)
     check "anf"                (bothAnf both)
     machine "machine"                 (bothAbstractMachine both)
@@ -1097,10 +1102,10 @@ runsModulePrinting mods input output expected = do
     machine "register machine, 3 regs" (bothRegisterMachine both (smallTarget 3))
     machine "register machine, 1 host arg reg" (bothRegisterMachine both (smallTarget 3) { targetHostArgs = take 1 (targetHostArgs (smallTarget 3)) })
     check "core, whole program" (inferModule md >>= monomorphise >>= pure . runCore)
-    check "anf, whole program"  (runAnf (getForeigns md) <$> compile md)
+    check "anf, whole program"  (runAnf (getForeigns md) <$> compile inlining md)
     where
     md   = foldMap lmModule mods
-    both = runBoth mods
+    both = runBoth inlining mods
 
     machine :: String -> Either ByteString (Eval ByteString Int) -> Assertion
     machine = gives show
@@ -1110,10 +1115,10 @@ runsModulePrinting mods input output expected = do
 
     gives :: (a -> String) -> String -> Either ByteString (Eval ByteString a) -> Assertion
     gives render stage = \case
-        Left err  -> assertFailure [i|#{stage}: #{err}|]
+        Left err  -> assertFailure [i|#{stage}, #{show inlining}: #{err}|]
         Right run -> case collect input run of
-            (_, Left err)       -> assertFailure [i|#{stage}: #{err}|]
-            (printed, Right v)  -> (stage, printed, render v) @?= (stage, output, expected)
+            (_, Left err)       -> assertFailure [i|#{stage}, #{show inlining}: #{err}|]
+            (printed, Right v)  -> (inlining, stage, printed, render v) @?= (inlining, stage, output, expected)
 
 host :: M.Map ByteString ([Value ByteString] -> Eval ByteString (Value ByteString))
 host = implementations
@@ -1125,8 +1130,8 @@ failsWith :: ByteString -> ByteString -> Assertion
 failsWith expected src =
     loadSource [] src >>= \case
         Left err   -> assertFailure [i|load error: #{err}|]
-        Right mods -> do
-            let both = runBoth mods
+        Right mods -> forM_ [NoInline, Inline] $ \inlining -> do
+            let both = runBoth inlining mods
             fails (bothCore both)
             fails (bothAnf both)
             fails (bothAbstractMachine both)
@@ -1149,7 +1154,7 @@ rejectedLoaded = \case
             case inferProgram mods of
                 Left _  -> pure ()
                 Right _ -> assertFailure "inference: accepted"
-            case compileProgram mods of
+            case compileProgram Inline mods of
                 Left _  -> pure ()
                 Right _ -> assertFailure "compile: accepted"
             case inferModule (foldMap lmModule mods) of

@@ -1,0 +1,140 @@
+module Transform.InlineTest ( tests ) where
+
+import Core.Expression        (Op (..), Term (..))
+import Core.Module            (ModuleName (..), startPoint)
+import Link                   (reachable)
+import Loader                 (fromDisk, libraryDir, loadWith)
+import Pipeline               (Inlining (..), compileModules, compileProgram)
+import Transform.Anf          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
+import TypeSystem.CheckProgram (checkProgram)
+import TypeSystem.Types       (MType)
+
+import           Data.ByteString       (ByteString)
+import qualified Data.ByteString.Char8 as C8
+import qualified Data.Set as S
+
+import Test.Tasty       (TestTree, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+
+type Fn = NFun (MType ByteString) ByteString
+
+-- What a program does is the same with and without inlining: the
+-- interpreters' tests, and codegen's, run every program both ways.
+tests :: TestTree
+tests = testGroup "Inline"
+
+    [ testCase "a small function's call is replaced" $
+        mainIs "double x = x * 2\nf x = double (double x)\nmain = f (f 1)" (AExpr (int 16))
+
+    , testCase "without inlining, it isn't" $ do
+        fs <- program NoInline "double x = x * 2\nmain = double 2"
+        [ n | NFun n _ _ _ _ <- fs ] @?= ["Main.double", "Main.main", startPoint]
+
+    , testCase "matching on compare's result is only comparisons" $ do
+        fs <- program Inline (C8.unlines
+            [ "f : (Int, Int) -> Int", "f a b = case compare a b of", "    LT -> f a (b - 1)", "    EQ -> 0", "    GT -> f (a - 1) b", "main = f 1 2" ])
+        [ c | f <- fs, CBinOp _ op _ _ <- complex f, let c = op, op /= Minus ] @?= [LtEq, LtEq]
+        [ c | f <- fs, ACon _ c <- atoms f, c `elem` ["LT", "EQ", "GT"] ] @?= []
+
+    , testCase "a recursive function given a lambda is a loop that calls nothing else" $ do
+        fs <- program Inline (list <> "main = sum (map (\\x. x + 1) (Cons 1 Nil))")
+        [ () | f <- fs, CMkClo {} <- complex f ] @?= []
+        let names = S.fromList [ n | NFun n _ _ _ _ <- fs ]
+        [ g | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= []
+        [ n | n <- S.toList names, "Main.map" `C8.isPrefixOf` n ] @?= []
+
+    , testCase "an argument that's not used is evaluated, if it could fail" $ do
+        fs <- program Inline "first : (Int, Int) -> Int\nfirst a b = a\nf : Int -> Int\nf n = if n == 0 then 0 else first (f (n - 1)) (n * n)\nmain = f 3"
+        length [ () | f <- fs, CBinOp _ Times _ _ <- complex f ] @?= 1
+
+    , testCase "an error isn't folded away" $
+        mapM_ (\e -> do
+                  fs <- program Inline ("main = " <> e)
+                  length (concatMap (\f -> [ () | CBinOp {} <- complex f ]) fs) @?= 1)
+            ["9223372036854775807 + 1", "1 / 0", "(-9223372036854775808) / (-1)"]
+
+    , testCase "a top-level value is still one" $ do
+        fs <- program Inline (list <> "xs = map (\\x. x + 1) (Cons 1 Nil)\nmain = sum xs + sum xs")
+        [ length ps | NFun "Main.xs" _ _ ps _ <- fs ] @?= [0]
+
+    , testCase "a chain of calls doesn't grow without limit" $ do
+        let f n = "f" <> C8.pack (show (n :: Int)) <> " x = "
+            chain = f 0 <> "x / 3 + x * x\n" <> C8.concat [ f n <> "f" <> p <> " (x + 1) + f" <> p <> " (x - 1)\n" | n <- [1 .. 40 :: Int], let p = C8.pack (show (n - 1)) ]
+        fs <- program Inline (chain <> "main = f40 1")
+        assertBool "too big" (length (concatMap complex fs) < 5000)
+
+    , testCase "a module's code doesn't depend on what imports it" $ do
+        one <- library "import Lib\nmain = twice inc 1"
+        two <- library "import Lib\nother f x = twice f (inc x)\nmain = other (\\y. y * four) 2 + inc 1"
+        one @?= two
+    ]
+    where
+    int = ATerm . LitInt
+
+    calls names = \case
+        ATerm (Var _ g) -> g `S.member` names
+        _               -> False
+
+list :: ByteString
+list = C8.unlines
+    [ "List a = Nil | Cons a (List a)"
+    , "map : (a -> b, List a) -> List b"
+    , "map f xs = case xs of"
+    , "    Nil -> Nil"
+    , "    Cons y ys -> Cons (f y) (map f ys)"
+    , "sum xs = case xs of"
+    , "    Nil -> 0"
+    , "    Cons y ys -> y + sum ys"
+    ]
+
+mainIs :: ByteString -> NExpr (MType ByteString) ByteString -> Assertion
+mainIs src expected = do
+    fs <- program Inline src
+    [ e | NFun "Main.main" _ _ _ e <- fs ] @?= [expected]
+
+program :: Inlining -> ByteString -> IO [Fn]
+program inlining src = do
+    lib <- libraryDir
+    loadWith (fromDisk [lib]) src >>= \loaded -> case loaded >>= compileProgram inlining of
+        Left err           -> assertFailure (C8.unpack err)
+        Right (NModule fs) -> pure (reachable startPoint fs)
+
+-- | The code of a module Lib, which this program imports.
+library :: ByteString -> IO [Fn]
+library src = do
+    dir <- libraryDir
+    let lib = ModuleName ["Lib"]
+        fetch name | name == lib = pure (Right "export (twice, inc, four)\ntwice : (a -> a, a) -> a\ntwice f x = f (f x)\ninc x = x + 1\nfour = twice inc 2\n")
+                   | otherwise   = fromDisk [dir] name
+    loadWith fetch src >>= \loaded -> case loaded >>= checkProgram >>= compileModules Inline of
+        Left err -> assertFailure (C8.unpack err)
+        Right ms -> pure (concat [ fs | (m, NModule fs) <- ms, m == lib ])
+
+complex :: NFun t s -> [CExpr t s]
+complex (NFun _ _ _ _ body) = go body
+    where
+    go = \case
+        AExpr _      -> []
+        CExpr c      -> inside c
+        NLet _ _ e b -> go e <> go b
+        NLetRec bs b -> concat [ go e | (_, _, e) <- bs ] <> go b
+        NTerminate _ -> []
+
+    inside c = c : case c of
+        CCase _ _ alts -> concatMap (go . snd) alts
+        _              -> []
+
+atoms :: NFun t s -> [Atom t s]
+atoms f@(NFun _ _ _ _ body) = results body <> concatMap operands (complex f)
+    where
+    results = \case
+        AExpr a      -> [a]
+        NLet _ _ e b -> results e <> results b
+        NLetRec _ b  -> results b
+        _            -> []
+
+    operands = \case
+        CApp _ g xs    -> g : xs
+        CBinOp _ _ a b -> [a, b]
+        CCase _ s alts -> s : concatMap (results . snd) alts
+        _              -> []

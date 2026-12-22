@@ -5,6 +5,7 @@ import CodeGen.AbstractMachine.InstructionSet (Block (..), Function (..), Instr 
 import Core.Expression                        (Op (..))
 import Core.Module                            (ModuleName (..), mainModuleName)
 import Loader                                 (fromDisk, libraryDir, loadSource, loadWith)
+import Pipeline                               (Inlining (..))
 import TypeSystem.CheckProgram                (checkProgram)
 
 import           Data.ByteString         (ByteString)
@@ -80,9 +81,9 @@ tests = testGroup "Compile"
 
     functionsOf m us = M.unions [ unitFunctions u | u <- us, unitModule u == m ]
 
-    withUnits k = twoModules >>= either (assertFailure . C8.unpack) (k . snd) . (>>= codegenUnits)
+    withUnits k = twoModules >>= either (assertFailure . C8.unpack) (k . snd) . (>>= codegenUnits NoInline)
 
-    withProgram k = twoModules >>= either (assertFailure . C8.unpack) k . (>>= codegen)
+    withProgram k = twoModules >>= either (assertFailure . C8.unpack) k . (>>= codegen NoInline)
 
     twoModules = do
         dir <- libraryDir
@@ -106,6 +107,6 @@ traps name src expected =
 
 function :: ByteString -> ByteString -> IO (Function Label)
 function name src =
-    fmap (>>= checkProgram) (loadSource [] src) >>= \checked -> case checked >>= codegen of
+    fmap (>>= checkProgram) (loadSource [] src) >>= \checked -> case checked >>= codegen NoInline of
         Left err   -> assertFailure (C8.unpack err)
         Right prog -> maybe (assertFailure ("no function " <> C8.unpack name)) pure (M.lookup (Fun name) (programFunctions prog))

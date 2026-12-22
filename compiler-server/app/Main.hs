@@ -9,6 +9,7 @@ import Interpret.Common                       (renderValue)
 import Interpret.Eval                         (Eval, collect)
 import Core.Module                            (fromPrelude, inPrelude, renderModuleName)
 import Loader                                 (LoadedModule (..), loadSource)
+import Pipeline                               (Inlining (..))
 import Pretty.Class                           (prettyAnf, prettyModule)
 import Transform.Anf                          (NFun (..), NModule (..))
 
@@ -84,7 +85,7 @@ compileH libDir (CompileReq src) = do
     notRun = foldMap (\p -> pane p Skipped "not run: press Run") ["core", "anf", "machine"]
 
 withBoth :: Either ByteString [LoadedModule] -> Either ByteString ([LoadedModule], Both)
-withBoth = fmap (\mods -> (mods, runBoth mods))
+withBoth = fmap (\mods -> (mods, runBoth Inline mods))
 
 compilePanes :: Either ByteString ([LoadedModule], Both) -> (Text, Text)
 compilePanes = \case

@@ -1,6 +1,7 @@
 module Transform.Names ( anfTemp
                        , etaParam
                        , initialiser
+                       , inlined
                        , ignoredParam
                        , instanceFunName
                        , isSymbolChar
@@ -68,6 +69,10 @@ initialiser top = top <> "$init"
 -- | f$0: a lambda lifted out of the top level f.
 lifted :: (IsString s, Semigroup s) => s -> Int -> s
 lifted top n = top <> numbered "$" n
+
+-- | A variable of an inlined body.
+inlined :: IsString s => Int -> s
+inlined = numbered "inline$"
 
 anfTemp :: IsString s => Int -> s
 anfTemp = numbered "anf_"
