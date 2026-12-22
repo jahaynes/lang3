@@ -7,9 +7,11 @@ module CodeGen.PortableHostInterface ( HostFunction (..)
 import Core.Module      (TypeSig (..))
 import TypeSystem.Types (Type (..), renderName, renderType, typeBool, typeInt, typeBytes, typeUnit, typeWord)
 
+import           Codec.Serialise         (Serialise)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.String.Interpolate (i)
+import           GHC.Generics            (Generic)
 
 -- | What a program can ask of whatever runs it, from its foreign
 -- declarations. The machines only name these; each target, and each
@@ -18,7 +20,9 @@ data HostFunction =
     HostFunction { hostName   :: !ByteString
                  , hostParams :: ![HostType]
                  , hostResult :: !HostType
-                 } deriving (Eq, Ord, Show)
+                 } deriving (Eq, Ord, Show, Generic)
+
+instance Serialise HostFunction
 
 data HostType
     = HostBool
@@ -26,7 +30,9 @@ data HostType
     | HostBytes
     | HostUnit
     | HostWord
-        deriving (Eq, Ord, Show)
+        deriving (Eq, Ord, Show, Generic)
+
+instance Serialise HostType
 
 hostFunction :: TypeSig ByteString -> Either ByteString HostFunction
 hostFunction (TypeSig n _ t) =

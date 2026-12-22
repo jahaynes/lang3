@@ -1,19 +1,22 @@
 module Main (main) where
 
 import CodeGen                 (codegen, codegenUnits)
-import CodeGen.Platform        (Platform (..), buildExecutable)
+import CodeGen.Native          (buildNative)
+import CodeGen.Platform        (Platform (..))
 import CodeGen.Platforms       (platforms, thisPlatform)
 import CodeGen.RegisterMachine (registerMachine)
 import CodeGen.Wasm            (buildWasm)
 import Loader                  (LoadedModule, loadFile, sourceExtension)
 import Optimisation            (Optimisations, allOptimisations, optimisationFlag, optimisationFlags)
-import TypeSystem.Cache        (openCache)
-import TypeSystem.CheckProgram (CheckedModule, checkProgramWith, uncached)
+import Store                   (Store, withStore)
+import TypeSystem.Cache        (cachedIn)
+import TypeSystem.CheckProgram (CheckedModule, checkProgramWith)
 
 import qualified Data.ByteString.Lazy as BL
 import           Data.ByteString         (ByteString)
 import           Data.List               (find, intercalate, partition)
 import           Data.String.Interpolate (i)
+import           GHC.Fingerprint         (Fingerprint)
 import           System.Environment      (getArgs)
 import           System.Exit             (exitFailure)
 import           System.FilePath         (dropExtension, isExtensionOf, takeExtension)
@@ -41,29 +44,27 @@ main = getArgs >>= parseArgs (Opts [] Nothing False (Native <$> thisPlatform) al
     Just (opts, path) | Just Wasm <- target opts -> do
         orDie "wasm" (if null (files opts) && null (libs opts) && not (asmOnly opts) then Right () else Left "takes only the .l3 file: foreign functions are given in JS, to main")
         mods <- orDie "load" =<< loadFile (roots opts) path
-        checked <- check opts mods
-        units <- orDie "codegen" (checked >>= codegenUnits (optimisations opts))
+        checked <- withStore (caching opts) (`check` mods)
+        units <- orDie "codegen" (map snd <$> checked >>= codegenUnits (optimisations opts))
         buildWasm (maybe (dropExtension path) id (output opts)) units >>= orDie "build"
 
     Just (opts, path) -> do
         platform <- orDie "target" (maybe (Left [i|none for this machine: give one of #{names} with --target|]) Right (nativeTarget opts))
         mods <- orDie "load" =<< loadFile (roots opts) path
-        checked <- check opts mods
-        prog <- orDie "codegen" (checked >>= codegen (optimisations opts) >>= registerMachine (platformTarget platform))
         let out = maybe (dropExtension path) id (output opts)
-        if asmOnly opts
-            then orDie "codegen" (platformAssembly platform prog) >>= BL.writeFile out
-            else buildExecutable platform (files opts) (libs opts) out prog >>= orDie "build"
+        withStore (caching opts) $ \store -> do
+            checked <- orDie "codegen" =<< check store mods
+            if asmOnly opts
+                then orDie "codegen" (codegen (optimisations opts) (map snd checked) >>= registerMachine (platformTarget platform) >>= platformAssembly platform) >>= BL.writeFile out
+                else buildNative store platform (optimisations opts) (files opts) (libs opts) out checked >>= orDie "build"
 
     Nothing -> hPutStrLn stderr [i|usage: l3c [-I DIR]... [-o OUT] [-S] [--no-cache] #{optimisationFlags} [--target #{names}] FILE.l3 [FILE.c|.s|.o|.a]... [-LDIR]... [-lLIB]...|] >> exitFailure
 
     where
     names = intercalate "|" (map platformName platforms <> ["wasm"])
 
-    check :: Opts -> [LoadedModule] -> IO (Either ByteString [CheckedModule])
-    check opts mods = do
-        cache <- if caching opts then openCache else pure uncached
-        checkProgramWith cache mods
+    check :: Store -> [LoadedModule] -> IO (Either ByteString [(Fingerprint, CheckedModule)])
+    check store = checkProgramWith (cachedIn store)
 
     nativeTarget opts = case target opts of
         Just (Native p) -> Just p

@@ -17,42 +17,61 @@ import           Data.List               (partition)
 import qualified Data.Map.Strict as M
 import           Data.Maybe              (fromMaybe)
 import           Data.String.Interpolate (i)
+import           Data.Vector             (Vector)
+import qualified Data.Vector as V
 import           Data.Word               (Word64)
 
-newtype Ctx =
-    Ctx { trapIndex :: M.Map ByteString Int
+data Ctx =
+    Ctx { trapIndex   :: !(M.Map ByteString Int)
+        , staticNames :: !(Vector Builder)
         }
 
--- | For Darwin's assembler. The runtime is in runtime.c. C's names start with
--- an underscore, so can't clash with a program's.
+-- | For Darwin's assembler: a whole program's, or one module's, to link with
+-- the others'. The runtime is in runtime.c. C's names start with an underscore,
+-- so can't clash with a program's.
+--
+-- Modules that specialise a function each have a copy, and its value's, if
+-- it's a top-level value. They're weak, so the linker keeps one. It drops what
+-- isn't used, as each symbol is a section of its own, and nothing falls
+-- through from one to another.
 emitAssembly :: Program Reg -> Either ByteString BL.ByteString
 emitAssembly prog = do
     funs <- traverse (function ctx) (M.elems (programFunctions prog))
     pure . toLazyByteString $ mconcat
         [ ".build_version macos, 11, 0\n"
         , ".text\n"
-        , ".globl _l3_start\n.p2align 2\n_l3_start:\n"
-        , ins "mov sp, x0"
-        , ins [i|bl #{sym (programEntry prog)}|]
-        , ins "bl _l3_halt"
+        , if M.member (programEntry prog) (programFunctions prog) then start else mempty
         , mconcat funs
         , ".section __TEXT,__const\n"
         , mconcat (zipWith (\ix -> stringData [i|str_#{ix :: Int}|]) [0 ..] (programStrings prog))
         , mconcat (zipWith (\ix -> stringData [i|msg_#{ix :: Int}|]) [0 ..] traps)
         , ".data\n"
-        , mconcat (zipWith static [0 ..] (programStatics prog))
-        , [i|.zerofill __DATA,__bss,args,#{8 * max 1 (argArea prog)},3\n|]
+        , mconcat (zipWith static names (programStatics prog))
+        -- The linker gives the program one, as big as the biggest.
+        , if argArea prog > 0 then [i|.comm args,#{8 * argArea prog},3\n|] else mempty
+        , ".subsections_via_symbols\n"
         ]
     where
     traps = trapMessages prog
-    ctx   = Ctx (M.fromList (zip traps [0 ..]))
+    names = zipWith staticName [0 ..] (programStatics prog)
+    ctx   = Ctx (M.fromList (zip traps [0 ..])) (V.fromList names)
+
+    start = mconcat
+        [ ".globl _l3_start\n.p2align 2\n_l3_start:\n"
+        , ins "mov sp, x0"
+        , ins [i|bl #{sym (programEntry prog)}|]
+        , ins "bl _l3_halt"
+        ]
+
+shared :: Builder -> Builder
+shared s = [i|.globl #{s}\n.private_extern #{s}\n.weak_definition #{s}\n|]
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
 function ctx f@(Function lbl bs slots) = do
     first <- traverse (blockCode ctx out) entry
     body  <- traverse (\b -> ((sym (blockLabel b) <> ":\n") <>) <$> blockCode ctx out b) rest
     pure $ mconcat
-        [ "\n.p2align 2\n", sym lbl, ":\n"
+        [ "\n", shared (sym lbl), ".p2align 2\n", sym lbl, ":\n"
         , ins "stp x29, x30, [sp, #-16]!"
         , ins "mov x29, sp"
         , if frame > 0 then loadInt scratch frame <> op3 "sub" "sp" "sp" (reg scratch) else mempty
@@ -66,11 +85,11 @@ function ctx f@(Function lbl bs slots) = do
 
 blockCode :: Ctx -> Int -> Block Reg Label -> Either ByteString Builder
 blockCode ctx out (Block _ body exit) = do
-    body' <- traverse (instr out) body
+    body' <- traverse (instr ctx out) body
     pure (mconcat body' <> terminator ctx exit)
 
-instr :: Int -> Instr Reg Label -> Either ByteString Builder
-instr out = \case
+instr :: Ctx -> Int -> Instr Reg Label -> Either ByteString Builder
+instr ctx out = \case
     Mov d n              -> pure (loadInt d n)
     Move d s             -> pure (op2 "mov" (reg d) (reg s))
     Bin d s op a b _     -> binOp s op d a b
@@ -78,7 +97,7 @@ instr out = \case
         | (d, a, b) /= (Reg 0, Reg 0, Reg 1) -> failWith "strbin operands are not in x0, x0, x1"
         | otherwise      -> (\cc -> ins "bl _l3_strcmp" <> ins "cmp x0, #0" <> op2 "cset" "x0" cc) <$> condition Signed op
     LoadStr d ix         -> pure (loadAddr d [i|str_#{ix}|])
-    LoadStatic d ix      -> pure (loadAddr d [i|static_#{ix}|])
+    LoadStatic d ix      -> pure (loadAddr d (staticNames ctx V.! ix))
     LoadFunAddr d l      -> pure (loadAddr d (sym l))
     Call f _ _           -> pure (call f)
     Alloc d n            -> pure $ mconcat
@@ -220,11 +239,20 @@ sym = \case
     Fun n      -> [i|f_#{mangle n}|]
     Local n ix -> [i|L#{ix}_#{mangle n}|]
 
-static :: Int -> Static Label -> Builder
-static ix s = [i|.balign 8\nstatic_#{ix}:\n|] <> case s of
+staticName :: Int -> Static Label -> Builder
+staticName ix = \case
+    StaticValue l -> "value_" <> sym l
+    _             -> [i|static_#{ix}|]
+
+static :: Builder -> Static Label -> Builder
+static name s = linkage <> [i|.balign 8\n#{name}:\n|] <> case s of
     StaticClosure l -> ins [i|.quad #{sym l}, 0|]
     StaticData tag  -> ins [i|.quad #{intDec tag}|]
     StaticValue _   -> ins ".quad 0, 0"
+    where
+    linkage = case s of
+        StaticValue _ -> shared name
+        _             -> mempty
 
 failWith :: String -> Either ByteString a
 failWith = Left . C8.pack

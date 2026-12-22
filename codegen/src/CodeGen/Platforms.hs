@@ -33,8 +33,8 @@ linuxX86_64 =
              , platformSymbolPrefix = ""
              , platformAssembler    = ["as"]
              , platformCompiler     = ["cc", "-c", "-O2"]
-             , platformLinker       = ["ld"]
-             , platformLibcLinker   = ["cc", "-no-pie"]
+             , platformLinker       = ["ld", "--gc-sections"]
+             , platformLibcLinker   = ["cc", "-no-pie", "-Wl,--gc-sections"]
              }
 
 -- | Darwin's system calls aren't stable, so every program uses libc.
@@ -47,8 +47,8 @@ darwinArm64 =
              , platformSymbolPrefix = "_"
              , platformAssembler    = cc <> ["-c"]
              , platformCompiler     = cc <> ["-c", "-O2"]
-             , platformLinker       = cc
-             , platformLibcLinker   = cc
+             , platformLinker       = cc <> ["-Wl,-dead_strip"]
+             , platformLibcLinker   = cc <> ["-Wl,-dead_strip"]
              }
     where
     cc = ["cc", "-arch", "arm64"]

@@ -13,7 +13,8 @@ runtimeMessages =
     , ("l3_msg_overflow", "Int overflow")
     ]
 
--- | The globals are for the host's functions: lang3.h declares them for C.
+-- | The globals are for the program's modules, and for the host's functions:
+-- lang3.h declares those for C.
 -- Linked with libc, its _start replaces this one, and calls main. Its exit and
 -- fflush are used if they're there, so C's output isn't lost or out of order.
 -- A result past what an exit status can hold, negative ones too, exits with
@@ -22,6 +23,7 @@ runtime :: Builder -> Builder
 runtime entry = [i|
 .weak _start, exit, fflush
 .globl main, l3_hp, l3_heap_end, l3_out_of_memory, l3_overflow, l3_fail, l3_write_line
+.globl l3_halt, l3_trap, l3_division_by_zero, l3_strcmp
 _start:
 main:
     mov eax, 9

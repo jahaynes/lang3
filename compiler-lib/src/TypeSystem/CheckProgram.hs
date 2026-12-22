@@ -32,21 +32,21 @@ data CheckedModule =
 type Checked = (Interface, Module (Expr (Type ByteString) ByteString) ByteString)
 
 -- | Given a module, the interfaces it imports, and the result of checking it,
--- which is only evaluated if it's needed, gives that result. It depends on
--- nothing but the module and those interfaces.
-type Cache m = LoadedModule -> [Interface] -> Either ByteString Checked -> m (Either ByteString Checked)
+-- which is only evaluated if it's needed, gives that result, and a key for
+-- it. It depends on nothing but the module and those interfaces.
+type Cache m k = LoadedModule -> [Interface] -> Either ByteString Checked -> m (k, Either ByteString Checked)
 
-uncached :: Applicative m => Cache m
-uncached _ _ = pure
+uncached :: Applicative m => Cache m ()
+uncached _ _ checked = pure ((), checked)
 
 checkProgram :: [LoadedModule] -> Either ByteString [CheckedModule]
-checkProgram = runIdentity . checkProgramWith uncached
+checkProgram = fmap (map snd) . runIdentity . checkProgramWith uncached
 
-checkProgramWith :: Monad m => Cache m -> [LoadedModule] -> m (Either ByteString [CheckedModule])
+checkProgramWith :: Monad m => Cache m k -> [LoadedModule] -> m (Either ByteString [(k, CheckedModule)])
 checkProgramWith cache = runExceptT . inImportOrder "checked" (\m -> (lmName m, lmImports m)) (\m named -> do
     let deps = map snd named
-    (iface, typed) <- ExceptT (cache m deps (checkModule m deps))
-    pure (iface, CheckedModule (lmName m) (lmImports m) deps iface typed))
+    (key, (iface, typed)) <- ExceptT (sequenceA <$> cache m deps (checkModule m deps))
+    pure (iface, (key, CheckedModule (lmName m) (lmImports m) deps iface typed)))
 
 checkModule :: LoadedModule -> [Interface] -> Either ByteString Checked
 checkModule (LoadedModule name _ exports md) deps = do

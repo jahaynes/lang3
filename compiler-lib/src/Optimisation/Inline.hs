@@ -1,4 +1,7 @@
-module Optimisation.Inline ( inlineModules
+module Optimisation.Inline ( Candidate
+                           , candidateBody
+                           , inlineModule
+                           , inlineModules
                            ) where
 
 import Core.Expression  (Expr (..), Op (..), Pattern (..), Term (..), patternVars, takesArguments)
@@ -8,10 +11,10 @@ import Transform.Names  (inlined)
 import TypeSystem.Class (TypeOf (..))
 import TypeSystem.Types (MType (..), tyArr)
 
+import           Codec.Serialise                  (Serialise)
 import           Control.Monad                    (foldM)
 import           Control.Monad.Trans.State.Strict (State, evalState, gets, modify', state)
 import           Data.Bifunctor                   (first)
-import           Data.Foldable                    (toList)
 import           Data.Graph                       (SCC (..), stronglyConnComp)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
@@ -19,6 +22,8 @@ import           Data.Maybe                       (fromMaybe)
 import           Data.Set                         (Set)
 import qualified Data.Set as S
 import           Data.String                      (IsString)
+import           Data.Traversable                 (mapAccumL)
+import           GHC.Generics                     (Generic)
 
 -- Replaces calls with the bodies of the functions they call, and simplifies
 -- what that uncovers. It takes a whole program, saturated (see
@@ -45,21 +50,37 @@ import           Data.String                      (IsString)
 -- else is in the program. So every module that has a copy of a specialisation
 -- is given the same result for it, as linking requires, and a module's code
 -- doesn't depend on what imports it.
-inlineModules :: (Functor f, Foldable f, IsString s, Ord s)
+--
+-- The modules are given in import order.
+inlineModules :: (Traversable f, IsString s, Ord s)
               => f (Module (Expr (MType s) s) s)
               -> f (Module (Expr (MType s) s) s)
-inlineModules ms = fmap (\md -> md { getFunDefns = map result (getFunDefns md) }) ms
+inlineModules = snd . mapAccumL next (S.empty, M.empty)
     where
-    funs = M.fromListWith (\_ old -> old) [ (n, e) | md <- toList ms, Fun n e <- getFunDefns md ]
+    next (tops, candidates) md =
+        let (md', own) = inlineModule tops candidates md
+        in ((tops <> topLevels md, candidates <> own), md')
 
-    tops = M.keysSet funs <> S.fromList [ n | md <- toList ms, TypeSig n _ _ <- getForeigns md ]
+topLevels :: Ord s => Module a s -> Set s
+topLevels md = S.fromList ([ n | Fun n _ <- getFunDefns md ] <> [ n | TypeSig n _ _ <- getForeigns md ])
 
-    -- Two different definitions of a name are left for linking to report.
-    result (Fun n e)
-        | M.lookup n funs == Just e = Fun n (M.findWithDefault e n optimised)
-        | otherwise                 = Fun n e
+-- | A module, given the other modules' top levels, and what calls to them can
+-- be replaced with. That's only looked up for those the module uses, and for
+-- those used by what replaces them. Gives the same for its own.
+inlineModule :: (IsString s, Ord s)
+             => Set s
+             -> Map s (Candidate s)
+             -> Module (Expr (MType s) s) s
+             -> (Module (Expr (MType s) s) s, Map s (Candidate s))
+inlineModule others imported md =
+    ( md { getFunDefns = [ Fun n (M.findWithDefault e n optimised) | Fun n e <- getFunDefns md ] }
+    , M.restrictKeys candidates' (M.keysSet funs) )
+    where
+    funs = M.fromListWith (\_ old -> old) [ (n, e) | Fun n e <- getFunDefns md ]
 
-    (optimised, _) = foldl' group (M.empty, M.empty) $
+    tops = others <> topLevels md
+
+    (optimised, candidates') = foldl' group (M.empty, imported `M.withoutKeys` M.keysSet funs) $
         stronglyConnComp [ ((n, e), n, S.toList (freeVars e)) | (n, e) <- M.toList funs ]
 
     group acc = \case
@@ -90,6 +111,15 @@ data Candidate s
       -- with the recursion inside it
     | Value !(E s)
       -- ^ a top-level value that needn't be kept: a constant or a lambda
+        deriving Generic
+
+instance Serialise s => Serialise (Candidate s)
+
+candidateBody :: Candidate s -> E s
+candidateBody = \case
+    Function _ e -> e
+    Loop _ e     -> e
+    Value e      -> e
 
 -- | What a variable is known to be. A field is Nothing if it has no name.
 data Known s

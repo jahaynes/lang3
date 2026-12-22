@@ -50,6 +50,7 @@ library
                       Pretty.Expression
                       Pretty.Module
                       Rename
+                      Store
                       Transform.Class
                       Transform.Anf
                       Transform.ClosureConvert

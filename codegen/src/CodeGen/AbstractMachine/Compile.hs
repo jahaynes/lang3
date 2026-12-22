@@ -1,5 +1,9 @@
-module CodeGen.AbstractMachine.Compile ( compileUnits
+module CodeGen.AbstractMachine.Compile ( Con
+                                       , compileUnit
+                                       , compileUnits
+                                       , constructors
                                        , mergeUnits
+                                       , runtimeFunctions
                                        ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..))
@@ -10,6 +14,7 @@ import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..)
 import Transform.Names                        (initialiser)
 import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), Type (..), renderName, typeBool)
 
+import           Codec.Serialise            (Serialise)
 import           Control.Monad              (foldM, forM_, unless, when)
 import           Control.Monad.Trans.Class  (lift)
 import           Control.Monad.Trans.Reader (ReaderT, asks, runReaderT)
@@ -25,6 +30,7 @@ import           Data.Set                   (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate    (i)
 import qualified Data.Vector as V
+import           GHC.Generics               (Generic)
 
 type Name = ByteString
 
@@ -37,13 +43,18 @@ data Rep
     = Immediate
     | Boxed
     | Shared
+        deriving Generic
+
+instance Serialise Rep
 
 data Con =
     Con { conTag   :: !Int
         , conArity :: !Int
         , conCount :: !Int
         , conRep   :: !Rep
-        }
+        } deriving Generic
+
+instance Serialise Con
 
 data Env =
     Env { envCons    :: !(Map Name Con)
@@ -81,25 +92,37 @@ compileUnits :: [DataDefn Name] -> [(ModuleName, [HostFunction], [NFun Ty Name])
 compileUnits dds ms = do
     unless (M.member startPoint globals) $
         Left [i|#{renderName (startPoint :: Name)} is not defined|]
-    checkBool dds
     cons <- constructors dds
-    let env = Env cons globals
-    runtime <- run env compileEntry
-    units   <- traverse (\(m, hosts, fs) -> unit m <$> run env (mapM_ compileHost hosts >> mapM_ compileFun fs)) ms
-    pure (functions runtime, units)
+    (,) <$> runtimeFunctions <*> traverse (compileUnit cons (M.map arityOf globals)) ms
     where
-    globals = M.fromList [ (n, Global fvs (length ps)) | (_, _, fs) <- ms, NFun n _ fvs ps _ <- fs ]
-           <> M.fromList [ (hostName f, Global S.empty (length (hostParams f))) | (_, hosts, _) <- ms, f <- hosts ]
+    globals = foldMap (\(_, hosts, fs) -> globalsOf hosts fs) ms
 
-    run env c = execStateT (runReaderT c env) (CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty M.empty)
+    arityOf (Global _ n) = n
 
-    unit m st = Unit { unitModule    = m
-                     , unitFunctions = functions st
-                     , unitStatics   = numbered (statics st)
-                     , unitStrings   = numbered (strings st)
-                     }
+-- | One module's, given the constructors it uses, and how many parameters each
+-- of the other modules' functions it uses has.
+compileUnit :: Map Name Con -> Map Name Int -> (ModuleName, [HostFunction], [NFun Ty Name]) -> Either ByteString (Unit Label)
+compileUnit cons others (m, hosts, fs) = unit <$> run (Env cons globals) (mapM_ compileHost hosts >> mapM_ compileFun fs)
+    where
+    globals = globalsOf hosts fs <> M.map (Global S.empty) others
+
+    unit st = Unit { unitModule    = m
+                   , unitFunctions = functions st
+                   , unitStatics   = numbered (statics st)
+                   , unitStrings   = numbered (strings st)
+                   }
 
     numbered = map fst . sortOn snd . M.toList
+
+runtimeFunctions :: Either ByteString (Map Label (Function Label))
+runtimeFunctions = functions <$> run (Env M.empty M.empty) compileEntry
+
+run :: Env -> Compile () -> Either ByteString CState
+run env c = execStateT (runReaderT c env) (CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty M.empty)
+
+globalsOf :: [HostFunction] -> [NFun Ty Name] -> Map Name Global
+globalsOf hosts fs = M.fromList [ (n, Global fvs (length ps)) | NFun n _ fvs ps _ <- fs ]
+                  <> M.fromList [ (hostName f, Global S.empty (length (hostParams f))) | f <- hosts ]
 
 -- | One numbering of the units' statics and strings. A function more than one
 -- unit has, a copy of a specialisation, is compiled the same in each.
@@ -147,7 +170,7 @@ checkBool dds =
     expected = [ DCon (boolConstructor b) [] | b <- [False, True] ]
 
 constructors :: [DataDefn Name] -> Either ByteString (Map Name Con)
-constructors dds = foldM add M.empty [ (c, con) | DataDefn _ _ dcs <- dds, (c, con) <- defn dcs ]
+constructors dds = checkBool dds >> foldM add M.empty [ (c, con) | DataDefn _ _ dcs <- dds, (c, con) <- defn dcs ]
     where
     defn dcs
         | all (\(DCon _ fs) -> null fs) dcs = [ (c, Con tag 0 (length dcs) Immediate) | (DCon c _, tag) <- zip dcs [0 ..] ]

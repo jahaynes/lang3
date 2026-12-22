@@ -7,7 +7,7 @@ build-type:         Simple
 
 common common
     ghc-options:        -Wall -O2
-    default-extensions: DeriveTraversable, LambdaCase, OverloadedStrings, QuasiQuotes
+    default-extensions: DeriveGeneric, DeriveTraversable, LambdaCase, OverloadedStrings, QuasiQuotes
     default-language:   Haskell2010
     build-depends:
         base,
@@ -18,6 +18,7 @@ common common
         filepath,
         pqueue,
         process,
+        serialise,
         string-interpolate,
         transformers,
         vector
@@ -35,6 +36,7 @@ library
                       CodeGen.Colouring
                       CodeGen.Colouring.Internal
                       CodeGen.Colouring.Types
+                      CodeGen.Native
                       CodeGen.Platform
                       CodeGen.Platforms
                       CodeGen.PortableHostInterface
@@ -56,6 +58,8 @@ library
 
 executable l3c
     import:           common
+    -- Without this, getNumProcessors says there's only one.
+    ghc-options:      -threaded
     hs-source-dirs:   app
     main-is:          Main.hs
     build-depends:
@@ -70,6 +74,7 @@ test-suite codegen-test
     other-modules:    ColouringTest
                       CompileTest
                       HostTest
+                      NativeTest
                       Optimisation.DataflowTest
                       WasmTest
     build-depends:

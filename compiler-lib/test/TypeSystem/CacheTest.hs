@@ -2,8 +2,9 @@ module TypeSystem.CacheTest ( tests ) where
 
 import Core.Module             (ModuleName (..))
 import Loader                  (LoadedModule, fromDisk, libraryDir, loadWith)
-import TypeSystem.Cache        (cacheIn)
-import TypeSystem.CheckProgram (checkProgram, checkProgramWith)
+import Store                   (storeIn)
+import TypeSystem.Cache        (cachedIn)
+import TypeSystem.CheckProgram (CheckedModule, checkProgram, checkProgramWith)
 
 import           Control.Exception (bracket)
 import           Data.ByteString   (ByteString)
@@ -23,8 +24,8 @@ tests = testGroup "Cache"
     [ testCase "gives what checking does, prelude and all" . inTemporary $ \dir -> do
         mods <- program base
         let expected = show (checkProgram mods)
-        first <- checkProgramWith (cacheIn dir "l3c") mods
-        again <- checkProgramWith (cacheIn dir "l3c") mods
+        first <- check dir "l3c" mods
+        again <- check dir "l3c" mods
         (show first, show again) @?= (expected, expected)
 
     , testCase "nothing is checked again if nothing changed" $
@@ -41,34 +42,37 @@ tests = testGroup "Cache"
 
     , testCase "another compiler checks everything itself" . inTemporary $ \dir -> do
         mods <- program base
-        _    <- checkProgramWith (cacheIn dir "l3c") mods
+        _    <- check dir "l3c" mods
         n    <- length <$> listDirectory dir
-        _    <- checkProgramWith (cacheIn dir "another") mods
+        _    <- check dir "another" mods
         n'   <- length <$> listDirectory dir
         n' @?= 2 * n
 
     , testCase "a damaged entry is checked again, and replaced" . inTemporary $ \dir -> do
         mods  <- program base
-        _     <- checkProgramWith (cacheIn dir "l3c") mods
+        _     <- check dir "l3c" mods
         files <- listDirectory dir
         sound <- traverse (C8.readFile . (dir </>)) files
         mapM_ (\(f, s) -> C8.writeFile (dir </> f) (C8.take (C8.length s `div` 2) s)) (zip files sound)
-        again <- checkProgramWith (cacheIn dir "l3c") mods
+        again <- check dir "l3c" mods
         show again @?= show (checkProgram mods)
         traverse (C8.readFile . (dir </>)) files >>= (@?= sound)
 
     , testCase "an error is given each time" . inTemporary $ \dir -> do
         mods <- program (M.insert "A" "f x = x + True" base)
         let expected = show (checkProgram mods)
-        first <- checkProgramWith (cacheIn dir "l3c") mods
-        again <- checkProgramWith (cacheIn dir "l3c") mods
+        first <- check dir "l3c" mods
+        again <- check dir "l3c" mods
         (show first, show again) @?= (expected, expected)
 
     , testCase "a directory that isn't there is only slower" $ do
         mods   <- program base
-        result <- checkProgramWith (cacheIn "/nonexistent/lang3" "l3c") mods
+        result <- check "/nonexistent/lang3" "l3c" mods
         show result @?= show (checkProgram mods)
     ]
+
+check :: FilePath -> String -> [LoadedModule] -> IO (Either ByteString [CheckedModule])
+check dir compiler = fmap (fmap (map snd)) . checkProgramWith (cachedIn (storeIn dir compiler))
 
 type Sources = M.Map ByteString ByteString
 
@@ -89,10 +93,10 @@ program sources = do
 -- entries.
 rechecks :: Sources -> String -> [String] -> Assertion
 rechecks sources compiler expected = inTemporary $ \dir -> do
-    _      <- program base >>= checkProgramWith (cacheIn dir compiler)
+    _      <- program base >>= check dir compiler
     before <- listDirectory dir
     mods   <- program sources
-    result <- checkProgramWith (cacheIn dir compiler) mods
+    result <- check dir compiler mods
     after  <- listDirectory dir
     sort (map (takeWhile (/= '-')) (after \\ before)) @?= expected
     show result @?= show (checkProgram mods)

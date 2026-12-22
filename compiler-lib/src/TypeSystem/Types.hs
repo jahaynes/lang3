@@ -98,7 +98,9 @@ eraseEffects = mapEffects (const mempty)
 data MType s = MTyCon s
              | MTyArr ![MType s] !(MType s)
              | MTyApp !(MType s) !(MType s)
-                deriving (Eq, Ord, Functor)
+                deriving (Eq, Ord, Functor, Generic)
+
+instance Serialise s => Serialise (MType s)
 
 data TypeView s t = VarView s
                   | ConView s
