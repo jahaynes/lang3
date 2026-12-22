@@ -344,6 +344,14 @@ tests = testGroup "TypeSystem.Effects"
             use ["f : Pure Int ->{IO} Pure Int", "f p = loose p"]           >>= fails "in its use of M.loose at M.Pure"
             use ["f : Pure Int ->{IO} Pure Int", "f p = fmap put p"]        >>= fails "at M.Pure"
             use ["g x = 1", "f : Int ->{IO} Int", "f n = g (fmap put (wrapped (new ())))"] >>= fails "at M.Pure"
+
+        , testCase "through an import of an import" $ do
+            let m = ("M", C8.unlines ( ["export (F(..), Pure, Wrap, wrapped, new, put)"] <> take 6 prelude <> functor <> wrap
+                                       <> ["new : () -> Pure Int", "new () = Pure (\\x. x)", "wrapped : f{e} a -> Wrap f e a", "wrapped x = Wrap x"] ))
+                n = ("N", "import M\nexport (F(..), again, new, put)\nagain x = wrapped x")
+                use src = compiles [m, n] (C8.unlines ("import N" : src <> ["main = 1"]))
+            use ["g x = 1", "f : Int -> Int", "f n = g (fmap (\\x. x + 1) (again (new ())))"] >>= either (assertFailure . C8.unpack) pure
+            use ["g x = 1", "f : Int ->{IO} Int", "f n = g (fmap put (again (new ())))"] >>= fails "at M.Pure"
         ]
 
     , testGroup "a type that would hide an effect"

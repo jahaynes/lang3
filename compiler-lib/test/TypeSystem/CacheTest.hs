@@ -40,6 +40,9 @@ tests = testGroup "Cache"
     , testCase "a changed generic body is, and what imports it" $
         rechecks (M.insert "G" "g x = case x of\n  y -> y" base) "l3c" ["G", "Main"]
 
+    , testCase "a new instance is, and what imports it, but not what imports that" $
+        rechecks (M.insert "A" "f x = x + 1\nNew = New\ninstance Eq New\n    (==) a b = True" base) "l3c" ["A", "B"]
+
     , testCase "another compiler checks everything itself" . inTemporary $ \dir -> do
         mods <- program base
         _    <- check dir "l3c" mods

@@ -52,7 +52,7 @@ tests = testGroup "Monomorphise, a module at a time"
             genericsOf [ ("B", "inner x = x\nunused x = x")
                        , ("A", "import B\nexport (wrap, one)\nwrap x = helper x\nhelper x = inner x\nother x = x\none = 1") ]
                        "A"
-                       ["A.helper", "A.wrap", "B.inner", "Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Traverse$Maybe$Core.Traverse.traverse"]
+                       ["A.helper", "A.wrap", "B.inner"]
 
         , testCase "a changed generic body changes the hash" $ do
             a <- hashOf "f x = case x of\n  y -> x"

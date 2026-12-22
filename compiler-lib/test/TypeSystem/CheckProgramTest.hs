@@ -3,6 +3,7 @@ module TypeSystem.CheckProgramTest ( tests ) where
 import Core.Expression         (Expr)
 import Core.Module             (Fun (..), Module (..), ModuleName (..))
 import Loader                  (LoadedModule (..), fromDisk, libraryDir, loadWith)
+import Pipeline                (compileProgram)
 import TypeSystem.CheckProgram (CheckedModule (..), checkProgram, inferProgram)
 import TypeSystem.Class        (TypeOf (..))
 import TypeSystem.Common       (canonical)
@@ -58,15 +59,15 @@ tests = testGroup "CheckProgram"
 
         , testCase "arities count a definition's parameters, not its type's" $
             ifaceOf [("A", "f x y = x + y\ng = f\nh = 1")] "A" >>= \iface ->
-                ifaceArities iface @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
+                ifaceArities iface @?= M.fromList [("A.f", 2), ("A.g", 0), ("A.h", 0)]
 
         , testCase "hold what the module re-exports" $
             ifaceOf [("A", "id x = x\nf n = n + 1\nT a = C a"), ("B", "import A\nexport (id, T(..))")] "B" >>= \iface -> do
                 fmap render (ifaceFunctions iface)    @?= M.fromList [("A.id", "forall a0. a0 -> a0")]
                 fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0. a0 -> A.T a0")]
                 ifaceTypes iface                      @?= M.fromList [("A.T", KArr Star Star)]
-                ifaceArities iface                    @?= M.fromList (("A.id", 1) : coreArities)
-                M.keys (ifaceGenerics iface)          @?= "A.id" : coreGenerics
+                ifaceArities iface                    @?= M.fromList [("A.id", 1)]
+                M.keys (ifaceGenerics iface)          @?= ["A.id"]
 
         , testCase "a re-exported type is the same type" $
             agrees [("A", "T = C Int"), ("B", "import A\nexport (T(..))"), ("D", "import A\nget t = case t of\n  C n -> n")]
@@ -145,17 +146,46 @@ tests = testGroup "CheckProgram"
             without     <- ifaceOf [("A", "export (Size)\n" <> sizeModule)] "A"
             (M.keys (ifaceFunctions withMethods), M.keys (ifaceFunctions without)) @?= (["A.size"], [])
 
-        , testCase "instances are visible through an import of an import" $
-            ifaceOf [("A", sizeModule), ("B", "import A\nf = 1")] "B" >>= \iface ->
-                M.keys (ifaceInstances iface) @?= [("A.Size", "A.List"), ("A.Size", "Int")] <> coreInstances
+        , testCase "a module's instances are in its own interface, and no other" $ do
+            own   <- ifaceOf [("A", sizeModule), ("B", "import A\nf = 1")] "A"
+            other <- ifaceOf [("A", sizeModule), ("B", "import A\nf = 1")] "B"
+            (M.keys (ifaceInstances own), M.keys (ifaceInstances other)) @?= ([("A.Size", "A.List"), ("A.Size", "Int")], [])
 
-        , testCase "every visible instance method's arity is in the interface, point-free ones too" $
-            ifaceOf [("A", sizeModule), ("B", "import A\nexport (f)\nf = 1")] "B" >>= \iface ->
-                ifaceArities iface @?= M.fromList ([ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ] <> coreArities)
+        , testCase "but are found through an import of an import" $
+            agrees [ ("A", sizeModule)
+                   , ("B", "import A\nexport (xs, measure)\nxs = Cons 1 Nil\nmeasure : Size a => a -> Int\nmeasure x = size x") ]
+                   "import B\nmain = measure xs"
+
+        , testCase "if the class and the type are from different ones, too" $
+            compiles [ ("A", sizeModule), ("T", "import A\nT = T\ninstance Size T\n    size t = 7")
+                     , ("B", "import A\nexport (measure)\nmeasure : Size a => a -> Int\nmeasure x = size x")
+                     , ("C", "import T\nexport (t)\nt = T") ]
+                     "import B\nimport C\nmain = measure t"
+
+        , testCase "or only a generic function's body uses it" $
+            compiles [ ("A", sizeModule), ("P", "import A\nP a = P a\ninstance Size a => Size (P a)\n    size p = case p of\n        P x -> size x + 1")
+                     , ("B", "import P\nimport A\nexport (wrapped)\nwrapped : Size a => a -> Int\nwrapped x = size (P (Cons x Nil))")
+                     , ("C", "import B\nexport (twice)\ntwice : Int -> Int\ntwice n = wrapped n + wrapped n") ]
+                     "import B\nimport C\nmain = twice 1 + wrapped 2"
+
+        , testCase "one that can't be used isn't given to a module" $ do
+            program <- loaded [("A", sizeModule), ("B", "import A\nexport (n)\nn = size 1")] "import B\nmain = n"
+            checked <- either (assertFailure . C8.unpack) pure (checkProgram program)
+            [ k | c <- checked, cmName c == ModuleName ["Main"], k@("A.Size", _) <- concatMap (M.keys . ifaceInstances) (cmImported c) ] @?= []
+
+        , testCase "what a module's types keep is in its own interface, and no other" $ do
+            let mods = [("A", "Wrap f e a = Wrap (f{e} a)\nPlain a = Plain a"), ("B", "import A\nf = 1")]
+            own   <- ifaceOf mods "A"
+            other <- ifaceOf mods "B"
+            (M.keys (ifaceSlots own), M.keys (ifaceSlots other)) @?= (["A.Wrap"], [])
+
+        , testCase "every instance method's arity is in the interface, point-free ones too" $
+            ifaceOf [("A", "export (Size)\n" <> sizeModule)] "A" >>= \iface ->
+                ifaceArities iface @?= M.fromList [("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0)]
 
         , testCase "a generic instance's methods, and what they reach, are in the generics" $
-            ifaceOf [("A", sizeModule), ("B", "import A\nexport (f)\nf = 1")] "B" >>= \iface ->
-                M.keys (ifaceGenerics iface) @?= "A.Size$A.List$A.size" : coreGenerics
+            ifaceOf [("A", "export (Size)\n" <> sizeModule)] "A" >>= \iface ->
+                M.keys (ifaceGenerics iface) @?= ["A.Size$A.List$A.size"]
 
         , testCase "the hash changes with an instance" $
             differentHash "class C a\n    c : a -> Int\nT = T" "class C a\n    c : a -> Int\nT = T\ninstance C T\n    c t = 1"
@@ -302,36 +332,11 @@ ifaceOf mods name = do
         iface : _ -> pure iface
         []        -> assertFailure [i|no module #{name}|]
 
--- | Every module sees the prelude's instances.
-coreInstances :: [(ByteString, ByteString)]
-coreInstances = [ ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word")
-                , ("Foldable", "Maybe"), ("Functor", "Maybe")
-                , ("Monoid", "Bytes")
-                , ("Ord", "Bytes"), ("Ord", "Int"), ("Ord", "Word")
-                , ("Semigroup", "Bytes")
-                , ("Traverse", "Maybe") ]
-
--- | The methods of the generic ones.
-coreGenerics :: [ByteString]
-coreGenerics = ["Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Traverse$Maybe$Core.Traverse.traverse"]
-
-coreArities :: [(ByteString, Int)]
-coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, arity c) | (c, t) <- coreInstances ]
-    where
-    method = \case
-        "Eq"       -> "=="
-        "Foldable" -> "fold"
-        "Functor"  -> "map"
-        "Monoid"   -> "empty"
-        "Ord"      -> "<="
-        "Traverse" -> "traverse"
-        _          -> "<>"
-
-    arity :: ByteString -> Int
-    arity = \case
-        "Foldable" -> 3
-        "Monoid"   -> 0
-        _          -> 2
+-- | All the way to a program, so with every instance it needs.
+compiles :: [(ByteString, ByteString)] -> ByteString -> Assertion
+compiles mods src = do
+    program <- loaded mods src
+    either (assertFailure . C8.unpack) (const (pure ())) (compileProgram mempty program)
 
 hashOf :: ByteString -> IO String
 hashOf a = show . ifaceHash <$> ifaceOf [("A", a)] "A"

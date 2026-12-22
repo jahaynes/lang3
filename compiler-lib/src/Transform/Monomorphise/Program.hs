@@ -25,7 +25,7 @@ monomorphiseProgram checked = do
 
 monomorphiseChecked :: CheckedModule -> Either ByteString (Module (Expr (MType ByteString) ByteString) ByteString)
 monomorphiseChecked c =
-    monomorphiseModule (classEnvOfInterface (cmInterface c)) (foldMap ifaceGenerics (cmImported c)) (cmTyped c)
+    monomorphiseModule (foldMap classEnvOfInterface (cmInterface c : cmImported c)) (foldMap ifaceGenerics (cmImported c)) (cmTyped c)
 
 linkSpecialisations :: (Eq a, Ord s, Show s, IsString s) => [[Fun a s]] -> Either s [Fun a s]
 linkSpecialisations = linkBy (\(Fun n _) -> n)
