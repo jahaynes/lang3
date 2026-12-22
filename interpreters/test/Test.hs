@@ -726,6 +726,26 @@ main = defaultMain $ testGroup "interpreters"
                 , "        Just s -> if s == \"x!\" then 1 else 2"
                 ]) ["a!", "b!", "one!", "two!"] "1"
 
+        , testCase "fold at any Foldable, in order" $
+            given [] (C8.unlines
+                [ "import Collections.List"
+                , "import Collections.Map qualified as M"
+                , "import Collections.Set qualified as S"
+                , "digits : Foldable f => f Int -> Int"
+                , "digits xs = fold (\\n x. n * 10 + x) 0 xs"
+                , "say : Foldable f => f Bytes ->IO Int"
+                , "say xs = fold (\\n x. let _ = putLine x in n + 1) 0 xs"
+                , "upTo : (Int, Int) -> List Int"
+                , "upTo i n = if i > n then Nil else Cons i (upTo (i + 1) n)"
+                , "main : () ->IO Int"
+                , "main () ="
+                , "    let bytes = Cons \"b\" (Cons \"a\" (Cons \"c\" Nil))"
+                , "    let said = say bytes + say (S.fromList bytes) + say (M.insert 2 \"two\" (M.insert 3 \"three\" (M.insert 1 \"one\" empty)))"
+                , "    let downs = foldl (\\m k. M.insert k (10 - k) m) empty (reverse (upTo 1 9))"
+                , "    if digits (upTo 1 9) == 123456789 && digits (S.fromList (reverse (upTo 1 9))) == 123456789"
+                , "        && digits downs == 987654321 && digits (S.fromList Nil) == 0 then said else 0"
+                ]) ["b", "a", "c", "a", "b", "c", "one", "two", "three"] "9"
+
         , testCase "maps" $
             runsTo (C8.unlines
                 [ "import Collections.Map (Map) qualified as M"
@@ -747,6 +767,34 @@ main = defaultMain $ testGroup "interpreters"
                 , "        + 100000000 * (found + b2i (M.contains 8 odds) + b2i (odds == M.delete 8 odds) * 2)"
                 , "        + 1000000000 * kept"
                 ]) "5306255025"
+
+        , testCase "sets" $
+            given [] (C8.unlines
+                [ "import Collections.List (List(..))"
+                , "import Collections.Set (Set) qualified as S"
+                , "range : (Int, Int) -> List Int"
+                , "range i n = if i == n then Nil else Cons i (range (i + 1) n)"
+                , "sum : Set Int -> Int"
+                , "sum s = S.foldr (\\x n. x + n) 0 s"
+                , "check : (Bytes, Bool) ->IO ()"
+                , "check name ok = if ok then () else putLine name"
+                , "main : () ->IO Int"
+                , "main () ="
+                , "    let a = S.fromList (range 0 30 <> range 10 40)"
+                , "    let b = S.fromList (range 20 60)"
+                , "    check \"size\" (S.size a == 40)"
+                , "    check \"union\" (S.size (a <> b) == 60 && sum (a <> b) == 1770)"
+                , "    check \"intersection\" (S.toList (S.intersection a b) == range 20 40)"
+                , "    check \"difference\" (S.toList (S.difference a b) == range 0 20)"
+                , "    check \"filter\" (S.toList (S.filter (\\x. x < 5) a) == range 0 5)"
+                , "    check \"contains\" (S.contains 39 a && not (S.contains 40 a))"
+                , "    check \"delete\" (not (S.contains 7 (S.delete 7 a)) && S.delete 99 a == a)"
+                , "    check \"subset\" (S.isSubsetOf (S.intersection a b) a && not (S.isSubsetOf a b) && S.isSubsetOf empty a)"
+                , "    check \"equality\" (S.insert 1 (S.insert 2 empty) == S.insert 2 (S.insert 1 (S.insert 1 empty)))"
+                , "    check \"sets of sets\" (S.size (S.insert a (S.insert b (S.insert a empty))) == 2)"
+                , "    iter putLine (S.insert \"c\" (S.insert \"a\" (S.insert \"b\" empty)))"
+                , "    S.size a"
+                ]) ["a", "b", "c"] "40"
 
         , testCase "a user's Ord instance" $
             runsTo (C8.unlines
