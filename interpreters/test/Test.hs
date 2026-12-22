@@ -720,6 +720,26 @@ main = defaultMain $ testGroup "interpreters"
                 , "main () = length (map say (map say (Cons \"a\" (Cons \"b\" Nil))))"
                 ]) ["a", "b", "a!", "b!"] "2"
 
+        , testCase "a stream takes each element through every stage in turn" $ do
+            given [] (C8.unlines
+                [ "import Collections.List"
+                , "import Collections.Stream qualified as S"
+                , "say : Bytes ->IO Bytes"
+                , "say s ="
+                , "    putLine s"
+                , "    s <> \"!\""
+                , "main : () ->IO Int"
+                , "main () ="
+                , "    let xs = S.begin (Cons \"a\" (Cons \"b\" (Cons \"c\" Nil))) |> S.map say |> S.filter (\\x. x /= \"b!\") |> S.map say |> S.end"
+                , "    putLine (concat xs)"
+                , "    length xs"
+                ]) ["a", "a!", "b", "c", "c!", "a!!c!!"] "2"
+            runsTo (C8.unlines
+                [ "import Collections.List"
+                , "import Collections.Stream qualified as S"
+                , "main = S.begin (Cons 1 (Cons 2 (Cons 3 Nil))) |> S.map (\\x. x + 1) |> S.fold (\\acc x. acc * 10 + x) 0"
+                ]) "234"
+
         , testCase "map and iter at any Functor and Iterable" $
             given ["x"] (C8.unlines
                 [ "import Collections.List"
