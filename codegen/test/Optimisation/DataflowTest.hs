@@ -6,6 +6,7 @@ import Core.Module           (mainModuleName)
 import Optimisation.Dataflow (dataflow)
 
 import qualified Data.Map.Strict as M
+import           System.Timeout (timeout)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, testCase, (@?=))
@@ -40,6 +41,17 @@ tests = testGroup "Dataflow"
 
     , testCase "but one that a call could read is" $
         unchanged [ Block f [Alloc (R 2) 1, WriteHeap (R 2) 0 (R 0), call (R 3) [R 2], WriteHeap (R 2) 0 (R 1), call (R 4) [R 2, R 3]] (Return (R 4)) ]
+
+    , testCase "nor is one to what the register had before" $
+        unchanged [ Block f [] (Branch (R 0) (l 1) (l 2)), Block (l 1) [MovR (R 2) (R 0)] (Jump (l 3)), Block (l 2) [MovR (R 2) (R 1)] (Jump (l 3))
+                  , Block (l 3) [WriteHeap (R 2) 0 (R 0), call (R 2) [], WriteHeap (R 2) 0 (R 1)] (Return (R 2)) ]
+
+    , testCase "sinking doesn't follow every path" $ do
+        let k = 200
+            diamond n = [ Block (if n == 0 then f else l (3 * n)) ([ x | n == 0, x <- [Alloc (R 2) 1, WriteHeap (R 2) 0 (R 1)] ] <> [call (R (n + 3)) []]) (Branch (R (n + 3)) (l (3 * n + 1)) (l (3 * n + 2)))
+                        , Block (l (3 * n + 1)) [call (R 1000) []] (Jump (l (3 * n + 3))), Block (l (3 * n + 2)) [call (R 1001) []] (Jump (l (3 * n + 3))) ]
+        done <- timeout 10000000 (unchanged (concatMap diamond [0 .. k - 1] <> [ret (3 * k) (R 2)]))
+        done @?= Just ()
 
     , testCase "a call to a known closure is direct" $ do
         [ Block f [LoadStatic (R 2) 0, ReadHeap (R 3) (R 2) 0, ReadHeap (R 4) (R 2) 1] (TailCall (Indirect (R 3)) [R 4, R 1]) ]

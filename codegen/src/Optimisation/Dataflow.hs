@@ -399,10 +399,10 @@ withoutOverwritten = snd . foldr step (S.empty, [])
     step x (replaced, rest) = case x of
         WriteHeap d o _ | (d, o) `S.member` replaced -> (replaced, rest)
                         | otherwise                  -> (S.insert (d, o) replaced, x : rest)
-        ReadHeap _ _ o -> (S.filter ((/= o) . snd) replaced, x : rest)
+        ReadHeap d _ o -> (S.filter (\(d', o') -> o' /= o && d' /= d) replaced, x : rest)
         Call{}         -> (S.empty, x : rest)
         Host{}         -> (S.empty, x : rest)
-        _              -> (replaced, x : rest)
+        _              -> (maybe id (\d -> S.filter ((/= d) . fst)) (defined x) replaced, x : rest)
 
 -- * Sinking
 
@@ -456,9 +456,15 @@ sink f
         to <- if S.null candidates then Nothing else Just (snd (maximum [ (order M.! l, l) | l <- S.toList candidates ]))
         if to == from || from `S.notMember` candidates then Nothing else Just to
 
-    avoidable to from = go [from]
+    -- Each block is looked at once, however many ways there are to it.
+    avoidable to from = go (S.singleton to) [from]
         where
-        go ls = any (\l -> l /= to && (case next M.! l of [] -> True; ls' -> go ls')) ls
+        go seen = \case
+            []                         -> False
+            l : ls | l `S.member` seen -> go seen ls
+                   | otherwise         -> case next M.! l of
+                        []  -> True
+                        ls' -> go (S.insert l seen) (ls' <> ls)
 
     goes l x = case x of
         WriteHeap d _ _ | M.lookup d madeIn == Just l -> M.lookup d moved
