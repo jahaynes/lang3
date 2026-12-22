@@ -5,11 +5,11 @@ import CodeGen.Native             (buildNative)
 import CodeGen.Platform           (Platform (..))
 import CodeGen.Platforms          (linuxX86_64, thisPlatform)
 import Core.Module                (ModuleName (..))
-import Loader                     (loadSource, loadWith)
+import Loader                     (fromRoots, loadWith)
 import Optimisation               (Optimisations, allOptimisations)
 import Store                      (withStore)
-import TypeSystem.Cache           (cachedIn)
-import TypeSystem.CheckProgram    (checkProgram, checkProgramWith)
+import TypeSystem.CheckProgram    (checkProgram)
+import TypeSystem.Incremental     (checkIncrementally)
 
 import CodeGen.PortableHostInterface             (HostFunction (..), HostType (..), hostSymbol)
 
@@ -369,7 +369,7 @@ platform = fromMaybe linuxX86_64 thisPlatform
 native :: Optimisations -> [FilePath] -> FilePath -> ByteString -> IO (Either ByteString ())
 native optimisations files out src =
     withStore True $ \store -> runExceptT $ do
-        checked <- ExceptT (loadSource [] src) >>= ExceptT . checkProgramWith (cachedIn store)
+        checked <- ExceptT (fromRoots [] >>= \fetch -> checkIncrementally store fetch src)
         ExceptT (buildNative store platform optimisations files [] out checked)
 
 -- | Built with these C files, and given this input, a program prints this,

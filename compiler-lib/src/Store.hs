@@ -127,6 +127,7 @@ ignoringErrors io = void (try io :: IO (Either IOException ()))
 -- | Part of an entry that's only decoded if it's needed. The entry's hash has
 -- been checked by then, so it can be.
 data Later a = Later { now :: a }
+    deriving (Eq, Show)
 
 instance Serialise a => Serialise (Later a) where
     encode (Later x) = encode (BL.toStrict (serialise x))

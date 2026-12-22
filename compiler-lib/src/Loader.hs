@@ -1,6 +1,9 @@
 module Loader ( Fetch
               , LoadedModule (..)
+              , ModuleHeader
+              , ParsedModule (..)
               , fromDisk
+              , fromRoots
               , libraryDir
               , loadFile
               , loadModule
@@ -8,7 +11,10 @@ module Loader ( Fetch
               , loadSource
               , loadWith
               , moduleFilePath
+              , parseProgramWith
+              , pmImports
               , preludeName
+              , renameParsed
               , runtimeDir
               , sourceExtension
               ) where
@@ -21,6 +27,7 @@ import Rename            (Exports, renameModule)
 
 import Paths_compiler_lib (getDataDir)
 
+import           Codec.Serialise            (Serialise)
 import           Control.Monad              (filterM, foldM)
 import           Control.Monad.Trans.Except (ExceptT (..), except, runExcept, runExceptT, throwE)
 import           Data.Bifunctor             (first)
@@ -33,6 +40,7 @@ import           Data.Maybe                 (fromMaybe, listToMaybe)
 import           Data.Set                   (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate    (i)
+import           GHC.Generics               (Generic)
 import           System.Directory           (doesDirectoryExist, doesFileExist, getCurrentDirectory)
 import           System.Environment         (lookupEnv)
 import           System.FilePath            ((<.>), (</>), joinPath, takeDirectory)
@@ -82,9 +90,11 @@ loadFile roots path = do
     loadSource (roots <> [takeDirectory path]) src
 
 loadSource :: [FilePath] -> ByteString -> IO (Either ByteString [LoadedModule])
-loadSource roots src = do
-    lib <- libraryDir
-    loadWith (fromDisk (roots <> [lib])) src
+loadSource roots src = fromRoots roots >>= \fetch -> loadWith fetch src
+
+-- | From these directories, or else the standard library.
+fromRoots :: [FilePath] -> IO (Fetch IO)
+fromRoots roots = (\lib -> fromDisk (roots <> [lib])) <$> libraryDir
 
 fromDisk :: [FilePath] -> Fetch IO
 fromDisk roots name = go roots
@@ -103,53 +113,77 @@ fromDisk roots name = go roots
         exists <- doesFileExist p
         if exists then Right <$> BS.readFile p else go rs
 
-data Parsed =
-    Parsed !ModuleName ![Located (Import ByteString)] !(Maybe [Export ByteString]) !Src
+-- | The module itself is only parsed when it's needed, if its header is
+-- already known.
+data ParsedModule =
+    ParsedModule { pmName   :: !ModuleName
+                 , pmSource :: !ByteString
+                 , pmHeader :: !ModuleHeader
+                 , pmModule :: Src
+                 }
+
+-- | What it imports, with where, and its export list.
+data ModuleHeader =
+    ModuleHeader ![Located (Import ByteString)] !(Maybe [Export ByteString])
+        deriving Generic
+
+instance Serialise ModuleHeader
+
+-- | Given a source, and its header, which is only evaluated if it's needed,
+-- gives that header.
+type Headers m = ByteString -> Either ByteString ModuleHeader -> m (Either ByteString ModuleHeader)
 
 data Loaded =
     Loaded { done  :: !(Set ModuleName)
-           , order :: ![Parsed]  -- ^ most recently finished first
+           , order :: ![ParsedModule]  -- ^ most recently finished first
            }
 
 loadWith :: Monad m => Fetch m -> ByteString -> m (Either ByteString [LoadedModule])
-loadWith fetch rootSrc = runExceptT $ do
-    (header, root) <- liftE (inModule mainModuleName (parseSource rootSrc))
-    ExceptT (loadRoot fetch header root)
+loadWith fetch rootSrc = (>>= renameAll) <$> parseProgramWith (const pure) fetch rootSrc
+
+-- | A program's modules, each after those it imports.
+parseProgramWith :: Monad m => Headers m -> Fetch m -> ByteString -> m (Either ByteString [ParsedModule])
+parseProgramWith headers fetch rootSrc = runExceptT $ do
+    root <- ExceptT (parseWith headers mainModuleName rootSrc)
+    parseFrom headers fetch root
 
 loadModule :: Monad m => Fetch m -> [ModuleName] -> Src -> m (Either ByteString [LoadedModule])
-loadModule fetch rootImports = loadRoot fetch (Header (map wholeModule rootImports) Nothing)
+loadModule fetch rootImports root = runExceptT $
+    parseFrom (const pure) fetch (parsed mainModuleName "" (headerOf (Header (map wholeModule rootImports) Nothing) root) root)
+        >>= liftE . renameAll
 
-loadRoot :: Monad m => Fetch m -> Header ByteString -> Src -> m (Either ByteString [LoadedModule])
-loadRoot fetch header root = runExceptT $ do
-    let rootParsed = parsed mainModuleName header root
-    loaded <- visitImports fetch [mainModuleName] (Loaded S.empty []) rootParsed
-    liftE (renameAll (reverse (rootParsed : order loaded)))
+parseFrom :: Monad m => Headers m -> Fetch m -> ParsedModule -> ExceptT ByteString m [ParsedModule]
+parseFrom headers fetch root = do
+    loaded <- visitImports headers fetch [mainModuleName] (Loaded S.empty []) root
+    pure (reverse (root : order loaded))
 
-parseSource :: ByteString -> Either ByteString (Header ByteString, Src)
-parseSource = first renderLocated . runModuleWithHeader
+parseWith :: Monad m => Headers m -> ModuleName -> ByteString -> m (Either ByteString ParsedModule)
+parseWith headers name src = inModule name . fmap (\header -> parsed name src header md) <$> headers src (uncurry headerOf <$> result)
+    where
+    result = first renderLocated (runModuleWithHeader src)
+    md     = either (error . C8.unpack) snd result
 
 -- | Load what a module imports. The modules importing it, directly or not, and
 -- the module itself, are given with the nearest first.
-visitImports :: Monad m => Fetch m -> [ModuleName] -> Loaded -> Parsed -> ExceptT ByteString m Loaded
-visitImports fetch stack loaded (Parsed importer imports _ _) =
+visitImports :: Monad m => Headers m -> Fetch m -> [ModuleName] -> Loaded -> ParsedModule -> ExceptT ByteString m Loaded
+visitImports headers fetch stack loaded (ParsedModule importer _ (ModuleHeader imports _) _) =
     foldM (\acc (Located pos imp) -> visit (blame pos) acc (importModule imp)) loaded imports
     where
     blame pos = aboutModule importer . renderLocated . Located pos
-    visit = visitWith fetch stack
+    visit = visitWith headers fetch stack
 
 -- | Load a module after its imports, unless it's been loaded.
-visitWith :: Monad m => Fetch m -> [ModuleName] -> (ByteString -> ByteString) -> Loaded -> ModuleName -> ExceptT ByteString m Loaded
-visitWith fetch stack blame acc name
+visitWith :: Monad m => Headers m -> Fetch m -> [ModuleName] -> (ByteString -> ByteString) -> Loaded -> ModuleName -> ExceptT ByteString m Loaded
+visitWith headers fetch stack blame acc name
     | name `elem` stack =
         throwE . blame $ "Import cycle: "
               <> BS.intercalate " -> " (map moduleLabel (dropWhile (/= name) (reverse (name : stack))))
     | name `S.member` done acc =
         pure acc
     | otherwise = do
-        src          <- ExceptT (first blame <$> fetch name)
-        (header, md) <- liftE (inModule name (parseSource src))
-        let p = parsed name header md
-        acc'         <- visitImports fetch (name : stack) acc p
+        src  <- ExceptT (first blame <$> fetch name)
+        p    <- ExceptT (parseWith headers name src)
+        acc' <- visitImports headers fetch (name : stack) acc p
         pure acc' { done  = S.insert name (done acc')
                   , order = p : order acc'
                   }
@@ -157,16 +191,18 @@ visitWith fetch stack blame acc name
 -- | The prelude, after the modules it imports.
 loadPrelude :: Monad m => Fetch m -> m (Either ByteString [LoadedModule])
 loadPrelude fetch = runExceptT $ do
-    loaded <- visitWith fetch [] id (Loaded S.empty []) preludeName
+    loaded <- visitWith (const pure) fetch [] id (Loaded S.empty []) preludeName
     liftE (renameAll (reverse (order loaded)))
 
-parsed :: ModuleName -> Header ByteString -> Src -> Parsed
-parsed name (Header imports exports) md = Parsed name (withPrelude name located) exports md
-    where
-    located = [ Located (M.lookup (ImportNumber n) (getPositions md)) imp | (n, imp) <- zip [0 ..] imports ]
+headerOf :: Header ByteString -> Src -> ModuleHeader
+headerOf (Header imports exports) md =
+    ModuleHeader [ Located (M.lookup (ImportNumber n) (getPositions md)) imp | (n, imp) <- zip [0 ..] imports ] exports
 
-importsOf :: Parsed -> [ModuleName]
-importsOf (Parsed _ imports _ _) = [ importModule imp | Located _ imp <- imports ]
+parsed :: ModuleName -> ByteString -> ModuleHeader -> Src -> ParsedModule
+parsed name src (ModuleHeader imports exports) = ParsedModule name src (ModuleHeader (withPrelude name imports) exports)
+
+pmImports :: ParsedModule -> [ModuleName]
+pmImports (ParsedModule _ _ (ModuleHeader imports _) _) = nub [ importModule imp | Located _ imp <- imports ]
 
 -- | All of the prelude is in scope, whatever else a module imports from it.
 withPrelude :: ModuleName -> [Located (Import ByteString)] -> [Located (Import ByteString)]
@@ -174,11 +210,17 @@ withPrelude self imports
     | inPrelude self = imports
     | otherwise      = unlocated (wholeModule preludeName) : imports
 
-renameAll :: [Parsed] -> Either ByteString [LoadedModule]
-renameAll = runExcept . inImportOrder "renamed" (\p@(Parsed name _ _ _) -> (name, importsOf p))
-    (\p@(Parsed name imports exportList md) importExports -> do
-        (ex, md') <- except (first renderLocated (renameModule name (zip imports (map snd importExports)) exportList md))
-        pure (ex, LoadedModule name (nub (importsOf p)) ex md'))
+renameAll :: [ParsedModule] -> Either ByteString [LoadedModule]
+renameAll = runExcept . inImportOrder "renamed" (\p -> (pmName p, pmImports p))
+    (\p importExports -> except ((\m -> (lmExports m, m)) <$> renameParsed p importExports))
+
+-- | Given what each module it imports exports.
+renameParsed :: ParsedModule -> [(ModuleName, Exports)] -> Either ByteString LoadedModule
+renameParsed p@(ParsedModule name _ (ModuleHeader imports exportList) md) exports = do
+    (ex, md') <- first renderLocated (renameModule name [ (imp, M.findWithDefault mempty (importModule m) exported) | imp@(Located _ m) <- imports ] exportList md)
+    pure (LoadedModule name (pmImports p) ex md')
+    where
+    exported = M.fromList exports
 
 liftE :: Monad m => Either e a -> ExceptT e m a
 liftE = ExceptT . pure

@@ -17,7 +17,6 @@ import Pipeline                               (Saturated, compileModule, saturat
 import Store                                  (Later (..), Store, fingerprint, keyFor, recall, remember)
 import Transform.Anf                          (NFun (..), NModule (..))
 import TypeSystem.CheckProgram                (CheckedModule (..))
-import TypeSystem.Interface                   (checkInstanceOrigins)
 
 import           Codec.Serialise            (Serialise)
 import           Control.Monad              (foldM)
@@ -99,7 +98,6 @@ buildNative :: Store
             -> [(Fingerprint, CheckedModule)]
             -> IO (Either ByteString ())
 buildNative store platform optimisations files libraries out checked = runExceptT $ do
-    except (checkInstanceOrigins (map (cmInterface . snd) checked))
     startAsm <- except (runtimeFunctions >>= assembly platform . (\fs -> Program fs Entry [] []))
     (start, startJobs) <- liftIO (assemble store platform startAsm)
     p <- foldM (compileNext store platform optimisations) (Program' [start] startJobs M.empty M.empty [] M.empty []) checked

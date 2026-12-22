@@ -26,7 +26,9 @@ instance Serialise Pos
 
 -- | Something, such as an error, and where in its module's source it's from.
 data Located a = Located !(Maybe Pos) !a
-    deriving (Eq, Show, Functor)
+    deriving (Eq, Show, Functor, Generic)
+
+instance Serialise a => Serialise (Located a)
 
 instance IsString a => IsString (Located a) where
     fromString = unlocated . fromString

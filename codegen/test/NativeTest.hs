@@ -3,11 +3,10 @@ module NativeTest ( tests ) where
 import CodeGen.Native          (buildNative)
 import CodeGen.Platforms       (linuxX86_64, thisPlatform)
 import Core.Module             (ModuleName (..))
-import Loader                  (fromDisk, libraryDir, loadWith)
+import Loader                  (fromRoots)
 import Optimisation            (Optimisations, allOptimisations)
 import Store                   (Store, storeIn)
-import TypeSystem.Cache        (cachedIn)
-import TypeSystem.CheckProgram (checkProgramWith)
+import TypeSystem.Incremental  (checkIncrementally)
 
 import           Control.Exception          (bracket)
 import           Control.Monad.Trans.Except (ExceptT (..), runExceptT)
@@ -112,11 +111,11 @@ objects dir = filter (\f -> "object-" `isPrefixOf` f && ".o" `isSuffixOf` f) <$>
 -- | What the program exits with.
 build :: Store -> Optimisations -> FilePath -> Sources -> IO Int
 build store optimisations dir sources = do
-    lib <- libraryDir
-    let fetch name@(ModuleName parts) = maybe (fromDisk [lib] name) (pure . Right) (M.lookup (C8.intercalate "." parts) sources)
+    library <- fromRoots []
+    let fetch name@(ModuleName parts) = maybe (library name) (pure . Right) (M.lookup (C8.intercalate "." parts) sources)
         out = dir </> "program"
     built <- runExceptT $ do
-        checked <- ExceptT (loadWith fetch (sources M.! "Main")) >>= ExceptT . checkProgramWith (cachedIn store)
+        checked <- ExceptT (checkIncrementally store fetch (sources M.! "Main"))
         ExceptT (buildNative store (fromMaybe linuxX86_64 thisPlatform) optimisations [] [] out checked)
     either (assertFailure . C8.unpack) pure built
     (code, _, _) <- readProcessWithExitCode out [] ""

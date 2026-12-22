@@ -3,9 +3,11 @@ module TypeSystem.Interface ( Instance (..)
                             , Visible
                             , checkInstanceOrigins
                             , classEnvOfInterface
+                            , clashing
                             , imported
                             , interfaceOf
                             , isGeneric
+                            , moduleNames
                             , nullaryFunctions
                             , relevantTo
                             , visibleFrom
@@ -17,7 +19,7 @@ import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..),
 import Rename                      (Exports, Namespace (..), canonicalExports)
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), classEnvOf, methodScheme)
-import Store                       (fingerprint)
+import Store                       (Later (..), fingerprint)
 import TypeSystem.Common           (canonical, exprTypes)
 import TypeSystem.ConstraintSolver (freeInType)
 import Core.Position               (renderLocated)
@@ -84,7 +86,7 @@ instance Serialise Interface
 data Instance =
     Instance { instModule   :: !ByteString
              , instInfo     :: !(InstanceInfo ByteString)
-             , instGenerics :: !(Map ByteString (Expr (Type ByteString) ByteString))
+             , instGenerics :: !(Later (Map ByteString (Expr (Type ByteString) ByteString)))
                -- ^ as 'ifaceGenerics', for its methods
              , instArities  :: !(Map ByteString Int)
              , instMentions :: !(Set ByteString)
@@ -139,7 +141,7 @@ interfaceOf name exports deps md = do
         instanceOf (_, t) ii =
             Instance { instModule   = renderModuleName name
                      , instInfo     = ii
-                     , instGenerics = bodies
+                     , instGenerics = Later bodies
                      , instArities  = as
                      , instMentions = S.insert t (foldMap predNames (iiContext ii) <> foldMap exprNames bodies)
                      , instHash     = fingerprint (renderModuleName name, ii, bodies, as)
@@ -200,7 +202,9 @@ data Visible =
             , visibleInstances :: !(Map ByteString (Map ByteString Instance))
               -- ^ by head constructor, then by class
             , visibleSlots     :: !(Slots ByteString)
-            }
+            } deriving Generic
+
+instance Serialise Visible
 
 instance Semigroup Visible where
     Visible cs ms is ss <> Visible cs' ms' is' ss' = Visible (cs <> cs') (ms <> ms') (M.unionWith (<>) is is') (ss <> ss')
@@ -228,38 +232,43 @@ visibleFrom iface =
 -- directly or not, and an instance is in its class's module or its type's, so
 -- the modules before it that it doesn't import don't matter. The slots of the
 -- types mentioned are found the same way.
-relevantTo :: Module (Expr a ByteString) ByteString -> [Interface] -> Visible -> Interface
-relevantTo md deps visible =
+--
+-- Given what the module names, and what each interface it imports mentions.
+-- Also gives the interface's hash, without having to make it.
+relevantTo :: Set ByteString -> [Set ByteString] -> Visible -> (Fingerprint, Interface)
+relevantTo names mentions visible = (hash,
     Interface { ifaceTypes        = mempty
               , ifaceConstructors = mempty
               , ifaceFunctions    = mempty
               , ifaceArities      = foldMap instArities instances
-              , ifaceGenerics     = foldMap instGenerics instances
+              , ifaceGenerics     = foldMap (now . instGenerics) instances
               , ifaceClasses      = M.map fst classes
               , ifaceClassKinds   = M.map snd classes
               , ifaceSlots        = slots
               , ifaceInstances    = instances
               , ifaceMentions     = mempty
-              , ifaceHash         = fingerprint (classes, slots, M.map instHash instances)
-              }
+              , ifaceHash         = hash
+              })
     where
-    (classes, slots, instances) = go mempty mempty mempty mempty (alwaysMentioned <> moduleNames md : map ifaceMentions deps)
+    hash = fingerprint (classes, slots, M.map instHash instances)
+
+    (classes, slots, instances) = go mempty mempty mempty mempty (alwaysMentioned : names : mentions)
 
     go cs ss ts is mentioned
         | M.null cs' && M.null ss' && S.null ts' = (cs, ss, is)
         | otherwise = go allCs (ss <> ss') (ts <> ts') (is <> is')
                          (map (classNames . fst) (M.elems cs') <> map slotNames (M.elems ss') <> map instMentions (M.elems is'))
         where
-        ss'   = M.unions [ M.restrictKeys (visibleSlots visible) names | names <- mentioned ] `M.difference` ss
-        cs'   = M.unions [ M.restrictKeys (visibleClasses visible) names | names <- mentioned <> [methodsOf mentioned] ] `M.difference` cs
-        ts'   = S.unions [ M.keysSet (M.restrictKeys (visibleInstances visible) names) | names <- mentioned ] S.\\ ts
+        ss'   = M.unions [ M.restrictKeys (visibleSlots visible) ns | ns <- mentioned ] `M.difference` ss
+        cs'   = M.unions [ M.restrictKeys (visibleClasses visible) ns | ns <- mentioned <> [methodsOf mentioned] ] `M.difference` cs
+        ts'   = S.unions [ M.keysSet (M.restrictKeys (visibleInstances visible) ns) | ns <- mentioned ] S.\\ ts
         allCs = cs <> cs'
         is'   = M.fromList ([ ((c, t), inst) | (t, byClass) <- at ts', (c, inst) <- M.toList (M.intersection byClass allCs) ]
                             <> [ ((c, t), inst) | (t, byClass) <- at ts, (c, inst) <- M.toList (M.intersection byClass cs') ])
 
     at = M.toList . M.restrictKeys (visibleInstances visible)
 
-    methodsOf mentioned = S.fromList (concat [ M.elems (M.restrictKeys (visibleMethods visible) names) | names <- mentioned ])
+    methodsOf mentioned = S.fromList (concat [ M.elems (M.restrictKeys (visibleMethods visible) ns) | ns <- mentioned ])
 
 -- | The types of literals, and of what the compiler makes itself.
 alwaysMentioned :: Set ByteString
@@ -302,13 +311,19 @@ typeNames = \case
 -- | With no orphans, local checks already make each instance unique in a
 -- program; this turns any slip into a proper error.
 checkInstanceOrigins :: [Interface] -> Either ByteString ()
-checkInstanceOrigins ifaces =
-    case [ (k, ms) | (k, ms) <- M.toList origins, S.size ms > 1 ] of
-        []               -> Right ()
-        ((c, t), ms) : _ -> Left $ [i|instance #{renderName c} #{renderName t} is defined in more than one module: |]
-                                <> C8.intercalate ", " (S.toList ms)
+checkInstanceOrigins ifaces = mapM_ (Left . uncurry definedTwice) [ x | x@(_, ms) <- M.toList origins, S.size ms > 1 ]
     where
     origins = M.fromListWith (<>) [ (k, S.singleton (instModule inst)) | iface <- ifaces, (k, inst) <- M.toList (ifaceInstances iface) ]
+
+definedTwice :: (ByteString, ByteString) -> Set ByteString -> ByteString
+definedTwice (c, t) ms = [i|instance #{renderName c} #{renderName t} is defined in more than one module: |] <> C8.intercalate ", " (S.toList ms)
+
+-- | The same check, of a module and those before it.
+clashing :: Visible -> Visible -> Either ByteString ()
+clashing before new = sequence_
+    [ Left (definedTwice (c, t) (S.fromList [instModule a, instModule b]))
+    | (t, byClass) <- M.toList (visibleInstances new)
+    , (c, (a, b)) <- M.toList (M.intersectionWith (,) (M.findWithDefault mempty t (visibleInstances before)) byClass) ]
 
 nullaryFunctions :: [Interface] -> Set ByteString
 nullaryFunctions = M.keysSet . M.filter (== 0) . foldMap ifaceArities

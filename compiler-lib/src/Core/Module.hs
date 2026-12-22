@@ -112,7 +112,9 @@ data Import s =
     Import { importModule    :: !ModuleName
            , importBare      :: !(Maybe [Export s])
            , importQualified :: !(Maybe (ModuleName, Maybe [Export s]))
-           } deriving (Eq, Show)
+           } deriving (Eq, Show, Generic)
+
+instance Serialise s => Serialise (Import s)
 
 -- | import M: every name, which can be qualified by M too.
 wholeModule :: ModuleName -> Import s
@@ -122,7 +124,9 @@ data Export s = ExportFun !s            -- ^ f
               | ExportType !s           -- ^ T: the type, but not its constructors
               | ExportTypeAll !s        -- ^ T(..): the type and all its constructors
               | ExportTypeWith !s ![s]  -- ^ T(A, B): the type and the constructors named
-                  deriving (Eq, Show)
+                  deriving (Eq, Show, Generic)
+
+instance Serialise s => Serialise (Export s)
 
 data TypeSig s =
     TypeSig !s ![Pred s] !(Type s)

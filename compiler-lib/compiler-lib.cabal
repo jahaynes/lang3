@@ -60,7 +60,7 @@ library
                       Transform.Monomorphise.Program
                       Transform.Monomorphise.Specialise
                       Transform.Names
-                      TypeSystem.Cache
+                      TypeSystem.Incremental
                       TypeSystem.CallGraph
                       TypeSystem.CheckProgram
                       TypeSystem.Class
@@ -105,7 +105,7 @@ test-suite compiler-lib-test
                       Transform.MonomorphiseProgramTest
                       Transform.MonomorphiseTest
                       Transform.NamesTest
-                      TypeSystem.CacheTest
+                      TypeSystem.IncrementalTest
                       TypeSystem.CheckProgramTest
                       TypeSystem.EffectsTest
                       TypeSystem.InferTest
