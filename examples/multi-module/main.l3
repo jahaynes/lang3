@@ -1,20 +1,25 @@
 import Collections.List (List(..))
-import Data.Tree
-import Data.RedBlackTree
-import Util
-import String.UTF8.IO
+import Data.RedBlackTree (RedBlackTree) qualified as RB
+import Data.Tree (Tree) qualified as T
+import String.UTF8.IO (putStrLn)
+import Util (double, range, sum, decimal)
 
+xs : List Int
 xs = Cons 3 (Cons 1 (Cons 3 (range 4)))
 
-tree = Data.Tree.fromList xs
+tree : Tree Int
+tree = T.fromList xs
 
-redBlack = Data.RedBlackTree.fromList xs
+redBlack : RedBlackTree Int
+redBlack = RB.fromList xs
 
-found = sum (map (\x. if Data.RedBlackTree.member x redBlack then 1 else 0) (range 6))
+found : Int
+found = sum (map (\x. if RB.contains x redBlack then 1 else 0) (range 6))
 
-result = sum (map double (Data.Tree.toList tree))
-       + Data.Tree.depth tree * 100
-       + Data.RedBlackTree.depth redBlack * 1000
+result : Int
+result = sum (map double (T.toList tree))
+       + T.depth tree * 100
+       + RB.depth redBlack * 1000
        + found
 
 main : () ->IO ()

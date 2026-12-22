@@ -1,8 +1,13 @@
-import Collections.List (List(..))
+import Collections.List (List(..)) qualified as L
 
-export (Tree(..), insert, fromList, toList, size, depth)
+export (Tree, insert, fromList, toList, size, depth)
 
 Tree a = Leaf | Node (Tree a) a (Tree a)
+
+instance Foldable Tree
+    fold f z t = case t of
+        Leaf -> z
+        Node l x r -> fold f (f (fold f z l) x) r
 
 insert : Ord a => (a, Tree a) -> Tree a
 insert x t = case t of
@@ -13,9 +18,7 @@ insert x t = case t of
         EQ -> t
 
 fromList : Ord a => List a -> Tree a
-fromList xs = case xs of
-    Nil -> Leaf
-    Cons y ys -> insert y (fromList ys)
+fromList xs = L.foldr insert Leaf xs
 
 toList : Tree a -> List a
 toList t = onto t Nil
@@ -26,9 +29,7 @@ onto t acc = case t of
     Node l x r -> onto l (Cons x (onto r acc))
 
 size : Tree a -> Int
-size t = case t of
-    Leaf -> 0
-    Node l _ r -> size l + 1 + size r
+size t = fold (\n _. n + 1) 0 t
 
 depth : Tree a -> Int
 depth t = case t of

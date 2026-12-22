@@ -1,10 +1,15 @@
-import Collections.List (List(..))
+import Collections.List (List(..)) qualified as L
 
-export (Color(..), RedBlackTree(..), insert, member, fromList, toList, size, depth)
+export (RedBlackTree, insert, contains, fromList, toList, size, depth)
 
 Color = Red | Black
 
 RedBlackTree a = E | T Color (RedBlackTree a) a (RedBlackTree a)
+
+instance Foldable RedBlackTree
+    fold f z t = case t of
+        E -> z
+        T _ l x r -> fold f (f (fold f z l) x) r
 
 insert : Ord a => (a, RedBlackTree a) -> RedBlackTree a
 insert x t = blacken (ins x t)
@@ -30,18 +35,16 @@ balance c l x r = case T c l x r of
     T Black a x (T Red b y (T Red c z d)) -> T Red (T Black a x b) y (T Black c z d)
     t -> t
 
-member : Ord a => (a, RedBlackTree a) -> Bool
-member x t = case t of
+contains : Ord a => (a, RedBlackTree a) -> Bool
+contains x t = case t of
     E -> False
     T _ l y r -> case compare x y of
-        LT -> member x l
-        GT -> member x r
+        LT -> contains x l
+        GT -> contains x r
         EQ -> True
 
 fromList : Ord a => List a -> RedBlackTree a
-fromList xs = case xs of
-    Nil -> E
-    Cons y ys -> insert y (fromList ys)
+fromList xs = L.foldr insert E xs
 
 toList : RedBlackTree a -> List a
 toList t = onto t Nil
@@ -52,9 +55,7 @@ onto t acc = case t of
     T _ l x r -> onto l (Cons x (onto r acc))
 
 size : RedBlackTree a -> Int
-size t = case t of
-    E -> 0
-    T _ l _ r -> size l + 1 + size r
+size t = fold (\n _. n + 1) 0 t
 
 depth : RedBlackTree a -> Int
 depth t = case t of
