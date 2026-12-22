@@ -8,6 +8,7 @@ import CodeGen.AbstractMachine.InstructionSet (Signedness (..))
 import Core.Expression                        (Op (..))
 import Interpret.Eval                         (Eval (..))
 
+import           Data.Bits               ((.&.), (.|.))
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.String             (IsString)
@@ -41,11 +42,13 @@ wordArithmetic = \case
     _     -> Nothing
 
 -- | On a machine's registers, so a Word is given as the Int with its bits.
+-- And and Or are bitwise, as every target's are: they're only given tags
+-- that are 0 or 1.
 binOp :: Signedness -> Op -> Int -> Int -> Run Int
 binOp sign op x y =
     case (sign, op) of
-        (_, And) -> pure (bool (x /= 0 && y /= 0))
-        (_, Or)  -> pure (bool (x /= 0 || y /= 0))
+        (_, And) -> pure (x .&. y)
+        (_, Or)  -> pure (x .|. y)
         (Signed, _)   | Just f <- intArithmetic op  -> f x y
         (Unsigned, _) | Just f <- wordArithmetic op -> fromIntegral <$> f (word x) (word y)
         _        -> pure (bool (comparison op order))
