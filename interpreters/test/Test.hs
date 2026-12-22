@@ -84,6 +84,14 @@ main = defaultMain $ testGroup "interpreters"
             , "main = if even 10 then 1 else 0"
             ]) "1"
 
+    , testCase "a callee can save a register that a comparison of Bytes clobbered" $
+        runsTo (C8.unlines
+            [ "primitive bytesEquals : (Bytes, Bytes) -> Bool"
+            , "g n = if n == 0 then 0 else g (n - 1) + n"
+            , "f s n = if bytesEquals s \"a\" then g n + 1 else g n + 2"
+            , "main = f \"a\" 3 + f \"b\" 4"
+            ]) "19"
+
     , testCase "closure captures" $
         runsTo "main = let a = 10 in let f x = x + a in f 5" "15"
 

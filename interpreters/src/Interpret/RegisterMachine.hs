@@ -20,12 +20,13 @@ import           Data.String.Interpolate (i)
 import qualified Data.Vector as V
 
 data Frame =
-    Frame !Label !(IntMap Int) !(IntMap Int) ![Instr Reg Label] !(Terminator Reg Label)
+    Frame !Label !(IntMap (Maybe Int)) !(IntMap Int) ![Instr Reg Label] !(Terminator Reg Label)
 
 data Machine =
     Machine { fun      :: !Label
             , regs     :: !(IntMap Int)
-            , slots    :: !(IntMap Int)
+            , slots    :: !(IntMap (Maybe Int))
+              -- ^ Nothing is what an unset register held
             , args     :: !(IntMap Int)
             , hostArgs :: !(IntMap Int)
             , calls    :: ![Frame]
@@ -140,8 +141,10 @@ runRegisterMachine t prog = do
                 pure (maybe m' (set m' (targetHostResult t)) result)
         ArgOut k s       -> (\v -> m { args = IM.insert k v (args m) }) <$> reg m s
         ArgIn d k        -> maybe (failWith [i|argument #{k} was not passed|]) (pure . set m d) (IM.lookup k (args m))
-        Spill k s        -> (\v -> m { slots = IM.insert k v (slots m) }) <$> reg m s
-        Reload d k       -> maybe (failWith [i|#{renderLabel (fun m)}: reload of empty slot #{k}|]) (pure . set m d) (IM.lookup k (slots m))
+        -- A function saves a register its caller might not have set, which is
+        -- only wrong if it's then read.
+        Spill k (Reg s)  -> pure m { slots = IM.insert k (IM.lookup s (regs m)) (slots m) }
+        Reload d k       -> maybe (failWith [i|#{renderLabel (fun m)}: reload of empty slot #{k}|]) (pure . maybe m { regs = destroy [d] (regs m) } (set m d)) (IM.lookup k (slots m))
 
     callee m = \case
         Direct l   -> pure l
