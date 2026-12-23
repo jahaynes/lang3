@@ -14,6 +14,7 @@ import           Control.Monad              (foldM, forM_, unless, when)
 import           Control.Monad.Trans.Class  (lift)
 import           Control.Monad.Trans.Reader (ReaderT, asks, runReaderT)
 import           Control.Monad.Trans.State  (StateT, execStateT, get, gets, modify', put)
+import           Data.Bifunctor             (first)
 import           Data.ByteString            (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Foldable              (toList)
@@ -66,9 +67,13 @@ type Compile a =
     ReaderT Env (StateT CState (Either ByteString)) a
 
 data Shell
-    = ClosureShell !R ![(Name, NExpr Ty Name)] !(Map Name Name) !Name
-    | DataShell !R ![(Name, NExpr Ty Name)] ![Atom Ty Name]
+    = ClosureShell !R ![Binding] !(Map Name Name) !Name
+    | DataShell !R ![Binding] ![Atom Ty Name]
     | CopyShell !R !(NExpr Ty Name)
+
+data Binding
+    = Plain !Name !(NExpr Ty Name)
+    | Recursive ![(Ty, Name, NExpr Ty Name)]
 
 -- | The runtime's own functions, the program's entry and the trap, and a
 -- unit for each module.
@@ -466,7 +471,7 @@ bindLet n e = valueN e >>= bind n
 bindLetRec :: [(Ty, Name, NExpr Ty Name)] -> Compile ()
 bindLetRec bs = do
     mapM_ (\(_, n, e) -> bindLet n e) plain
-    shells <- traverse shell recursive
+    shells <- traverse (shell names) recursive
     let (copies, direct) = partition isCopy shells
     mapM_ fill (direct <> copies)
     where
@@ -478,14 +483,18 @@ bindLetRec bs = do
         CopyShell{} -> True
         _           -> False
 
-shell :: (Ty, Name, NExpr Ty Name) -> Compile Shell
-shell (t, n, e) = do
+shell :: Set Name -> (Ty, Name, NExpr Ty Name) -> Compile Shell
+shell names (t, n, e) = do
     r <- bindFresh n
     case lets e of
         (prefix, CExpr (CMkClo _ captured f)) -> do
             closureShell r
             pure (ClosureShell r prefix captured f)
         (prefix, CExpr (CDataCon _ c xs)) -> do
+            -- TypeSystem.RecursiveValues has checked this, so it's an
+            -- optimisation that would have broken it.
+            unless (storesPrefix names prefix) $
+                failWith [i|Internal error: #{renderName n} is used before its fields are written|]
             con <- constructor c (length xs)
             emit (Alloc r (1 + length xs))
             writeTag r con
@@ -508,12 +517,12 @@ shell (t, n, e) = do
 fill :: Shell -> Compile ()
 fill = \case
     ClosureShell r prefix captured f -> do
-        mapM_ (uncurry bindLet) prefix
+        mapM_ bindPrefix prefix
         checkCaptures captured f
         er <- buildEnv captured
         fillClosure r f er
     DataShell r prefix xs -> do
-        mapM_ (uncurry bindLet) prefix
+        mapM_ bindPrefix prefix
         traverse atom xs >>= writeFields r
     CopyShell r e -> do
         v <- valueN e
@@ -522,10 +531,46 @@ fill = \case
             emit (ReadHeap x v off)
             emit (WriteHeap r off x)
 
-lets :: NExpr Ty Name -> ([(Name, NExpr Ty Name)], NExpr Ty Name)
+bindPrefix :: Binding -> Compile ()
+bindPrefix = \case
+    Plain n e    -> bindLet n e
+    Recursive bs -> bindLetRec bs
+
+lets :: NExpr Ty Name -> ([Binding], NExpr Ty Name)
 lets = \case
-    NLet _ n e b -> let (prefix, final) = lets b in ((n, e) : prefix, final)
+    NLet _ n e b -> first (Plain n e :) (lets b)
+    NLetRec bs b -> first (Recursive bs :) (lets b)
     e            -> ([], e)
+
+-- | Whether evaluating these, in order, does no more with the names than
+-- store them, as what they're bound to has no fields yet. A variable bound to
+-- something that has one of the names is as good as one.
+storesPrefix :: Set Name -> [Binding] -> Bool
+storesPrefix names = \case
+    []       -> True
+    b : rest -> all (stores names . snd) (bound b) && storesPrefix (having b) rest
+    where
+    bound = \case
+        Plain n e    -> [(n, e)]
+        Recursive bs -> [ (n, e) | (_, n, e) <- bs ]
+
+    having b | any (mentions names . snd) (bound b) = names <> S.fromList (map fst (bound b))
+             | otherwise                            = names
+
+stores :: Set Name -> NExpr Ty Name -> Bool
+stores names e
+    | not (mentions names e) = True
+    | otherwise = case e of
+        AExpr _                -> True
+        CExpr CMkClo{}         -> True
+        CExpr CDataCon{}       -> True
+        CExpr (CCase _ s alts) -> not (mentions names (AExpr s)) && all (stores names . snd) alts
+        CExpr _                -> False
+        NLet _ n a b           -> storesPrefix names [Plain n a, result b]
+        NLetRec bs b           -> storesPrefix names [Recursive bs, result b]
+        NTerminate _           -> False
+    where
+    result = Plain "_"
 
 mentions :: Set Name -> NExpr Ty Name -> Bool
 mentions ns = goN

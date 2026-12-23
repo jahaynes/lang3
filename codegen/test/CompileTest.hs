@@ -1,14 +1,19 @@
 module CompileTest ( tests ) where
 
 import CodeGen                                (codegen, codegenUnits)
+import CodeGen.AbstractMachine.Compile        (compileUnits)
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Function (..), Instr (..), Label (..), Program (..), Static (..), Terminator (..), Unit (..))
-import Core.Expression                        (Op (..))
-import Core.Module                            (ModuleName (..), mainModuleName)
+import Core.Expression                        (Op (..), Term (..))
+import Core.Module                            (Module (..), ModuleName (..), entryPoint, mainModuleName)
 import Loader                                 (fromDisk, libraryDir, loadSource, loadWith)
-import TypeSystem.CheckProgram                (checkProgram)
+import Pipeline                               (compileModules)
+import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
+import TypeSystem.CheckProgram                (CheckedModule (..), checkProgram)
+import TypeSystem.Types                       (MType (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.List.NonEmpty      (NonEmpty (..))
 import qualified Data.Map.Strict as M
 
 import Test.Tasty       (TestTree, testGroup)
@@ -52,6 +57,14 @@ tests = testGroup "Compile"
             traps "Main.f" "f m = case m of\n    Just 1 -> 1\n    Nothing -> 0\nmain = f (Just 1)" 1
         ]
 
+    -- Inference rejects such a program, so this is as an optimisation could
+    -- leave it.
+    , testCase "a recursive constructor can't be used before its fields are written" $ do
+        let cons x xs = CExpr (CDataCon list "Main.Cons" (ATerm (LitInt x) :| [ATerm (Var list xs)]))
+        recursiveValue (cons 2 "xs") (cons 1 "ys") >>= either (assertFailure . C8.unpack) pure
+        recursiveValue (CExpr (CApp list (ATerm (Var (MTyArr [list] list) "Main.tl")) [ATerm (Var list "xs")])) (cons 1 "ys")
+            >>= (@?= Left "Internal error: xs is used before its fields are written")
+
     , testGroup "each module is a unit"
 
         [ testCase "and Main's has the start" $
@@ -93,6 +106,22 @@ tests = testGroup "Compile"
 
     libSrc  = "export (twice, inc, greeting, four)\n\ntwice : (a -> a, a) -> a\ntwice f x = f (f x)\n\ninc x = x + 1\n\ngreeting = \"hello\"\n\nfour = twice inc 2\n"
     mainSrc = "import Lib\n\nmain = if greeting == \"hello\" then twice inc 1 + four else 0\n"
+
+list :: MType ByteString
+list = MTyApp (MTyCon "Main.List") (MTyCon "Int")
+
+-- | Compile letrec xs = (let ys = this in that) in 0.
+recursiveValue :: NExpr (MType ByteString) ByteString -> NExpr (MType ByteString) ByteString -> IO (Either ByteString ())
+recursiveValue ys xs = do
+    loaded <- loadSource [] "List a = Nil | Cons a (List a)\ntl : List Int -> List Int\ntl xs = case xs of\n    Nil -> Nil\n    Cons _ ys -> ys\nmain = case tl Nil of\n    _ -> 0\n"
+    checked <- either (assertFailure . C8.unpack) pure (loaded >>= checkProgram)
+    ms <- either (assertFailure . C8.unpack) pure (compileModules mempty checked)
+    pure (() <$ compileUnits (concatMap (getDataDefns . cmTyped) checked)
+                    [ (m, [], map define fs) | (m, NModule fs) <- ms, m == mainModuleName ])
+    where
+    define f@(NFun n t fvs ps _)
+        | n == entryPoint = NFun n t fvs ps (NLetRec [(list, "xs", NLet list "ys" ys xs)] (AExpr (ATerm (LitInt 0))))
+        | otherwise       = f
 
 -- | A function is one block, with these operators.
 arithmetic :: ByteString -> ByteString -> [Op] -> Assertion

@@ -20,6 +20,7 @@ import TypeSystem.Effects
 import TypeSystem.InferExpression
 import TypeSystem.Kinds
 import TypeSystem.Recursion        (checkRecursion)
+import TypeSystem.RecursiveValues  (checkRecursiveValues)
 import TypeSystem.Types
 import TypeSystem.TypesCallGraph   (buildModuleGraph)
 
@@ -156,6 +157,8 @@ inferModuleWith imported md = inlinePrimitives <$> do
                      , getContexts = M.filter (not . null) (M.map snd typed) }
 
     at (Function entryPoint) (checkEntryPoint typed)
+
+    forM_ (getFunDefns typedMd) $ \(Fun n e) -> at (Function n) (checkRecursiveValues (untyped M.! n) e)
 
     typedMd <$ checkRecursion ce env typedMd
 

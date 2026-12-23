@@ -69,6 +69,7 @@ library
                       TypeSystem.Interface
                       TypeSystem.Kinds
                       TypeSystem.Recursion
+                      TypeSystem.RecursiveValues
                       TypeSystem.Types
                       TypeSystem.TypesCallGraph
     other-modules:    Paths_compiler_lib

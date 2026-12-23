@@ -63,7 +63,8 @@ evalN funs = go
 
         NLet _ n e body -> do
             v <- go env e
-            v `seq` go (M.insert n v env) body
+            -- Not forced: it could be a recursive value that's being defined.
+            go (M.insert n v env) body
 
         NLetRec bs body -> do
             env' <- bindRec env [ (n, \e -> go e x) | (_, n, x) <- bs ]

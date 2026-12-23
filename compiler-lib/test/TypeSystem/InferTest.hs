@@ -493,7 +493,72 @@ tests = testGroup "Infer"
                 , "main = 0"
                 ])
         ]
+
+    , testGroup "a value defined in terms of itself"
+
+        [ testCase "can be stored in its own fields" $
+            mapM_ (compiles . recursive)
+                [ "Cons 1 xs"
+                , "Cons 2 (Cons 3 xs)"
+                , "let ys = Cons 3 xs in Cons 2 ys"
+                , "Cons 1 (let ys = Cons 2 xs in ys)"
+                , "Cons 1 (if hd Nil == 0 then xs else Nil)"
+                , "Cons (hd (Cons 1 Nil)) xs"
+                , "Cons (let xs = Cons 1 Nil in hd xs) xs" ]
+
+        , testCase "can be used by a function in its fields" $
+            compiles (lists <> "main = let fs = Cons (\\n. n + size fs) Nil in size fs")
+
+        , testCase "can't be used to find them" $
+            mapM_ (rejected . recursive)
+                [ "Cons 1 (tl xs)"
+                , "Cons (hd xs + 1) Nil"
+                , "Cons (case xs of\n    Nil -> 1\n    Cons y ys -> y) Nil"
+                , "Cons 1 (if hd xs == 0 then xs else Nil)"
+                , "Cons 1 (Cons (hd xs) Nil)" ]
+
+        , testCase "can't be used through a function, or another name" $
+            mapM_ (rejected . recursive)
+                [ "Cons (call (\\n. hd xs + n) 5) Nil"
+                , "let f = \\n. hd xs + n in Cons (f 1) Nil"
+                , "let ys = xs in Cons (hd ys) Nil"
+                , "let ys = Cons 1 xs in Cons (hd (tl ys)) Nil"
+                , "let go n = if n == 0 then hd xs else go (n - 1) in Cons (go 3) Nil" ]
+
+        , testCase "has to be a constructor, whatever a function would give" $
+            mapM_ (rejected . recursive) [ "xs", "tl xs", "cons7 xs", "if hd Nil == 0 then Cons 1 xs else Nil" ]
+
+        , testCase "is found anywhere in a definition" $
+            rejected (lists <> "f n = case n of\n    0 -> 0\n    _ -> (\\m. let xs = Cons m (tl xs) in hd xs) n\nmain = f 1")
+
+        , testCase "can be a function, which stops the program if it's called too early" $
+            compiles "g : (Int -> Int) -> Int -> Int\ng f = \\n. n + 1\nmain = let f = g (\\y. f y) in f 3"
+        ]
     ]
+    where
+    recursive e = lists <> "main = let xs = " <> e <> " in hd xs"
+
+    rejected src = rejectsWith src "s is defined in terms of itself, but isn't a function"
+
+    lists = C8.unlines
+        [ "List a = Nil | Cons a (List a)"
+        , "hd : List Int -> Int"
+        , "hd xs = case xs of"
+        , "    Nil -> 0"
+        , "    Cons y ys -> y"
+        , "tl : List Int -> List Int"
+        , "tl xs = case xs of"
+        , "    Nil -> Nil"
+        , "    Cons y ys -> ys"
+        , "size : List a -> Int"
+        , "size xs = case xs of"
+        , "    Nil -> 0"
+        , "    Cons y ys -> 1 + size ys"
+        , "cons7 : List Int -> List Int"
+        , "cons7 ys = Cons 7 ys"
+        , "call : (Int -> Int, Int) -> Int"
+        , "call f n = f n"
+        ]
 
 compiles :: ByteString -> Assertion
 compiles src =

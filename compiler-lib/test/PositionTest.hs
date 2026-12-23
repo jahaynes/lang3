@@ -65,6 +65,8 @@ tests = testGroup "Error positions"
             fails ["main =", "    let x = 1", "    x + \"a\""] "3:7: Unification fail: Int <-> Bytes"
         , testCase "a call" $
             fails ["f x = x + 1", "main =", "    f \"a\""] "3:5: Unification fail: Int <-> Bytes"
+        , testCase "a value that needs itself" $
+            failsStarting ["L = N | C L", "f : L -> L", "f x = x", "main =", "    let y = 1", "    let xs = C (f xs)", "    y"] "In <main>: 6:9: xs is defined in terms of itself"
         , testCase "a call with too many arguments" $
             fails ["f x = x + 1", "main = 1 + f 1 2"]
                 "2:12: over-application: f has type Int -> Int, so takes 1 parameter, but is given 2 arguments; to call the function it returns, nest the applications"
