@@ -5,7 +5,6 @@ module TypeSystem.InferModule ( Imported (..)
                               ) where
 
 import Core.Expression             (Expr (..), Term (..), hole)
-import Core.FreeVars               (freeVars)
 import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), declaredInstance, entryPoint)
 import Core.Position               (Declared (..), Located (..), Pos, Positions, locate, locateDeclared, renderLocated, renderPos,
                                     unlocated)
@@ -136,16 +135,14 @@ inferModuleWith imported md = inlinePrimitives <$> do
                     (envDelta, typed) <- inferGroup ce positions describeDefn atTopLevel env defs
                     pure (envDelta `M.union` env, M.fromList typed `M.union` done)
 
-        -- Running the program evaluates its entry point once, so that can
-        -- do IO. A definition using it would evaluate it again.
-        atTopLevel n e
-            | n /= entryPoint = from n (Allow (Within "in a top-level value, which must be pure" e mempty))
-            | entryPointUsed  = from n (Allow (Within "in the program's entry point, as a definition uses it" e mempty))
-            | otherwise       = from n (Allow (Within "in the program's entry point" e (Effect knownEffects mempty)))
+        -- A value's type has nowhere to say that evaluating it does IO, so
+        -- it can't, and nor can the entry point unless it's a function.
+        atTopLevel n e = from n (Allow (Within why e mempty))
+            where
+            why | n == entryPoint = "in a top-level value, which must be pure: to do IO, define " <> renderName n <> " () = ..."
+                | otherwise       = "in a top-level value, which must be pure"
 
         from n = Located (M.lookup (Function n) positions)
-
-        entryPointUsed = any (S.member entryPoint . freeVars) untyped
 
         instanceOf = M.fromList [ (f, Pred c t) | InstanceDefn _ c t ms <- getInstances md, (_, f) <- ms ]
 

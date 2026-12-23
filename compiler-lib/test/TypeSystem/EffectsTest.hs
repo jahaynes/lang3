@@ -135,16 +135,17 @@ tests = testGroup "TypeSystem.Effects"
         , testCase "but can be an IO function" $
             accepts ["x = put", "y = \\(). put 1"]
 
-        , testCase "the entry point can do IO" $ do
-            runs ["main = put 1"]
-            runs ["main : Int", "main = put 1 + put 2"]
+        , testCase "the entry point can do IO if it's a function" $ do
+            runs ["main () = put 1"]
+            runs ["main : () ->IO Int", "main () = put 1 + put 2"]
+            runs ["run () = put 1", "main = run"]
 
-        , testCase "but not if a definition uses it" $ do
+        , testCase "but not if it's a value" $ do
             runs ["main = 1", "x = main"]
-            compiles [] (C8.unlines (init prelude <> ["main = put 1", "x = main"])) >>=
-                fails "main: effect IO isn't allowed in the program's entry point, as a definition uses it"
-            compiles [] (C8.unlines (init prelude <> ["main : Int", "main = if put 1 == 1 then 1 else main"])) >>=
-                fails "as a definition uses it"
+            compiles [] (C8.unlines (init prelude <> ["main = put 1"])) >>=
+                fails "main: effect IO isn't allowed in a top-level value, which must be pure: to do IO, define main () = ..."
+            compiles [] (C8.unlines (init prelude <> ["main : Int", "main = put 1 + put 2"])) >>=
+                fails "main: effect IO isn't allowed in a top-level value"
 
         , testCase "nor can a value it uses" $
             compiles [] (C8.unlines (init prelude <> ["x = put 1", "main = x"])) >>=

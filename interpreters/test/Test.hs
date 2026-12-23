@@ -152,7 +152,7 @@ main = defaultMain $ testGroup "interpreters"
             , "sum xs = case xs of"
             , "  Nil -> 0"
             , "  Cons y ys -> y + sum ys"
-            , "main = sum (puts (map (\\x. x * 2) (Cons 1 (Cons 2 Nil))))"
+            , "main () = sum (puts (map (\\x. x * 2) (Cons 1 (Cons 2 Nil))))"
             ]) "6"
 
     , testCase "map with a partially applied constructor" $
@@ -300,8 +300,9 @@ main = defaultMain $ testGroup "interpreters"
         [ testCase "prints, in order" $
             prints "main () = case putLine \"one\" of\n  () -> case putLine \"two\" of\n    () -> 3" ["one", "two"] "3"
 
-        , testCase "from a main that's a value" $
-            prints "main = let u = putLine \"hi\" in 0" ["hi"] "0"
+        , testCase "but not from a main that's a value" $
+            failsWith "In <main>: 1:1: main: effect IO isn't allowed in a top-level value, which must be pure: to do IO, define main () = ..."
+                "main = let u = putLine \"hi\" in 0"
 
         , testCase "from a main that gives (), which gives 0" $ do
             prints "main () = putLine \"hi\"" ["hi"] "0"
