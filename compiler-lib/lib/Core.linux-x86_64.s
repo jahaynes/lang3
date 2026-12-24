@@ -62,8 +62,8 @@ l3_host_Core_Bytes_byteAt:
 
 # Unsigned comparisons: to <= length, then from <= to, which rules out a
 # negative from or to too.
-.weak l3_host_Core_Bytes_slice
-l3_host_Core_Bytes_slice:
+.weak l3_host_Core_Bytes_copyRange
+l3_host_Core_Bytes_copyRange:
     cmp rdx, qword ptr [rdi]
     ja 1f
     cmp rsi, rdx
@@ -83,7 +83,7 @@ l3_host_Core_Bytes_slice:
     rep movsb
     ret
 1:
-    lea rdi, [rip + slice_out_of_range]
+    lea rdi, [rip + copyRange_out_of_range]
     jmp l3_fail
 
 .weak l3_host_Core_IO_putLine
@@ -169,9 +169,9 @@ out_of_range:
     .ascii "byteAt: index out of range"
 
 .balign 8
-slice_out_of_range:
-    .quad 25
-    .ascii "slice: index out of range"
+copyRange_out_of_range:
+    .quad 29
+    .ascii "copyRange: index out of range"
 
 .bss
 .balign 8

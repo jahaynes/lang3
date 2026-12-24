@@ -183,7 +183,7 @@ emitRuntime arities = encode WasmModule
     , wasmCustom  = []
     }
     where
-    messages = ["out of memory", "a recursive binding was used before it was defined", "byteAt: index out of range", "slice: index out of range"]
+    messages = ["out of memory", "a recursive binding was used before it was defined", "byteAt: index out of range", "copyRange: index out of range"]
     (addrs, heap) = place 8 (map (B.length . string) messages)
     msg m = W.I64Const (M.fromList (zip messages addrs) M.! m)
 
@@ -425,8 +425,8 @@ bytesBodies =
     , ("bytes_byteAt", \typeIx msg -> Body "Core.Bytes.byteAt" (typeIx (FuncType 2 1)) 0 $
           [W.LocalGet 1] <> len 0 <> [W.i64GeU, W.If (failing msg "byteAt: index out of range")]
           <> [W.LocalGet 0, W.LocalGet 1, W.i64Add, W.i32WrapI64, W.Load8U 8])
-    , ("bytes_slice", \typeIx msg -> Body "Core.Bytes.slice" (typeIx (FuncType 3 1)) 2 $
-          [W.LocalGet 2] <> len 0 <> [W.i64GtU, W.LocalGet 1, W.LocalGet 2, W.i64GtU, W.i32Or, W.If (failing msg "slice: index out of range")]
+    , ("bytes_copyRange", \typeIx msg -> Body "Core.Bytes.copyRange" (typeIx (FuncType 3 1)) 2 $
+          [W.LocalGet 2] <> len 0 <> [W.i64GtU, W.LocalGet 1, W.LocalGet 2, W.i64GtU, W.i32Or, W.If (failing msg "copyRange: index out of range")]
           <> [W.LocalGet 2, W.LocalGet 1, W.i64Sub, W.LocalSet 3]
           <> new 3 4
           <> copy 4 [W.I64Const 0] 0 [W.LocalGet 1] 3

@@ -180,7 +180,7 @@ function coreHost(heap, runtime) {
             append: runtime.bytes_append,
             length: runtime.bytes_length,
             byteAt: runtime.bytes_byteAt,
-            slice:  runtime.bytes_slice,
+            copyRange: runtime.bytes_copyRange,
         },
         "Core.Word": {
             toWord: n => n,

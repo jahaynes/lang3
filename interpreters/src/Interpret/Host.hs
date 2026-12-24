@@ -40,9 +40,9 @@ implementations = M.fromList
     , ("Core.Bytes.byteAt", \case
           [VBytes s, VInt k] -> maybe (failWith "byteAt: index out of range") (pure . VWord) (byteAt s k)
           args               -> failWith [i|bad arguments for byteAt: #{unwords (map renderValue args)}|])
-    , ("Core.Bytes.slice", \case
-          [VBytes s, VInt from, VInt to] -> maybe (failWith "slice: index out of range") (pure . VBytes) (byteSlice s from to)
-          args                           -> failWith [i|bad arguments for slice: #{unwords (map renderValue args)}|])
+    , ("Core.Bytes.copyRange", \case
+          [VBytes s, VInt from, VInt to] -> maybe (failWith "copyRange: index out of range") (pure . VBytes) (byteSlice s from to)
+          args                           -> failWith [i|bad arguments for copyRange: #{unwords (map renderValue args)}|])
     , ("Core.IO.putLine", \case
           [VBytes s]  -> Output s (pure unit)
           args        -> failWith [i|bad arguments for putLine: #{unwords (map renderValue args)}|])

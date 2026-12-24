@@ -76,23 +76,43 @@ tests = testGroup "WebAssembly"
             , "result = toInt (total \"a\195\169\" 0) + 1000 * length \"a\195\169\" + 10000 * length \"\""
             ]) "3461"
 
-    , testCase "Bytes can be sliced" $
+    , testCase "a range of Bytes can be copied" $
         printsTo (C8.unlines
-            [ "import Core.Bytes (slice)"
+            [ "import Core.Bytes (copyRange)"
             , "main () ="
-            , "    putLine (slice \"hello\" 1 4 <> slice \"hello\" 0 0 <> slice \"hello\" 5 5 <> slice \"hello\" 0 5)"
+            , "    putLine (copyRange \"hello\" 1 4 <> copyRange \"hello\" 0 0 <> copyRange \"hello\" 5 5 <> copyRange \"hello\" 0 5)"
             , "    0"
             ]) "" "ellhello\n"
+
+    -- Copying each tail of 100 KB would take 5 GB, more than the heap holds.
+    , testCase "a Slice's tails aren't copied, and the smallest Int is read and written" $
+        printsTo (C8.unlines
+            [ "import Core.Int qualified as I (toDecimal, fromDecimal)"
+            , "import Core.Slice (Slice, Front(..)) qualified as S (fromBytes, uncons, drop, length)"
+            , "count : (Slice, Int) -> Int"
+            , "count s n = case S.uncons s of"
+            , "    End -> n"
+            , "    Front _ rest -> count rest (n + 1)"
+            , "cut : (Slice, Int) -> Int"
+            , "cut s n = if S.length s == 0 then n else cut (S.drop 1 s) (n + 1)"
+            , "main () ="
+            , "    let s = S.fromBytes (readLine ())"
+            , "    putLine (I.toDecimal (count s 0 + cut s 0))"
+            , "    case I.fromDecimal (readLine ()) of"
+            , "        Nothing -> putLine \"none\""
+            , "        Just n -> putLine (I.toDecimal n)"
+            , "    0"
+            ]) (C8.replicate 100000 'a' <> "\n-9223372036854775808\n") "200000\n-9223372036854775808\n"
 
     , testCase "an index out of range fails" $ do
         run "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)" ""
             >>= (@?= Right (ExitFailure 1, "", "byteAt: index out of range\n"))
-        run "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" (2) (1))\n    0" ""
-            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
-        run "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" (0 - 1) (1))\n    0" ""
-            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
-        run "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" (0) (3))\n    0" ""
-            >>= (@?= Right (ExitFailure 1, "", "slice: index out of range\n"))
+        run "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"ab\" (2) (1))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "copyRange: index out of range\n"))
+        run "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"ab\" (0 - 1) (1))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "copyRange: index out of range\n"))
+        run "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"ab\" (0) (3))\n    0" ""
+            >>= (@?= Right (ExitFailure 1, "", "copyRange: index out of range\n"))
 
     , testCase "readLine fails at the end of the input" $
         run "main () = let a = readLine () in 0" "" >>= (@?= Right (ExitFailure 1, "", "end of input\n"))

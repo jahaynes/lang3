@@ -668,11 +668,114 @@ main = defaultMain $ testGroup "interpreters"
                 ]) "3461"
             failsWith "byteAt: index out of range" "import Core.Bytes (byteAt)\nmain = toInt (byteAt \"ab\" 2)"
 
-        , testCase "Bytes can be sliced" $ do
-            prints "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"hello\" 1 4 <> slice \"hello\" 0 0 <> slice \"hello\" 5 5 <> slice \"hello\" 0 5)\n    0" ["ellhello"] "0"
-            failsWith "slice: index out of range" "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" 2 1)\n    0"
-            failsWith "slice: index out of range" "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" (0 - 1) 1)\n    0"
-            failsWith "slice: index out of range" "import Core.Bytes (slice)\nmain () =\n    putLine (slice \"ab\" 0 3)\n    0"
+        , testCase "a range of Bytes can be copied" $ do
+            prints "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"hello\" 1 4 <> copyRange \"hello\" 0 0 <> copyRange \"hello\" 5 5 <> copyRange \"hello\" 0 5)\n    0" ["ellhello"] "0"
+            failsWith "copyRange: index out of range" "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"ab\" 2 1)\n    0"
+            failsWith "copyRange: index out of range" "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"ab\" (0 - 1) 1)\n    0"
+            failsWith "copyRange: index out of range" "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"ab\" 0 3)\n    0"
+
+        , testCase "an Int is written in decimal, and read back" $
+            prints (C8.unlines
+                [ "import Core.Int qualified as I (toDecimal, fromDecimal)"
+                , "again : Bytes -> Bytes"
+                , "again s = case I.fromDecimal s of"
+                , "    Nothing -> \"none\""
+                , "    Just n -> I.toDecimal n"
+                , "main () ="
+                , "    putLine (again \"0\")"
+                , "    putLine (again \"-0\")"
+                , "    putLine (again \"007\")"
+                , "    putLine (again \"10\")"
+                , "    putLine (again \"-10\")"
+                , "    putLine (again \"9223372036854775807\")"
+                , "    putLine (again \"-9223372036854775808\")"
+                , "    0"
+                ])
+                [ "0"
+                , "0"
+                , "7"
+                , "10"
+                , "-10"
+                , "9223372036854775807"
+                , "-9223372036854775808"
+                ] "0"
+
+        , testCase "what isn't an Int in decimal isn't read" $
+            prints (C8.unlines
+                [ "import Core.Int qualified as I (toDecimal, fromDecimal)"
+                , "again : Bytes -> Bytes"
+                , "again s = case I.fromDecimal s of"
+                , "    Nothing -> \"none\""
+                , "    Just n -> I.toDecimal n"
+                , "main () ="
+                , "    putLine (again \"\")"
+                , "    putLine (again \"-\")"
+                , "    putLine (again \"+1\")"
+                , "    putLine (again \" 1\")"
+                , "    putLine (again \"1 \")"
+                , "    putLine (again \"1a\")"
+                , "    putLine (again \"1/\")"
+                , "    putLine (again \"1:\")"
+                , "    putLine (again \"--1\")"
+                , "    putLine (again \"9223372036854775808\")"
+                , "    putLine (again \"-9223372036854775809\")"
+                , "    putLine (again \"18446744073709551616\")"
+                , "    putLine (again \"99999999999999999999999\")"
+                , "    0"
+                ])
+                (replicate 13 "none") "0"
+
+        , testCase "a Slice is cut from either end, with any count" $
+            prints (C8.unlines
+                [ "import Core.Slice (Slice) qualified as S (fromBytes, toBytes, take, drop)"
+                , "mid : Slice"
+                , "mid = S.drop 1 (S.take 7 (S.fromBytes \"xabcdefy\"))"
+                , "put s = putLine (S.toBytes s)"
+                , "main () ="
+                , "    put (S.take 2 mid)"
+                , "    put (S.drop 2 mid)"
+                , "    put (S.drop 1 (S.take 3 mid))"
+                , "    put (S.take 0 mid)"
+                , "    put (S.drop 6 mid)"
+                , "    put (S.take (-1) mid)"
+                , "    put (S.drop (-1) mid)"
+                , "    put (S.take 9223372036854775807 mid)"
+                , "    put (S.drop 9223372036854775807 mid)"
+                , "    0"
+                ])
+                [ "ab"
+                , "cdef"
+                , "bc"
+                , ""
+                , ""
+                , ""
+                , "abcdef"
+                , "abcdef"
+                , ""
+                ] "0"
+
+        , testCase "a Slice is walked a byte at a time" $ do
+            runsTo (C8.unlines
+                [ "import Core.Slice (Slice, Front(..)) qualified as S (fromBytes, uncons, byteAt, length)"
+                , "total : (Slice, Word) -> Word"
+                , "total s n = case S.uncons s of"
+                , "    End -> n"
+                , "    Front b rest -> total rest (n + b)"
+                , "main = let s = S.fromBytes \"abc\" in toInt (total s 0w) + 1000 * toInt (S.byteAt s 2) + 1000000 * S.length s"
+                ]) "3099294"
+            failsWith "byteAt: index out of range" "import Core.Slice qualified as S (fromBytes, byteAt, take)\nmain = toInt (S.byteAt (S.take 2 (S.fromBytes \"abc\")) 2)"
+            failsWith "byteAt: index out of range" "import Core.Slice qualified as S (fromBytes, byteAt, take)\nmain = toInt (S.byteAt (S.take 2 (S.fromBytes \"abc\")) (0 - 1))"
+
+        , testCase "Slices compare as their Bytes would" $
+            runsTo (C8.unlines
+                [ "import Core.Slice (Slice) qualified as S (fromBytes, drop)"
+                , "sub : Bytes -> Slice"
+                , "sub s = S.drop 2 (S.fromBytes (\"zz\" <> s))"
+                , "bit b = if b then 1 else 0"
+                , "f : (Bytes, Bytes) -> Int"
+                , "f a b = bit (sub a == sub b) + 2 * bit (sub a <= sub b)"
+                , "main = f \"ab\" \"ab\" + 10 * f \"ab\" \"abc\" + 100 * f \"b\" \"abc\" + 1000 * f \"\" \"\" + 10000 * f \"\" \"a\" + 100000 * f \"abd\" \"abc\""
+                ]) "23023"
 
         , testCase "String.UTF8 takes only valid UTF-8" $
             runsTo (C8.unlines

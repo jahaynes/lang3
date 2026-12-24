@@ -47,9 +47,9 @@ WEAK uint64_t l3_host_Core_Bytes_byteAt(const l3_bytes *s, int64_t k)
     return (unsigned char)s->bytes[k];
 }
 
-WEAK l3_bytes *l3_host_Core_Bytes_slice(const l3_bytes *s, int64_t from, int64_t to)
+WEAK l3_bytes *l3_host_Core_Bytes_copyRange(const l3_bytes *s, int64_t from, int64_t to)
 {
-    static const l3_bytes out_of_range = { 25, "slice: index out of range" };
+    static const l3_bytes out_of_range = { 29, "copyRange: index out of range" };
     if (from < 0 || from > to || to > s->length)
         l3_fail(&out_of_range);
     l3_bytes *part = l3_new_bytes(to - from);
