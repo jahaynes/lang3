@@ -1,6 +1,6 @@
 import Collections.List (List(..))
 
-export (double, range, sum, decimal)
+export (double, range, sum)
 
 double : Int -> Int
 double x = x * 2
@@ -13,25 +13,3 @@ hidden = 99
 
 sum : Foldable f => f Int -> Int
 sum xs = fold (+) 0 xs
-
--- How an Int is written in decimal.
-decimal : Int -> Bytes
-decimal n =
-    if n < 0 then "-" <> digits (0 - n)
-    else digits n
-
-digits : Int -> Bytes
-digits n = if n < 10 then digit n else digits (n / 10) <> digit (n - n / 10 * 10)
-
-digit : Int -> Bytes
-digit d = case d of
-    0 -> "0"
-    1 -> "1"
-    2 -> "2"
-    3 -> "3"
-    4 -> "4"
-    5 -> "5"
-    6 -> "6"
-    7 -> "7"
-    8 -> "8"
-    _ -> "9"
