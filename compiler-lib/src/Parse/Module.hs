@@ -202,13 +202,19 @@ parseType = parseWhileColumns1 MoreRight parseTypeAtom >>= \case
 -- | An arrow from some parameters, and its result. A single effect can go
 -- without braces if it touches the arrow: a ->IO b, but a -> List b.
 parseArrow :: [Type ByteString] -> Parser ParseState (Type ByteString)
-parseArrow ps = notAtLineStart (token TArr) *> (to (touchingArrow effect) <|> to braced <|> to (pure mempty))
+parseArrow ps = notAtLineStart (token TArr) *> (to (touchingArrow parseEffect) <|> to parseEffects <|> to (pure mempty))
 
     where
-    to e    = TyArr ps <$> e <*> parseType
-    braced  = token TLBrace *> (effects <|> pure mempty) <* token TRBrace
-    effects = (\e es -> e <> fold es) <$> effect <*> many (token TComma *> effect)
-    effect  = ((\n -> Effect (S.singleton n) mempty) <$> parseUpperStart)
+    to e = TyArr ps <$> e <*> parseType
+
+-- | Effects in braces, which can be none.
+parseEffects :: Parser ParseState (Effect ByteString)
+parseEffects = token TLBrace *> (effects <|> pure mempty) <* token TRBrace
+    where
+    effects = (\e es -> e <> fold es) <$> parseEffect <*> many (token TComma *> parseEffect)
+
+parseEffect :: Parser ParseState (Effect ByteString)
+parseEffect = ((\n -> Effect (S.singleton n) mempty) <$> parseUpperStart)
           <|> ((\v -> Effect mempty (S.singleton v)) <$> parseLowerStart)
 
 touchingArrow :: Parser ParseState a -> Parser ParseState a
@@ -228,6 +234,7 @@ parseTypeAtom = notAtLineStart
     (   (One . TyVar <$> parseLowerStart)
     <|> (One . TyCon <$> parseConName)
     <|> (One (TyCon (builtin unitConstructor)) <$ parseUnit)
+    <|> (One . TyEff <$> parseEffects)
     <|> (bracketed <$> (token TLParen *> parseType) <*> many (token TComma *> parseType) <* token TRParen))
     <?> "a type"
 

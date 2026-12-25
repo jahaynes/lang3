@@ -360,6 +360,8 @@ renameType env = go
         TyCon c      -> TyCon <$> resolve env Types c
         TyArr ps e r -> (`TyArr` e) <$> traverse go ps <*> go r
         TyApp f x    -> TyApp <$> go f <*> go x
+        TyEff e      -> pure (TyEff e)
+        TyNoSlot t   -> TyNoSlot <$> go t
 
 renamePred :: Env -> Pred ByteString -> Either (Located ByteString) (Pred ByteString)
 renamePred env (Pred c t) = Pred <$> resolve env Types c <*> renameType env t

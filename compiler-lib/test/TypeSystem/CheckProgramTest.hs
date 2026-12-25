@@ -305,24 +305,33 @@ ifaceOf mods name = do
 -- | Every module sees the prelude's instances.
 coreInstances :: [(ByteString, ByteString)]
 coreInstances = [ ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word")
-                , ("Functor", "Maybe")
+                , ("Foldable", "Maybe"), ("Functor", "Maybe")
                 , ("Monoid", "Bytes")
                 , ("Ord", "Bytes"), ("Ord", "Int"), ("Ord", "Word")
-                , ("Semigroup", "Bytes") ]
+                , ("Semigroup", "Bytes")
+                , ("Traverse", "Maybe") ]
 
 -- | The methods of the generic ones.
 coreGenerics :: [ByteString]
-coreGenerics = ["Functor$Maybe$Core.Functor.map"]
+coreGenerics = ["Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Traverse$Maybe$Core.Traverse.traverse"]
 
 coreArities :: [(ByteString, Int)]
-coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, if c == "Monoid" then 0 else 2) | (c, t) <- coreInstances ]
+coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, arity c) | (c, t) <- coreInstances ]
     where
     method = \case
-        "Eq"      -> "=="
-        "Functor" -> "map"
-        "Monoid"  -> "empty"
-        "Ord"     -> "<="
-        _         -> "<>"
+        "Eq"       -> "=="
+        "Foldable" -> "fold"
+        "Functor"  -> "map"
+        "Monoid"   -> "empty"
+        "Ord"      -> "<="
+        "Traverse" -> "traverse"
+        _          -> "<>"
+
+    arity :: ByteString -> Int
+    arity = \case
+        "Foldable" -> 3
+        "Monoid"   -> 0
+        _          -> 2
 
 hashOf :: ByteString -> IO String
 hashOf a = show . ifaceHash <$> ifaceOf [("A", a)] "A"

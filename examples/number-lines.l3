@@ -1,0 +1,19 @@
+import Collections.Stream (Stream) qualified as S
+import Core.Int qualified as I (toDecimal)
+
+-- Numbers the first ten lines of the input that aren't blank. Each is written
+-- before the next is read.
+
+-- This does no IO of its own, so its effects are whichever the lines have.
+notBlank : Stream r e Bytes -> Stream r e Bytes
+notBlank lines = lines |> S.filter (\s. s /= "")
+
+number : (Int, Bytes) ->IO Int
+number n s =
+    putLine (I.toDecimal n <> ": " <> s)
+    n + 1
+
+main : () ->IO ()
+main () =
+    let next = notBlank S.lines |> S.take 10 |> S.fold number 1
+    putLine ("Lines numbered: " <> I.toDecimal (next - 1))

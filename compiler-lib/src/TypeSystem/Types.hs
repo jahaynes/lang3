@@ -11,6 +11,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , TypeView (..)
                         , arity
                         , eraseEffects
+                        , layoutEffect
                         , layoutType
                         , layoutTypeAt
                         , mapEffects
@@ -18,6 +19,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , renderName
                         , renderType
                         , splitTyCon
+                        , tyApp
                         , tyArr
                         , typeBool
                         , typeInt
@@ -48,6 +50,11 @@ data Type s = TyVar s
             | TyCon s
             | TyArr ![Type s] !(Effect s) !(Type s)
             | TyApp !(Type s) !(Type s)
+            | TyEff !(Effect s)  -- ^ a data type's argument that's an effect: the e of Parser e a
+            | TyNoSlot !(Type s)
+              -- ^ A type that has no slot for an effect, where one that has is
+              -- needed: the f of f{e} a, at List a. Given an effect, which can
+              -- only be {}, it's just the type (see 'tyApp').
                 deriving (Eq, Ord)
 
 -- | What a call may do: named effects, and effect variables. A pure call
@@ -63,12 +70,19 @@ instance Ord s => Semigroup (Effect s) where
 instance Ord s => Monoid (Effect s) where
     mempty = Effect mempty mempty
 
+-- | Apply a type to an argument: List has no slot, so List{} is List.
+tyApp :: Type s -> Type s -> Type s
+tyApp (TyNoSlot t) (TyEff _) = t
+tyApp f          x         = TyApp f x
+
 mapEffects :: (Effect s -> Effect s) -> Type s -> Type s
 mapEffects f = go
     where
     go = \case
         TyArr ps e r -> TyArr (map go ps) (f e) (go r)
         TyApp g x    -> TyApp (go g) (go x)
+        TyEff e      -> TyEff (f e)
+        TyNoSlot t   -> TyNoSlot (go t)
         t            -> t
 
 eraseEffects :: Ord s => Type s -> Type s
@@ -84,6 +98,7 @@ data TypeView s t = VarView s
                   | ConView s
                   | ArrView [t] (Effect s) t
                   | AppView t t
+                  | EffView (Effect s)
 
 class TypeLike t where
     viewType :: t s -> TypeView s (t s)
@@ -95,6 +110,8 @@ instance TypeLike Type where
         TyCon c      -> ConView c
         TyArr ps e r -> ArrView ps e r
         TyApp f x    -> AppView f x
+        TyEff e      -> EffView e
+        TyNoSlot t   -> viewType t
     arrow ps = TyArr ps mempty
 
 instance TypeLike MType where
@@ -129,6 +146,7 @@ showType t = case viewType t of
     ConView c      -> show c
     ArrView ps e r -> "(" ++ showParams (map showType ps) ++ layoutArrow show e ++ showType r ++ ")"
     AppView f x    -> "(" ++ showType f ++ " " ++ showType x ++ ")"
+    EffView e      -> layoutEffect show e
     where
     showParams [p] = p
     showParams ps  = "(" ++ intercalate ", " ps ++ ")"
@@ -146,16 +164,28 @@ layoutTypeAt p0 name = go p0
     go p t = case viewType t of
         VarView v      -> name v
         ConView c      -> name c
-        AppView f x    -> parensIf (p > (1 :: Int)) (go 1 f <> " " <> go 2 x)
+        AppView f x    -> parensIf (p > (1 :: Int)) (go 1 f <> argument f x)
         ArrView ps e r -> parensIf (p > 0) (params ps <> layoutArrow name e <> go 0 r)
+        EffView e      -> case (S.toList (effectNames e), S.toList (effectVars e)) of
+                              ([], [v]) -> name v
+                              _         -> layoutEffect name e
+
+    -- A type variable's effect is next to it, f{e} a, to say it's kept there.
+    argument f x = case (viewType f, viewType x) of
+        (VarView _, EffView e) -> layoutEffect name e
+        _                      -> " " <> go 2 x
 
     params [q] = go 1 q
     params ps  = "(" <> commas (map (go 0) ps) <> ")"
 
 layoutArrow :: (IsString b, Monoid b) => (s -> b) -> Effect s -> b
-layoutArrow name (Effect ns vs)
+layoutArrow name e@(Effect ns vs)
     | null ns && null vs = " -> "
-    | otherwise          = " ->{" <> commas (map name (S.toList ns <> S.toList vs)) <> "} "
+    | otherwise          = " ->" <> layoutEffect name e <> " "
+
+-- | In braces: {IO, e}.
+layoutEffect :: (IsString b, Monoid b) => (s -> b) -> Effect s -> b
+layoutEffect name (Effect ns vs) = "{" <> commas (map name (S.toList ns <> S.toList vs)) <> "}"
 
 commas :: (IsString b, Monoid b) => [b] -> b
 commas = mconcat . intersperse ", "
@@ -180,6 +210,7 @@ splitTyCon = go []
     go args = \case
         TyCon c   -> Just (c, args)
         TyApp f x -> go (x : args) f
+        TyNoSlot t  -> go args t
         _         -> Nothing
 
 -- | A class constraint: a class, and the type it constrains.

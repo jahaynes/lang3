@@ -54,6 +54,8 @@ specialisationName origName args =
         TyCon c      -> renderName c
         t@TyApp {}   -> let (f, xs) = spine t []
                         in mangle f ++ "(" ++ intercalate "_" (map mangle xs) ++ ")"
+        TyEff _      -> "{}"
+        TyNoSlot t   -> mangle t
         TyArr ps _ r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
 
     spine (TyApp f x) acc = spine f (x : acc)

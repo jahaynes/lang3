@@ -174,7 +174,7 @@ inferTerm env = \case
         scheme@(Forall _ _ general) <- lookupVar env x
         (ps, t)  <- instantiateQual scheme
         (cs, t') <- openEffects Covariant [iii|by the type of #{renderName x}, #{renderType general}|] t
-        pure (map (Located (Just pos)) (cs ++ map (Has x) ps), Var t' x)
+        pure (map (Located (Just pos)) (Keeps x t' : cs ++ map (Has x) ps), Var t' x)
     LitInt n    -> pure ([], LitInt n)
     LitWord n   -> pure ([], LitWord n)
     LitString s -> pure ([], LitString s)
@@ -255,9 +255,12 @@ constructorApp c ct ts =
     |]
 
 instantiateCon :: (IsString s, Ord s, Show s) => Polarity -> s -> Polytype s -> Infer s ([Constraint s], Type s)
-instantiateCon p c scheme = openEffects p [iii|by constructor #{renderName c}|] =<< instantiate scheme
+instantiateCon p c scheme = do
+    (cs, t) <- openEffects p [iii|by constructor #{renderName c}|] =<< instantiate scheme
+    pure (Keeps c t : cs, t)
 
--- | Give each arrow an effect variable, constrained by the effect it has:
+-- | Give each arrow, and effect that's a type's argument, an effect
+-- variable, constrained by the effect it has:
 -- a use of a function can be given a type with more effects than it has,
 -- and with parameters with fewer than it allows. Constructor fields are the
 -- other way round in a pattern, as is a declared type a definition is
@@ -275,6 +278,13 @@ openEffects polarity why = go polarity
             (cs, f')  <- go p f
             (cs', x') <- go Invariant x
             pure (cs ++ cs', TyApp f' x')
+        -- What's used has fresh variables of its own, so one of those can just
+        -- be itself. A declared type's are rigid, and can't be.
+        TyEff e | polarity /= Invariant, S.null (effectNames e), S.size (effectVars e) == 1 -> pure ([], TyEff e)
+        TyEff e -> do
+            v <- freshEffect
+            pure (within p e v, TyEff v)
+        TyNoSlot t -> fmap TyNoSlot <$> go p t
         t -> pure ([], t)
 
     within p e v = map Allow $ case p of

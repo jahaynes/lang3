@@ -32,6 +32,9 @@ data Constraint s
       -- | A class constraint, and the variable whose use needs it, solved
       -- after the group's types are: see 'TypeSystem.InferModule'.
     | Has s (Pred s)
+      -- | What's used, and the type its scheme has there: the effects it says
+      -- are kept in a type have to be ones it can keep. See 'TypeSystem.Slots'.
+    | Keeps s (Type s)
       -- | A hole, and what's in scope there, reported once the group's types
       -- are solved.
     | Hole (Map s (Polytype s)) (Type s)
@@ -56,8 +59,9 @@ data Constraint s
 -- Resolving a call only removes it and never adds one, so this terminates,
 -- and the answer doesn't depend on the order of the calls.
 --
--- Every arrow here has one effect variable for its effect, so unifying two
--- arrows only makes their variables the same. What the variables stand for
+-- Every arrow here has one effect variable for its effect, as has every
+-- effect that's a type's argument, so unifying two only makes their
+-- variables the same. What the variables stand for
 -- is left to 'TypeSystem.Effects.solveEffects', which needs the constraints
 -- returned: a full call's effect must be allowed where the call is.
 solveGroup :: (IsString s, Show s, Ord s) => [Located (Constraint s)] -> Either (Located s) (Subst s, [Located (Within s)])
@@ -149,12 +153,27 @@ unifies t1@(TyArr ps e r) t2@(TyArr qs e' t)
         |]
     | otherwise =
         unifyMany (effectVar e <> (r : ps)) (effectVar e' <> (t : qs))
-    where
-    effectVar = map TyVar . S.toList . effectVars
+
+unifies (TyEff e) (TyEff e') = unifyMany (effectVar e) (effectVar e')
+
+unifies (TyNoSlot t1) (TyNoSlot t2) = unifies t1 t2
+
+-- f{e} at a type with no slot. That e is {} is for whoever has the f's type
+-- scheme to say: see 'Keeps'.
+unifies (TyApp (TyVar f) (TyEff _)) t | not (givenEffect t) = f `bind` TyNoSlot t
+unifies t (TyApp (TyVar f) (TyEff _)) | not (givenEffect t) = f `bind` TyNoSlot t
 
 unifies (TyApp f1 x1) (TyApp f2 x2) = unifyMany [f1, x1] [f2, x2]
 
 unifies t1 t2 = Left $ fromString [iii|Unification fail: #{renderShape t1} <-> #{renderShape t2}|]
+
+givenEffect :: Type s -> Bool
+givenEffect = \case
+    TyApp _ (TyEff _) -> True
+    _                 -> False
+
+effectVar :: Effect s -> [Type s]
+effectVar = map TyVar . S.toList . effectVars
 
 bind :: (IsString s, Ord s, Show s) => s -> Type s -> Either s (Subst s)
 bind a t | t == TyVar a    = pure (Subst mempty)
@@ -170,6 +189,8 @@ freeInType TyCon{}         = S.empty
 freeInType (TyVar a)       = S.singleton a
 freeInType (TyArr ps _ r)  = foldMap freeInType ps `S.union` freeInType r
 freeInType (t1 `TyApp` t2) = freeInType t1 `S.union` freeInType t2
+freeInType TyEff{}         = S.empty
+freeInType (TyNoSlot t)      = freeInType t
 
 -- | While solving, an arrow's effect variable doesn't yet say anything.
 renderShape :: (Ord s, Show s) => Type s -> String

@@ -78,8 +78,17 @@ tests = testGroup "Inline"
                   [ (body, c) | f <- loops, path <- turns f, c <- path ] @?= []
                   [ g | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= [])
             -- Only compiled. take still builds its count on each turn.
-            [ "S.begin xs |> S.map (\\x. x + 1) |> S.filter (\\x. x / 2 * 2 == x) |> S.map (\\x. x * 2) |> S.fold (\\a x. a + x) 0"
-            , "S.iterate (\\x. x + 1) 1 |> S.map (\\x. x * 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.fold (\\a x. a + x) 0"
+            [ "S.begin xs |> map (\\x. x + 1) |> S.filter (\\x. x / 2 * 2 == x) |> map (\\x. x * 2) |> S.fold (\\a x. a + x) 0"
+            , "S.iterate (\\x. x + 1) 1 |> map (\\x. x * 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.fold (\\a x. a + x) 0"
+            ]
+
+    , testCase "a stream that stops early calls nothing it's given" $
+        mapM_ (\body -> do
+                  fs <- program inlined (C8.unlines
+                      ["import Collections.Stream qualified as S", "f : Int -> Int", "f n = " <> body, "main = f 3"])
+                  let names = S.fromList [ n | NFun n _ _ _ _ <- fs ]
+                  [ (body, g) | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= [])
+            [ "S.iterate (\\x. x + 1) 1 |> map (\\x. x + 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.take n |> S.fold (\\a x. a + x) 0"
             ]
 
     , testCase "a module's code doesn't depend on what imports it" $ do

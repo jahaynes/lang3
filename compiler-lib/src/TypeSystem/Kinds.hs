@@ -2,17 +2,20 @@ module TypeSystem.Kinds ( Kind (..)
                         , checkInstanceKinds
                         , checkTypeKinds
                         , classKinds
+                        , markEffects
+                        , parameterKinds
                         , renderKind
                         , typeKinds
                         ) where
 
-import Core.Module      (ClassDefn (..), InstanceDefn (..))
+import Core.Module      (ClassDefn (..), InstanceDefn (..), Module (..), TypeSig (..))
 import Core.Position    (Declared (..), Located, Positions, locateDeclared)
+import TypeSystem.CallGraph (CallGraph (..), createPlan)
 import TypeSystem.Effects (knownEffects)
 import TypeSystem.Types (DataDefn (..), DCon (..), Effect (..), Pred (..), Type (..), renderName, renderType,
                          typeBytes, typeInt, typeWord)
 
-import           Control.Monad                    (forM_, unless)
+import           Control.Monad                    (foldM, forM_, unless)
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (StateT, evalStateT, gets, mapStateT, modify)
 import           Data.IntMap.Strict               (IntMap)
@@ -24,18 +27,21 @@ import           Data.String                      (IsString, fromString)
 import           Data.String.Interpolate          (iii)
 
 -- | A type's kind is Star, or it takes a type of one kind to a type of
--- another: Maybe is Star -> Star.
-data Kind = Star | KArr !Kind !Kind
+-- another: Maybe is Star -> Star. Or it's an effect, which only a type's
+-- argument can be: in Parser e a = Parser (Slice ->e Result a), Parser is
+-- KEffect -> Star -> Star.
+data Kind = Star | KEffect | KArr !Kind !Kind
     deriving (Eq, Ord, Show)
 
 renderKind :: Kind -> String
 renderKind = \case
     Star            -> "*"
+    KEffect         -> "effect"
     KArr a@KArr{} b -> "(" ++ renderKind a ++ ") -> " ++ renderKind b
     KArr a b        -> renderKind a ++ " -> " ++ renderKind b
 
 -- | A kind while it's inferred, which can have variables.
-data K = KStar | KFun K K | KVar Int
+data K = KStar | KEff | KFun K K | KVar Int
     deriving Eq
 
 data Failure = Mismatch | Infinite
@@ -51,21 +57,40 @@ type KindM s = StateT (St s) (Either (Located s))
 run :: Ord s => KindM s a -> Either (Located s) a
 run m = evalStateT m (St 0 mempty mempty)
 
--- | The kinds of a module's own data types, inferred together, and of the
--- types it imports. A parameter nothing constrains is a Star.
+-- | The kinds of a module's own data types, and of the types it imports. A
+-- parameter nothing constrains is a Star. Types that refer to each other are
+-- inferred together, after those they use, whose kinds say where a type with no
+-- slot has been given for one that has: see 'fitSlots'.
 typeKinds :: (IsString s, Ord s, Show s) => Positions s -> Map s Kind -> [DataDefn s] -> Either (Located s) (Map s Kind)
-typeKinds positions imported dataDefns = run $ do
+typeKinds positions imported dataDefns = foldM group (imported <> builtins) (createPlan (CallGraph uses))
+    where
+    builtins = M.fromList [ (c, Star) | TyCon c <- [typeInt, typeBytes, typeWord] ]
+
+    defns = M.fromList [ (t, d) | d@(DataDefn t _ _) <- dataDefns ]
+    uses  = M.map (\(DataDefn _ _ dcs) -> S.fromList (concat [ typeNames f | DCon _ fs <- dcs, f <- fs ])) defns
+
+    group known ts = typeKindsTogether positions known
+        [ DataDefn t ps [ DCon c (map (fitSlots known) fs) | DCon c fs <- dcs ]
+        | d@(DataDefn t _ _) <- dataDefns, t `S.member` ts, DataDefn _ ps dcs <- [d] ]
+
+    typeNames = \case
+        TyCon c      -> [c]
+        TyArr ps _ r -> concatMap typeNames (r : ps)
+        TyApp f x    -> typeNames f <> typeNames x
+        TyNoSlot t   -> typeNames t
+        _            -> []
+
+typeKindsTogether :: (IsString s, Ord s, Show s) => Positions s -> Map s Kind -> [DataDefn s] -> Either (Located s) (Map s Kind)
+typeKindsTogether positions imported dataDefns = run $ do
     decls <- traverse (\d@(DataDefn _ ps _) -> (,) d <$> traverse (\p -> (,) p <$> fresh) ps) dataDefns
     let cons = M.fromList [ (c, foldr (KFun . snd) KStar pks) | (DataDefn c _ _, pks) <- decls ]
-               `M.union` M.map fromKind (imported <> builtins)
+               `M.union` M.map fromKind imported
     forM_ decls $ \(DataDefn c _ dcs, pks) -> mapStateT (locateDeclared positions (DataType c)) $ do
         modify (\st -> st { stVars = M.fromList pks })
         sequence_ [ check cons [iii|constructor #{renderName dc} of data type #{renderName c}|] f KStar
                   | DCon dc fs <- dcs, f <- fs ]
     su <- gets stSubst
     pure (M.map (toKind su) cons)
-    where
-    builtins = M.fromList [ (c, Star) | TyCon c <- [typeInt, typeBytes, typeWord] ]
 
 -- | The kinds of the types a module's own classes are of, inferred together
 -- from their methods and then their superclasses, and of the classes it
@@ -77,7 +102,7 @@ classKinds positions types imported classes = run $ do
     forM_ own $ \(ClassDefn _ c v ms, k) -> mapStateT (locateDeclared positions (Class c)) $
         forM_ ms $ \(m, t) -> do
             modify (\st -> st { stVars = M.singleton v k })
-            check (M.map fromKind types) [iii|the type of method #{renderName m}|] t KStar
+            check (M.map fromKind types) [iii|the type of method #{renderName m}|] (fitSlots types t) KStar
     forM_ own $ \(ClassDefn ctx c _ _, k) -> mapStateT (locateDeclared positions (Class c)) $
         forM_ [ (s, ks') | Pred s _ <- ctx, Just ks' <- [M.lookup s ks] ] $ \(s, ks') ->
             unify' k ks' $ \su -> [iii|
@@ -86,6 +111,81 @@ classKinds positions types imported classes = run $ do
             |]
     su <- gets stSubst
     pure (M.map (toKind su) ks)
+
+-- | Where a type that has a slot for an effect is needed, and one that hasn't is
+-- given, make it one that has: the List of Wrap List {} Int, with
+-- Wrap f e a = Wrap (f{e} a). See 'TyNoSlot'.
+fitSlots :: Ord s => Map s Kind -> Type s -> Type s
+fitSlots types = go
+    where
+    go t = case t of
+        TyArr ps e r -> TyArr (map go ps) e (go r)
+        TyApp f x    -> let f' = go f
+                            x' = go x
+                        in TyApp f' $ case (kindOf f', kindOf x') of
+                               (Just (KArr (KArr KEffect k) _), Just k') | k == k' -> TyNoSlot x'
+                               _                                                  -> x'
+        TyNoSlot t'  -> TyNoSlot (go t')
+        _            -> t
+
+    -- If its head says: a variable's kind depends on what's around it.
+    kindOf = \case
+        TyCon c    -> M.lookup c types
+        TyApp f _  | Just (KArr _ k) <- kindOf f -> Just k
+        TyNoSlot t -> KArr KEffect <$> kindOf t
+        _          -> Nothing
+
+-- | Source writes an effect variable that's a type's argument like a type's,
+-- Parser e a, and only its kind says it's an effect. Make those TyEff. Types
+-- that aren't well-kinded are left alone, to be rejected when they're checked.
+--
+-- Types with no slot for an effect where one is needed are made to have one: see
+-- 'fitSlots'. An instance's type can have no slot for an effect where its class's does,
+-- like List in Functor List. It's made one that has: see 'TyNoSlot'.
+markEffects :: (IsString s, Ord s, Show s) => Map s Kind -> Map s Kind -> Module a s -> Module a s
+markEffects types classes md = md
+    { getDataDefns = [ DataDefn t ps [ DCon c (map (mark (paramKinds t ps) . fitSlots types) fs) | DCon c fs <- dcs ]
+                     | DataDefn t ps dcs <- getDataDefns md ]
+    , getTypeSigs  = [ TypeSig n ctx (mark (varKinds mempty ctx t KStar) t) | TypeSig n ctx written <- getTypeSigs md, let t = fitSlots types written ]
+    , getClasses   = [ ClassDefn ctx c v [ (m, mark (varKinds (ofClass c v) [] t KStar) t) | (m, written) <- ms, let t = fitSlots types written ]
+                     | ClassDefn ctx c v ms <- getClasses md ]
+    , getInstances = [ InstanceDefn ctx c (if noSlot then TyNoSlot marked else marked) ms
+                     | InstanceDefn ctx c t ms <- getInstances md
+                     , let kc     = M.lookup c classes
+                           noSlot = or [ hasKind ctx t (fromKind k) | Just (KArr KEffect k) <- [kc] ]
+                           k'     = case kc of
+                               Just (KArr KEffect k) | noSlot -> fromKind k
+                               _                              -> maybe KStar fromKind kc
+                           marked = mark (varKinds mempty ctx t k') t ]
+    }
+    where
+    hasKind ctx t k = either (const False) (const True) $ run $ do
+        check (M.map fromKind types) "" t k
+        mapM_ (constrain classes "") ctx
+
+    paramKinds t ps = M.fromList (zip ps (maybe [] parameterKinds (M.lookup t types)))
+
+    ofClass c v = foldMap (M.singleton v . fromKind) (M.lookup c classes)
+
+    varKinds given ctx t k = either (const mempty) id $ run $ do
+        modify (\st -> st { stVars = given })
+        check (M.map fromKind types) "" t k
+        mapM_ (constrain classes "") ctx
+        gets (\st -> M.map (toKind (stSubst st)) (stVars st)) `asTypeOf` pure mempty
+
+    mark kinds = go
+        where
+        go = \case
+            TyVar v | M.lookup v kinds == Just KEffect -> TyEff (Effect mempty (S.singleton v))
+            TyArr ps e r                               -> TyArr (map go ps) e (go r)
+            TyApp f x                                  -> TyApp (go f) (go x)
+            TyNoSlot t                                 -> TyNoSlot (go t)
+            t                                          -> t
+
+parameterKinds :: Kind -> [Kind]
+parameterKinds = \case
+    KArr a r -> a : parameterKinds r
+    _        -> []
 
 -- | A type is a Star, as a signature's is, and each type variable a
 -- context constrains is of its class's kind.
@@ -115,9 +215,15 @@ constrain classes context (Pred c ct) =
             kv <- varKind v
             unify' kv (fromKind kc) $ \su -> [iii|
                 type variable #{renderName v} has kind #{render su kv}, but class #{renderName c}
-                is of types of kind #{renderKind kc}, in #{context}
+                is of types of kind #{renderKind kc}, in #{context}#{hint v (toKind su kv) kc}
             |]
         _ -> pure ()
+    where
+    hint v kv kc
+        | kc == KArr KEffect kv = ": " ++ name ++ " can keep effects, so write " ++ name ++ "{e}, or " ++ name ++ "{} for none"
+        | otherwise             = ""
+        where
+        name = renderName v
 
 -- | Check a type has a kind, given its constructors'.
 check :: (IsString s, Ord s, Show s) => Map s K -> String -> Type s -> K -> KindM s ()
@@ -125,9 +231,19 @@ check cons context whole expected = go [] whole
     where
     go args = \case
         TyApp f x -> go (x : args) f
+        TyEff e -> do
+            known e
+            mapM_ effectVar (S.toList (effectVars e))
+            unify' KEff expected $ \su -> [iii|
+                the effect #{renderType (TyEff e)} is used as a type of kind #{render su expected} in #{context}
+            |]
+        TyNoSlot t -> do
+            k <- fresh
+            unify' (KFun KEff k) expected $ \su -> [iii|#{renderType t} is used as a type of kind #{render su expected} in #{context}|]
+            check cons context t k
         TyArr ps e r -> do
-            forM_ (S.toList (effectNames e S.\\ knownEffects)) $ \n ->
-                failK [iii|unknown effect #{renderName n} in #{context}|]
+            known e
+            mapM_ effectVar (S.toList (effectVars e))
             mapM_ (\p -> check cons context p KStar) (r : ps)
             unless (null args) $ failK [iii|a function type is applied to arguments in #{context}|]
             unify' KStar expected $ \su -> [iii|
@@ -137,6 +253,11 @@ check cons context whole expected = go [] whole
         TyCon c -> maybe (failK [iii|unknown type #{renderName c} in #{context}|])
                          (applied [iii|type #{renderName c}|] args)
                          (M.lookup c cons)
+
+    known e = forM_ (S.toList (effectNames e S.\\ knownEffects)) $ \n ->
+        failK [iii|unknown effect #{renderName n} in #{context}|]
+
+    effectVar v = varKind v >>= \k -> unify' KEff k $ const [iii|#{renderName v} is both a type and an effect in #{context}|]
 
     applied name args kh = do
         kas <- traverse (\a -> fresh >>= \k -> k <$ check cons context a k) args
@@ -194,6 +315,7 @@ unify su a b = case (walk su a, walk su b) of
     (KVar x, t)                 -> bind x t
     (t, KVar x)                 -> bind x t
     (KStar, KStar)              -> Right su
+    (KEff, KEff)                -> Right su
     (KFun a1 r1, KFun a2 r2)    -> unify su a1 a2 >>= \su' -> unify su' r1 r2
     _                           -> Left Mismatch
     where
@@ -202,7 +324,7 @@ unify su a b = case (walk su a, walk su b) of
     occurs x t = case walk su t of
         KVar y   -> x == y
         KFun p r -> occurs x p || occurs x r
-        KStar    -> False
+        _        -> False
 
 walk :: IntMap K -> K -> K
 walk su = \case
@@ -223,11 +345,13 @@ arrows = \case
 toKind :: IntMap K -> K -> Kind
 toKind su t = case zonk su t of
     KFun a r -> KArr (toKind su a) (toKind su r)
+    KEff     -> KEffect
     _        -> Star
 
 fromKind :: Kind -> K
 fromKind = \case
     Star     -> KStar
+    KEffect  -> KEff
     KArr a r -> KFun (fromKind a) (fromKind r)
 
 render :: IntMap K -> K -> String

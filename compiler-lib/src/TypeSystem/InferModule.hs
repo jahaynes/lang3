@@ -20,6 +20,7 @@ import TypeSystem.InferExpression
 import TypeSystem.Kinds
 import TypeSystem.Recursion        (checkRecursion)
 import TypeSystem.RecursiveValues  (checkRecursiveValues)
+import TypeSystem.Slots
 import TypeSystem.Types
 import TypeSystem.TypesCallGraph   (buildModuleGraph)
 
@@ -30,6 +31,7 @@ import           Data.Bifunctor                   (first)
 import           Data.ByteString                  (ByteString)
 import           Data.Char                        (isAlphaNum)
 import           Data.Containers.ListUtils        (nubOrd)
+import           Data.Foldable                    (fold)
 import           Data.List                        (group, intercalate, sort)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
@@ -62,32 +64,35 @@ data Imported s =
              , importedTypeKinds   :: !(Map s Kind)
              , importedClasses     :: !(ClassEnv s)
              , importedClassKinds  :: !(Map s Kind)
+             , importedSlots       :: !(Slots s)
              } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Imported s) where
-    Imported e a c k <> Imported e' a' c' k' = Imported (e <> e') (a <> a') (c <> c') (k <> k')
+    Imported e a c k s <> Imported e' a' c' k' s' = Imported (e <> e') (a <> a') (c <> c') (k <> k') (s <> s')
 
 instance Ord s => Monoid (Imported s) where
-    mempty = Imported mempty mempty mempty mempty
+    mempty = Imported mempty mempty mempty mempty mempty
 
 inferModuleWith :: (IsString s, Ord s, Show s)
                 => Imported s
                 -> Module (Expr Pos s) s
                 -> Either (Located s) (Module (Expr (Type s) s) s)
-inferModuleWith imported md = inlinePrimitives <$> do
+inferModuleWith imported unmarked = inlinePrimitives <$> do
 
-    let dataDefns = getDataDefns md
-        funDefns  = getFunDefns md
-        untyped  = M.fromList [ (n, e) | Fun n e <- funDefns ]
+    checkDuplicates positions $ [ (t, DataType t) | DataDefn t _ _ <- getDataDefns unmarked ]
+                             <> [ (c, Class c) | ClassDefn _ c _ _ <- getClasses unmarked ]
 
-    checkDuplicates positions $ [ (t, DataType t) | DataDefn t _ _ <- dataDefns ]
-                             <> [ (c, Class c) | ClassDefn _ c _ _ <- getClasses md ]
+    tyKinds <- typeKinds positions (importedTypeKinds imported) (getDataDefns unmarked)
 
-    tyKinds <- typeKinds positions (importedTypeKinds imported) dataDefns
+    let classKindsOf = classKinds positions tyKinds (importedClassKinds imported)
+        md           = markEffects tyKinds (either mempty id (classKindsOf (getClasses unmarked))) unmarked
+        dataDefns    = getDataDefns md
+        funDefns     = getFunDefns md
+        untyped      = M.fromList [ (n, e) | Fun n e <- funDefns ]
 
     foreignEnv <- M.fromList <$> traverse (\ts@(TypeSig f _ _) -> at (Function f) (checkForeign tyKinds ts)) (getForeigns md)
 
-    ctorEnv <- foldM (\env dd@(DataDefn t _ _) -> at (DataType t) (dataDefnToType env dd))
+    ctorEnv <- foldM (\env dd@(DataDefn t _ _) -> at (DataType t) (dataDefnToType tyKinds env dd))
                      (importedEnv imported `M.union` foreignEnv) dataDefns
 
     let knownClasses = S.fromList [ c | ClassDefn _ c _ _ <- getClasses md ]
@@ -95,7 +100,15 @@ inferModuleWith imported md = inlinePrimitives <$> do
 
     classes <- M.fromList <$> traverse (\cd@(ClassDefn _ c _ _) -> at (Class c) (checkClass knownClasses cd)) (getClasses md)
 
-    clKinds <- classKinds positions tyKinds (importedClassKinds imported) (getClasses md)
+    clKinds <- classKindsOf (getClasses md)
+
+    slots <- maybe (failS "a data type that uses itself at ever larger types is not supported") (pure . (`M.union` importedSlots imported))
+                   (slotsOf (importedSlots imported) dataDefns)
+
+    forM_ dataDefns $ \(DataDefn t _ dcs) -> forM_ [ (c, f) | DCon c fs <- dcs, f <- fs ] $ \(c, f) ->
+        at (DataType t) (checkSlots slots [iii|constructor #{renderName c} of data type #{renderName t}|] f)
+    forM_ (getClasses md) $ \(ClassDefn _ c _ ms) -> forM_ ms $ \(m, t) ->
+        at (Class c) (checkSlots slots [iii|the type of method #{renderName m}|] t)
 
     checkSuperclassCycles positions classes
 
@@ -114,7 +127,11 @@ inferModuleWith imported md = inlinePrimitives <$> do
 
     sigs <- checkTypeSigs positions tyKinds clKinds ce (M.keysSet untyped) (getTypeSigs md)
 
-    let sigEnv = sigs `M.union` M.fromList (concatMap (instanceSigs ce) (getInstances md))
+    forM_ (getTypeSigs md) $ \(TypeSig n _ t) -> at (Signature n) (checkSlots slots [iii|the type signature for #{renderName n}|] t)
+
+    methodSigs <- concat <$> traverse (\ins -> at (declaredInstance ins) (instanceSigs slots ce ins)) (getInstances md)
+
+    let sigEnv = sigs `M.union` M.fromList methodSigs
 
         methodEnv = M.fromList [ (m, methodScheme c ci t)
                                | (c, ci) <- M.toList classes, (m, t) <- M.toList (ciMethods ci) ]
@@ -129,10 +146,10 @@ inferModuleWith imported md = inlinePrimitives <$> do
             case [ (n, untyped M.! n) | n <- S.toList grp ] of
                 [(n, e)] | Just sig <- M.lookup n sigEnv -> do
                     typed <- mapStateT (at (Function n)) $
-                                 checkSigned ce (M.lookup n instanceOf) atTopLevel env n sig e
+                                 checkSigned slots ce (M.lookup n instanceOf) atTopLevel env n sig e
                     pure (env, M.insert n typed done)
                 defs -> do
-                    (envDelta, typed) <- inferGroup ce positions describeDefn atTopLevel env defs
+                    (envDelta, typed) <- inferGroup slots ce positions describeDefn atTopLevel env defs
                     pure (envDelta `M.union` env, M.fromList typed `M.union` done)
 
         -- A value's type has nowhere to say that evaluating it does IO, so
@@ -160,7 +177,7 @@ inferModuleWith imported md = inlinePrimitives <$> do
     typedMd <$ checkRecursion ce env typedMd
 
     where
-    positions = getPositions md
+    positions = getPositions unmarked
     at        = locateDeclared positions
 
 -- | A foreign function's type is only over what every host can represent.
@@ -306,22 +323,34 @@ checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t 
     described = renderPred (Pred c t)
 
     asVar = \case
-        TyVar v -> Just v
-        _       -> Nothing
+        TyVar v                                              -> Just v
+        TyEff (Effect ns vs) | S.null ns, [v] <- S.toList vs -> Just v
+        _                                                    -> Nothing
 
 -- | Each of an instance's methods has its method's type, at the instance's
--- head, with the instance's context.
-instanceSigs :: (IsString s, Ord s) => ClassEnv s -> InstanceDefn s -> [(s, Polytype s)]
-instanceSigs ce (InstanceDefn ctx c t ms) =
-    [ (f, Forall (vs <> fresh) ctx (substituteType su mt))
-    | (m, f) <- ms
-    , let mt     = ciMethods ci M.! m
-          others = filter (/= ciVar ci) (typeVarsInOrder mt)
-          fresh  = take (length others) [ v | n <- [0 ..], let v = numToVar n, v `notElem` vs ]
-          su     = Subst (M.fromList ((ciVar ci, t) : zip others (map TyVar fresh))) ]
+-- head, with the instance's context. An effect the method keeps in a type
+-- with no slot for one can only be {}, which is all any use of it has: for a
+-- List, map : (a ->e b, f{e} a) -> f{e} b is (a -> b, List a) -> List b.
+instanceSigs :: (IsString s, Ord s, Show s) => Slots s -> ClassEnv s -> InstanceDefn s -> Either (Located s) [(s, Polytype s)]
+instanceSigs slots ce (InstanceDefn ctx c t ms) = traverse sig ms
     where
+    sig (m, f) = do
+        let mt     = ciMethods ci M.! m
+            others = filter (/= ciVar ci) (typeVarsInOrder mt)
+            fresh  = take (length others) [ v | n <- [0 ..], let v = numToVar n, v `notElem` vs ]
+            su     = Subst (M.fromList ((ciVar ci, t) : zip others (map TyVar fresh)))
+            raw    = substituteRaw su mt
+            none   = fold [ e | (TyNoSlot _, e) <- S.toList (keeps slots raw) ]
+            pureIn = Subst (M.fromSet (const (TyEff mempty)) (effectVars none))
+        unless (S.null (effectNames none)) $ failS [iii|
+            instance #{renderPred (Pred c t)}: the type of #{renderName m},
+            #{renderType mt}, keeps effects {#{renderEffect (Effect (effectNames none) mempty)}}
+            in #{renderName (ciVar ci)}, but #{renderType t} has nowhere to keep one
+        |]
+        pure (f, Forall (vs <> fresh) ctx (substituteType pureIn (substituteType su mt)))
+
     ci = ceClasses ce M.! c
-    vs = S.toList (freeInType t)
+    vs = typeVarsInOrder t
 
 -- | Top-level functions and data constructors share one namespace.
 checkDuplicates :: (IsString s, Ord s, Show s) => Positions s -> [(s, Declared s)] -> Either (Located s) ()
@@ -333,8 +362,8 @@ checkDuplicates positions names =
 duplicates :: Ord s => [s] -> [s]
 duplicates names = [ n | n : _ : _ <- group (sort names) ]
 
-constructorTypes :: (IsString s, Ord s, Show s) => DataDefn s -> Either (Located s) (Env s)
-constructorTypes = dataDefnToType mempty
+constructorTypes :: (IsString s, Ord s, Show s) => Map s Kind -> DataDefn s -> Either (Located s) (Env s)
+constructorTypes kinds = dataDefnToType kinds mempty
 
 -- Every constructor of a type is quantified over exactly that type's own
 -- declared parameters, and its result type is the type constructor applied
@@ -345,10 +374,11 @@ constructorTypes = dataDefnToType mempty
 -- Nil has no field to read a type parameter off, and comes out as the
 -- monotype `List` (zero type arguments) -- a different, unifiable-only-with-
 -- itself application of the same type constructor than `List a`.
-dataDefnToType :: (IsString s, Ord s, Show s) => Env s
+dataDefnToType :: (IsString s, Ord s, Show s) => Map s Kind
+                                              -> Env s
                                               -> DataDefn s
                                               -> Either (Located s) (Env s)
-dataDefnToType env (DataDefn typeName params dcons) =
+dataDefnToType kinds env (DataDefn typeName params dcons) =
 
     case duplicates params of
         []    -> (`M.union` env) . M.fromList <$> traverse go dcons
@@ -359,20 +389,34 @@ dataDefnToType env (DataDefn typeName params dcons) =
 
     where
     declared = S.fromList params
-    resultTy = foldl TyApp (TyCon typeName) (map TyVar params)
+    resultTy = foldl TyApp (TyCon typeName) (zipWith param params (maybe [] parameterKinds (M.lookup typeName kinds) <> repeat Star))
+
+    param v = \case
+        KEffect -> TyEff (Effect mempty (S.singleton v))
+        _       -> TyVar v
 
     go (DCon dc fields) =
         let escaping = foldMap freeInType fields S.\\ declared
         in if S.null escaping
-            then (dc, Forall params [] (tyArr fields resultTy)) <$ forM_ (concatMap effectVarsOf fields) noEffectVar
+            then (dc, Forall params [] (tyArr fields resultTy)) <$ do
+                forM_ (filter (`S.notMember` declared) (concatMap effectVarsOf fields)) undeclared
+                forM_ (filter ((> 1) . S.size . effectVars) (concatMap effectsOf fields)) severalVars
             else failS [iii|
                      undeclared type variable(s) #{unwords (map renderName (S.toList escaping))}
                      in constructor #{renderName dc} of data type #{renderName typeName}
                  |]
         where
-        noEffectVar v = failS [iii|
-            effect variable #{renderName v} in constructor #{renderName dc} of data type
-            #{renderName typeName}: a data type can't have effect parameters
+        undeclared v = failS [iii|
+            undeclared effect variable #{renderName v} in constructor #{renderName dc}
+            of data type #{renderName typeName}
+        |]
+
+        -- As in 'checkEffectVars', but wherever it is in the field, as a
+        -- pattern has a constructor's type the other way round.
+        severalVars e = failS [iii|
+            more than one effect variable in {#{renderEffect e}} in constructor
+            #{renderName dc} of data type #{renderName typeName}: each effect in
+            a field can only have one
         |]
 
 -- | Each signature is for a function defined in the module, and there's at
@@ -421,23 +465,82 @@ checkEffectVars context t = do
             |]
             mapM_ (go (opposite p)) ps *> go p r
         TyApp f x -> go p f *> go Invariant x
+        TyEff e | S.size (effectVars e) > 1 -> failS [iii|
+            more than one effect variable in {#{renderEffect e}} in #{context}: a
+            type's argument can only have one
+        |]
         _         -> pure ()
 
+-- | A type with no slot for an effect can only be written with {}.
+checkSlots :: (IsString s, Ord s, Show s) => Slots s -> String -> Type s -> Either (Located s) ()
+checkSlots slots context t =
+    forM_ (S.toList (keeps slots t)) $ \case
+        (TyNoSlot k, e) | e /= mempty -> failS [iii|
+            #{renderType k} has nowhere to keep effects {#{renderEffect e}} in #{context}: they can only be {}
+        |]
+        _ -> pure ()
+
 effectVarsOf :: Ord s => Type s -> [s]
-effectVarsOf = \case
-    TyArr ps e r -> concatMap effectVarsOf ps <> S.toList (effectVars e) <> effectVarsOf r
-    TyApp f x    -> effectVarsOf f <> effectVarsOf x
+effectVarsOf = concatMap (S.toList . effectVars) . effectsOf
+
+effectsOf :: Type s -> [Effect s]
+effectsOf = \case
+    TyArr ps e r -> concatMap effectsOf ps <> [e] <> effectsOf r
+    TyApp f x    -> effectsOf f <> effectsOf x
+    TyEff e      -> [e]
+    TyNoSlot t   -> effectsOf t
     _            -> []
 
 -- | Solve a binding group's constraints, giving how to fill in its types.
 -- The effects of the functions its members are passed are left as
 -- variables: see 'solveEffects'. So are those of a function a hole needs,
 -- which is passed in just the same.
-solve :: (IsString s, Ord s, Show s) => String -> Map s s -> [Type s] -> [Located (Constraint s)] -> Either (Located s) (Type s -> Type s)
-solve who rigid members cs = do
+--
+-- An effect that something used keeps in a type with no slot has to be {}. One
+-- that it keeps in a type variable has to be in the definitions' own types too,
+-- for the same to be checked wherever they're used: see 'keeps'.
+solve :: (IsString s, Ord s, Show s) => Slots s
+                                     -> String
+                                     -> Map s s
+                                     -> [Type s]
+                                     -> [Type s]
+                                     -> [Located (Constraint s)]
+                                     -> Either (Located s) (Type s -> Type s)
+solve slots who rigid members own cs = do
     (su, within) <- solveGroup cs
-    effects      <- solveEffects who rigid (foldMap (inputEffects . substituteType su) (members <> [ tyArr [t] t | Located _ (Hole _ t) <- cs ])) within
-    pure (mapEffects effects . substituteType su)
+
+    let kept   = [ Located pos (x, k, e) | Located pos (Keeps x t) <- cs, (k, e) <- S.toList (keeps slots (substituteRaw su t)) ]
+        noSlot = [ Located pos (Within (nowhere x k) e mempty) | Located pos (x, TyNoSlot k, e) <- kept ]
+        inputs = foldMap (inputEffects . substituteType su) (members <> [ tyArr [t] t | Located _ (Hole _ t) <- cs ])
+
+    effects <- solveEffects who rigid inputs (within <> noSlot)
+
+    let solved = mapEffects effects . substituteType su
+
+    forM_ (map solved own) $ \t -> do
+        let shown = M.fromListWith (<>) (S.toList (keeps slots t))
+        forM_ kept $ \(Located pos (x, k, e)) -> do
+            let e'      = effects e
+                allowed = M.findWithDefault mempty (solved k) shown
+                vars    = freeInType (solved k)
+            unless (S.null vars || isNoSlot k || not (vars `S.isSubsetOf` freeInType t) || e' <> allowed == allowed) $
+                Left . Located pos $ hidden x (TyApp (TyVar "f") (TyEff (named e')))
+
+    pure solved
+
+    where
+    nowhere x k = [iii|in its use of #{describeUse x} at #{renderType k}, which has nowhere to keep it for later: to run it now, use traverse|] :: String
+
+    hidden x t = fromString [iii|
+        #{who} uses #{describeUse x} with effects its type doesn't say it keeps,
+        as in #{renderType t}: used at a type like List, there'd be nowhere to keep them
+    |]
+
+    named (Effect ns vs) = Effect ns (S.map (\v -> M.findWithDefault v v rigid) vs)
+
+    isNoSlot = \case
+        TyNoSlot _ -> True
+        _          -> False
 
 -- | Check a function's definition against its declared type. The declared
 -- type's variables are rigid: the definition has to work for every type
@@ -446,7 +549,8 @@ solve who rigid members cs = do
 -- be in its declared context. Returns it typed, and its context. An
 -- instance's method is checked this way too, and its errors name the
 -- instance.
-checkSigned :: (IsString s, Ord s, Show s) => ClassEnv s
+checkSigned :: (IsString s, Ord s, Show s) => Slots s
+                                           -> ClassEnv s
                                            -> Maybe (Pred s)
                                            -> (s -> Effect s -> Located (Constraint s))
                                            -> Env s
@@ -454,7 +558,7 @@ checkSigned :: (IsString s, Ord s, Show s) => ClassEnv s
                                            -> Polytype s
                                            -> Expr Pos s
                                            -> Infer s (Expr (Type s) s, [Pred s])
-checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
+checkSigned slots ce inst atTopLevel env n (Forall vs given declared) e = do
 
     rigid <- traverse (const freshTVar) vs
     let declared' = substituteType (Subst (M.fromList (zip vs rigid))) declared
@@ -465,7 +569,7 @@ checkSigned ce inst atTopLevel env n (Forall vs given declared) e = do
 
     let cs = map unlocated csDeclared ++ csBody
 
-    solved <- lift (solve who (M.fromList [ (u, v) | (v, TyVar u) <- zip vs rigid ]) []
+    solved <- lift (solve slots who (M.fromList [ (u, v) | (v, TyVar u) <- zip vs rigid ]) [] [expected]
                           (unlocated (Equal expected (typeOf e')) : atTopLevel n allowed : cs))
 
     let images = map solved rigid
@@ -519,14 +623,15 @@ failS = Left . unlocated . fromString
 -- | Infer a binding group. Every member gets the whole group's context,
 -- since each uses the others, so each member's type must mention every
 -- type variable the context constrains.
-inferGroup :: (IsString s, Ord s, Show s) => ClassEnv s
+inferGroup :: (IsString s, Ord s, Show s) => Slots s
+                                          -> ClassEnv s
                                           -> Positions s
                                           -> (s -> String)
                                           -> (s -> Effect s -> Located (Constraint s))
                                           -> Env s
                                           -> [(s, Expr Pos s)]
                                           -> Infer s (Env s, [(s, (Expr (Type s) s, [Pred s]))])
-inferGroup ce positions describeDefn atTopLevel prevEnv grp = do
+inferGroup slots ce positions describeDefn atTopLevel prevEnv grp = do
 
     -- Assign fresh metavariables to all function names in this group (an
     -- arrow of them, for a lambda: see 'seedType')
@@ -542,7 +647,7 @@ inferGroup ce positions describeDefn atTopLevel prevEnv grp = do
                         pure (from n (Equal seed (typeOf e')) : atTopLevel n allowed : map (from n) (entryPointIs n e' cs) <> cs, (n, e')))
                     (zip grp seeds)
 
-    solved <- lift . atGroup $ solve (intercalate ", " (map (describeDefn . fst) grp)) mempty seeds (concat css)
+    solved <- lift . atGroup $ solve slots (intercalate ", " (map (describeDefn . fst) grp)) mempty seeds seeds (concat css)
 
     lift $ sequence_ [ at n $ reportHoles ce (describeDefn n) solved [] env cs | ((n, _), cs) <- zip grp css ]
 
@@ -552,7 +657,7 @@ inferGroup ce positions describeDefn atTopLevel prevEnv grp = do
 
     -- Apply the mapping of metavariables to monotypes, and generalise
     generalised <- lift $ traverse (\(n, e') -> at n $ do
-        let (rename, e'') = generaliseWith solved e'
+        let (rename, e'') = generaliseWith (\t -> renameTypeVars (oneEach (solved (typeOf e'))) (solved t)) e'
             ctx           = map (renamePred rename) (dropImplied ce wanted)
         case [ p | p@(Pred _ (TyVar v)) <- ctx, v `S.notMember` freeInType (typeOf e'') ] of
             [] -> pure (n, (e'', ctx))
@@ -633,10 +738,13 @@ reduceUses ce who = fmap (nubOrd . concat) . traverse one
 
     predVars (Pred _ t) = typeVarsInOrder t
 
-    describeUse x = case takeWhileEnd isSymbolChar (renderName x) of
+-- | An operator's name without its module's.
+describeUse :: Show s => s -> String
+describeUse x =
+    case takeWhileEnd isSymbolChar (renderName x) of
         ""     -> renderName x
         symbol -> symbol
-
+    where
     takeWhileEnd p = reverse . takeWhile p . reverse
 
 -- | Drop each predicate another's superclasses imply: Ord a, not
@@ -658,6 +766,30 @@ generaliseWith solved tex =
     tex'   = mapExprType solved tex
     vs     = varsInOrder (typeOf tex' : exprTypes tex')
     rename = renameTypeVars (canonicalNames vs)
+
+-- | What to rename so that a function that's passed in, or a type's argument, has
+-- one effect variable where it can, as a signature's has to. It's in
+--
+--     map1 : (a ->{d} b, f{d, e} a) -> f{d, e} b
+--
+-- which can be given just what it can with e for d, as a function with fewer
+-- effects than a parameter's can always be passed. That goes for any variables
+-- that are only apart in what's passed in.
+oneEach :: Ord s => Type s -> Map s s
+oneEach t = M.fromList [ (v, v') | vs@(_ : _ : _) <- M.elems alike, let v' = last vs, v <- vs ]
+    where
+    alike = M.fromListWith (flip (<>)) [ (S.fromList [ n | (n, e) <- fixed, v `S.member` effectVars e ], [v]) | v <- S.toList several ]
+
+    several = S.unions [ effectVars e | (p, e) <- found, p /= Covariant, S.size (effectVars e) > 1 ]
+    fixed   = zip [0 :: Int ..] [ e | (p, e) <- found, p /= Contravariant ]
+    found   = go Covariant t
+
+    go p = \case
+        TyArr ps e r -> concatMap (go (opposite p)) ps <> [(p, e)] <> go p r
+        TyApp f x    -> go p f <> go Invariant x
+        TyEff e      -> [(Invariant, e)]
+        TyNoSlot k   -> go p k
+        _            -> []
 
 renderQualType :: Show s => [Pred s] -> Type s -> String
 renderQualType [] t = renderType t

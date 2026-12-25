@@ -184,6 +184,18 @@
         "effect": {
             "patterns": [
                 {
+                    "comment": "A type's argument: Stream r {IO} a, or f{e} a.",
+                    "begin": "\\{",
+                    "end": "\\}|^(?=\\S)(?!--)",
+                    "patterns": [
+                        { "include": "#comment" },
+                        {
+                            "name": "storage.modifier.effect.lang3",
+                            "match": "[A-Za-z][A-Za-z0-9]*"
+                        }
+                    ]
+                },
+                {
                     "begin": "(->)\\s*(\\{)",
                     "beginCaptures": { "1": { "name": "keyword.operator.arrow.lang3" } },
                     "end": "\\}|^(?=\\S)(?!--)",

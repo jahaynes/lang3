@@ -227,6 +227,14 @@ tests = testGroup "Parse.Module"
         typeSigsAre "f : (Show a, Eq b) => a -> b"
             [TypeSig "f" [Pred "Show" (TyVar "a"), Pred "Eq" (TyVar "b")] (tyArr [TyVar "a"] (TyVar "b"))]
 
+    , testCase "an effect as a type's argument" $ do
+        typeSigsAre "f : P {IO} a -> P {} {e}"
+            [TypeSig "f" [] (tyArr [TyApp (TyApp (TyCon "P") (TyEff (Effect (S.singleton "IO") mempty))) (TyVar "a")]
+                                   (TyApp (TyApp (TyCon "P") (TyEff mempty)) (TyEff (Effect mempty (S.singleton "e")))))]
+        typeSigsAre "f : f{e} a -> f{} a"
+            [TypeSig "f" [] (tyArr [TyApp (TyApp (TyVar "f") (TyEff (Effect mempty (S.singleton "e")))) (TyVar "a")]
+                                   (TyApp (TyApp (TyVar "f") (TyEff mempty)) (TyVar "a")))]
+
     , testCase "a class, its methods' types ending at the next method" $
         parsed "class Show a\n    show : a -> Bytes\n    showList : List a -> Bytes\nmain = 1" $ \pm -> do
             getClasses pm @?=

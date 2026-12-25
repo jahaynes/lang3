@@ -64,6 +64,8 @@ monoType (TyVar v)      = Left $ fromString
 monoType (TyCon c)      = pure (MTyCon c)
 monoType (TyArr ps _ r) = MTyArr <$> traverse monoType ps <*> monoType r
 monoType (TyApp f x)    = MTyApp <$> monoType f <*> monoType x
+monoType (TyEff _)      = pure (MTyCon "{}")
+monoType (TyNoSlot t)     = monoType t
 
 type Mono s = RWST -- Reader: the classes and instances, and the generic
                    -- functions by name, with their quantified type variables.

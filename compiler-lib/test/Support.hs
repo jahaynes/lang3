@@ -53,6 +53,8 @@ unqualifyMain md =
         TyCon c      -> TyCon (u c)
         TyArr ps e r -> TyArr (map ty ps) e (ty r)
         TyApp f x    -> TyApp (ty f) (ty x)
+        TyEff e      -> TyEff e
+        TyNoSlot t   -> TyNoSlot (ty t)
 
     expr = \case
         Term tm        -> Term (term tm)

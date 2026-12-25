@@ -11,5 +11,5 @@ range n = if n == 0 then Nil else Cons n (range (n - 1))
 hidden : Int
 hidden = 99
 
-sum : Foldable f => f Int -> Int
+sum : Foldable f => f{} Int -> Int
 sum xs = fold (+) 0 xs

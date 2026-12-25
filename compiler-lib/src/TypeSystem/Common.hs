@@ -12,6 +12,7 @@ module TypeSystem.Common ( GroupState (..)
                          , matchInstantiation
                          , numToVar
                          , renameTypeVars
+                         , substituteRaw
                          , substituteType
                          , traverseExprType
                          , substituteEffect
@@ -62,20 +63,32 @@ numToVar n =
     let (num, letter) = n `divMod` 26
     in fromString (chr (letter + 97) : show num)
 
--- | An effect variable can only be substituted with another: the effects it
--- stands for are found by 'TypeSystem.Effects.solveEffects'.
+-- | While solving, an effect variable is only substituted with another: the
+-- effects it stands for are found by 'TypeSystem.Effects.solveEffects'.
 substituteType :: Ord s => Subst s -> Type s -> Type s
 substituteType         _       t@TyCon{} = t
 substituteType (Subst s)     t@(TyVar a) = M.findWithDefault t a s
 substituteType         s (TyArr ps e r)  = TyArr (map (substituteType s) ps) (substituteEffect s e) (substituteType s r)
-substituteType         s (t1 `TyApp` t2) = substituteType s t1 `TyApp` substituteType s t2
+substituteType         s (t1 `TyApp` t2) = substituteType s t1 `tyApp` substituteType s t2
+substituteType         s (TyEff e)       = TyEff (substituteEffect s e)
+substituteType         s (TyNoSlot t)      = TyNoSlot (substituteType s t)
+
+-- | Leave each 'TyNoSlot' that's given an effect as it is, to see what effect
+-- that is.
+substituteRaw :: Ord s => Subst s -> Type s -> Type s
+substituteRaw s = \case
+    TyArr ps e r -> TyArr (map (substituteRaw s) ps) (substituteEffect s e) (substituteRaw s r)
+    TyApp f x    -> substituteRaw s f `TyApp` substituteRaw s x
+    TyNoSlot t   -> TyNoSlot (substituteRaw s t)
+    t            -> substituteType s t
 
 substituteEffect :: Ord s => Subst s -> Effect s -> Effect s
-substituteEffect (Subst s) (Effect ns vs) = Effect ns (S.map rename vs)
+substituteEffect (Subst s) (Effect ns vs) = Effect ns mempty <> foldMap image vs
     where
-    rename v = case M.lookup v s of
-        Just (TyVar w) -> w
-        _              -> v
+    image v = case M.lookup v s of
+        Just (TyVar w) -> Effect mempty (S.singleton w)
+        Just (TyEff e) -> e
+        _              -> Effect mempty (S.singleton v)
 
 instantiate :: (Monad m, Ord s, IsString s) => Polytype s -> StateT GroupState m (Type s)
 instantiate = fmap snd . instantiateQual
@@ -101,10 +114,14 @@ varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
         TyCon _      -> []
         TyArr ps _ r -> concatMap typeVars ps <> typeVars r
         TyApp f x    -> typeVars f <> typeVars x
+        TyEff _      -> []
+        TyNoSlot t   -> typeVars t
 
     effects = \case
         TyArr ps e r -> concatMap effects ps <> S.toList (effectVars e) <> effects r
         TyApp f x    -> effects f <> effects x
+        TyEff e      -> S.toList (effectVars e)
+        TyNoSlot t   -> effects t
         _            -> []
 
 canonicalNames :: (IsString s, Ord s) => [s] -> Map s s
@@ -169,10 +186,18 @@ matchInstantiation qs generalised concrete = go generalised concrete
     go (TyCon c) (TyCon c')
         | c == c' = pure mempty
 
+    go (TyNoSlot t) (TyNoSlot t') = go t t'
+
+    -- f{e} at a type with no slot.
+    go (TyApp f@(TyVar _) (TyEff _)) t
+        | not (givenEffect t) = go f (TyNoSlot t)
+
     go (TyApp f x) (TyApp f' x') = do
         a <- go f f'
         b <- go x x'
         merge a b
+
+    go (TyEff _) (TyEff _) = pure mempty
 
     go (TyArr ps _ r) (TyArr ps' _ r')
         | length ps == length ps' =
@@ -183,6 +208,10 @@ matchInstantiation qs generalised concrete = go generalised concrete
             can't match generalised type #{renderType generalised}
             against concrete instantiation #{renderType concrete}
         |]
+
+    givenEffect = \case
+        TyApp _ (TyEff _) -> True
+        _                 -> False
 
     merge a b
         | and (M.intersectionWith (==) a b) = pure (a <> b)

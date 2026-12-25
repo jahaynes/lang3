@@ -674,6 +674,59 @@ main = defaultMain $ testGroup "interpreters"
             failsWith "copyRange: index out of range" "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"ab\" (0 - 1) 1)\n    0"
             failsWith "copyRange: index out of range" "import Core.Bytes (copyRange)\nmain () =\n    putLine (copyRange \"ab\" 0 3)\n    0"
 
+        , testCase "a parser and a stream are functors, with effects or without" $
+            prints (C8.unlines
+                [ "import Collections.List (List(..))"
+                , "import Core.Slice (Slice, Front(..)) qualified as S (fromBytes, uncons)"
+                , "Result a = Failed | Parsed a Slice"
+                , "Parser e a = Parser (Slice ->e Result a)"
+                , "instance Functor (Parser e)"
+                , "    map f p = case p of"
+                , "        Parser g -> Parser (\\s. case g s of"
+                , "            Failed -> Failed"
+                , "            Parsed x rest -> Parsed (f x) rest)"
+                , "any : Parser e Word"
+                , "any = Parser (\\s. case S.uncons s of"
+                , "    End -> Failed"
+                , "    Front b rest -> Parsed b rest)"
+                , "run : (Parser e Int, Bytes) ->e Int"
+                , "run p s = case p of"
+                , "    Parser g -> case g (S.fromBytes s) of"
+                , "        Failed -> 0 - 1"
+                , "        Parsed n _ -> n"
+                , "Stream r e a = Stream (((r, a) ->e r, r) ->e r)"
+                , "instance Functor (Stream r)"
+                , "    map f s = case s of"
+                , "        Stream g -> Stream (\\step acc. g (\\r x. step r (f x)) acc)"
+                , "begin : List a -> Stream r e a"
+                , "begin xs = Stream (\\step acc. loop step acc xs)"
+                , "loop : ((r, a) ->e r, r, List a) ->e r"
+                , "loop step acc xs = case xs of"
+                , "    Nil -> acc"
+                , "    Cons x xt -> loop step (step acc x) xt"
+                , "total : Stream Int e Int ->e Int"
+                , "total s = case s of"
+                , "    Stream g -> g (\\a b. a + b) 0"
+                , "say : (Bytes, a) ->IO a"
+                , "say s x ="
+                , "    putLine s"
+                , "    x"
+                , "pure : Parser {} Int"
+                , "pure = map (\\n. n + 1) (map toInt any)"
+                , "each : Functor f => (Bytes, f{IO} a) -> f{IO} a"
+                , "each s xs = map (\\x. say s x) xs"
+                , "main () ="
+                , "    let p = each \"parsed\" pure2"
+                , "    let s = each \"f\" (map (\\n. n * 2) (begin (Cons 1 (Cons 2 Nil))))"
+                , "    putLine \"built\""
+                , "    let n = total (each \"g\" s)"
+                , "    putLine \"run\""
+                , "    if run p \"a\" + run pure \"\" + n + run pure \"b\" == 97 - 1 + 6 + 99 then 0 else 1"
+                , "pure2 : Parser e Int"
+                , "pure2 = map toInt any"
+                ])
+                ["built", "f", "g", "f", "g", "run", "parsed"] "0"
+
         , testCase "an Int is written in decimal, and read back" $
             prints (C8.unlines
                 [ "import Core.Int qualified as I (toDecimal, fromDecimal)"
@@ -833,7 +886,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "    putLine s"
                 , "    s <> \"!\""
                 , "main : () ->IO Int"
-                , "main () = length (map say (map say (Cons \"a\" (Cons \"b\" Nil))))"
+                , "main () = length (traverse say (traverse say (Cons \"a\" (Cons \"b\" Nil))))"
                 ]) ["a", "b", "a!", "b!"] "2"
 
         , testCase "a stream takes each element through every stage in turn" $ do
@@ -846,20 +899,20 @@ main = defaultMain $ testGroup "interpreters"
                 , "    s <> \"!\""
                 , "main : () ->IO Int"
                 , "main () ="
-                , "    let xs = S.begin (Cons \"a\" (Cons \"b\" (Cons \"c\" Nil))) |> S.map say |> S.filter (\\x. x /= \"b!\") |> S.map say |> S.end"
+                , "    let xs = S.begin (Cons \"a\" (Cons \"b\" (Cons \"c\" Nil))) |> map say |> S.filter (\\x. x /= \"b!\") |> map say |> S.end"
                 , "    putLine (concat xs)"
                 , "    length xs"
                 ]) ["a", "a!", "b", "c", "c!", "a!!c!!"] "2"
             runsTo (C8.unlines
                 [ "import Collections.List"
                 , "import Collections.Stream qualified as S"
-                , "main = S.begin (Cons 1 (Cons 2 (Cons 3 Nil))) |> S.map (\\x. x + 1) |> S.fold (\\acc x. acc * 10 + x) 0"
+                , "main = S.begin (Cons 1 (Cons 2 (Cons 3 Nil))) |> map (\\x. x + 1) |> S.fold (\\acc x. acc * 10 + x) 0"
                 ]) "234"
 
         , testCase "streams are joined in order" $ do
             let source body = C8.unlines (
                     [ "import Collections.List"
-                    , "import Collections.Stream ((>>=)) qualified as S"
+                    , "import Collections.Stream (Stream, (>>=)) qualified as S"
                     , "say : (Bytes, Bytes) ->IO Bytes"
                     , "say p s ="
                     , "    putLine (p <> s)"
@@ -872,34 +925,34 @@ main = defaultMain $ testGroup "interpreters"
                     , "main () ="
                     ] <> map ("    " <>) body)
             given [] (source
-                [ "let xs = S.begin ab S.<> (S.begin cd |> S.map (\\x. say \"1\" x)) |> S.map (\\x. say \"2\" x) |> S.end"
+                [ "let xs = S.begin ab <> (S.begin cd |> map (\\x. say \"1\" x)) |> map (\\x. say \"2\" x) |> S.end"
                 , "putLine (concat xs)"
                 , "length xs" ]) ["2a", "2b", "1c", "2c", "1d", "2d", "abcd"] "4"
             given [] (source
-                [ "let xs = S.begin (Cons ab (Cons Nil (Cons cd Nil))) |> S.map S.begin |> S.concat |> S.map (\\x. say \"1\" x) |> S.end"
+                [ "let xs = S.begin (Cons ab (Cons Nil (Cons cd Nil))) |> map S.begin |> S.concat |> map (\\x. say \"1\" x) |> S.end"
                 , "putLine (concat xs)"
                 , "length xs" ]) ["1a", "1b", "1c", "1d", "abcd"] "4"
             given [] (source
-                [ "let xs = S.begin ab |> S.map (\\x. say \"1\" x) >>= (\\x. S.begin cd |> S.map (\\y. say x y)) |> S.end"
+                [ "let xs = S.begin ab |> map (\\x. say \"1\" x) >>= (\\x. S.begin cd |> map (\\y. say x y)) |> S.end"
                 , "putLine (concat xs)"
                 , "length xs" ]) ["1a", "ac", "ad", "1b", "bc", "bd", "cdcd"] "4"
 
         , testCase "a stream can stop early, and be infinite" $ do
             let source body = C8.unlines (
                     [ "import Collections.List"
-                    , "import Collections.Stream ((>>=)) qualified as S"
+                    , "import Collections.Stream (Stream, (>>=)) qualified as S"
                     , "say : (Bytes, Int) ->IO Int"
                     , "say p x ="
                     , "    putLine p"
                     , "    x"
-                    , "sum : (((Int, Int) ->e S.Next Int, Int) ->e S.Next Int) ->e Int"
+                    , "sum : Stream Int e Int ->e Int"
                     , "sum s = S.fold (\\a x. a + x) 0 s"
                     , "main : () ->IO Int"
                     , "main () ="
                     ] <> map ("    " <>) body)
             -- Nothing is asked for past the last element taken, from any stage.
             given [] (source
-                [ "S.iterate (\\x. x + 1) 1 |> S.map (\\x. say \"m\" x) |> S.filter (\\x. x /= 2) |> S.take 2 |> sum" ]) ["m", "m", "m"] "4"
+                [ "S.iterate (\\x. x + 1) 1 |> map (\\x. say \"m\" x) |> S.filter (\\x. x /= 2) |> S.take 2 |> sum" ]) ["m", "m", "m"] "4"
             given [] (source
                 [ "S.iterate (\\x. say \"f\" (x + 1)) 1 |> S.take 3 |> sum" ]) ["f", "f"] "6"
             given [] (source
@@ -913,23 +966,137 @@ main = defaultMain $ testGroup "interpreters"
                 [ "S.iterate (\\x. x + 1) 1 |> S.take 3 |> S.take 10 |> sum" ]) [] "6"
             -- A stop inside a join stops the join, and the streams after it.
             given [] (source
-                [ "S.iterate (\\x. x + 1) 1 S.<> (S.begin (Cons 10 Nil) |> S.map (\\x. say \"never\" x)) |> S.take 2 |> sum" ]) [] "3"
+                [ "S.iterate (\\x. x + 1) 1 <> (S.begin (Cons 10 Nil) |> map (\\x. say \"never\" x)) |> S.take 2 |> sum" ]) [] "3"
             given [] (source
-                [ "(S.iterate (\\x. x + 1) 1 |> S.take 2) S.<> S.begin (Cons 10 (Cons 20 Nil)) |> S.take 3 |> sum" ]) [] "13"
+                [ "(S.iterate (\\x. x + 1) 1 |> S.take 2) <> S.begin (Cons 10 (Cons 20 Nil)) |> S.take 3 |> sum" ]) [] "13"
             given [] (source
                 [ "S.iterate (\\x. x + 1) 1 >>= (\\x. S.begin (Cons x (Cons x Nil))) |> S.take 3 |> sum" ]) [] "4"
             given [] (source
                 [ "S.begin (Cons 1 (Cons 2 Nil)) >>= (\\x. S.iterate (\\y. y + 1) x |> S.take 2) |> sum" ]) [] "8"
             given [] (source
-                [ "S.iterate (\\x. x + 1) 1 |> S.map (\\x. S.iterate (\\y. say \"g\" y) x) |> S.concat |> S.take 3 |> sum" ]) ["g", "g"] "3"
+                [ "S.iterate (\\x. x + 1) 1 |> map (\\x. S.iterate (\\y. say \"g\" y) x) |> S.concat |> S.take 3 |> sum" ]) ["g", "g"] "3"
 
-        , testCase "map and iter at any Functor and Iterable" $
+        , testCase "a stream is a Monoid, and IO in building one isn't run until its end" $
+            given [] (C8.unlines
+                [ "import Collections.List"
+                , "import Collections.Stream (Stream) qualified as S"
+                , "say : Int ->IO Int"
+                , "say x ="
+                , "    putLine \"say\""
+                , "    x + 1"
+                , "sum : Stream Int e Int ->e Int"
+                , "sum s = S.fold (\\a x. a + x) 0 s"
+                , "ones : Stream r e Int"
+                , "ones = S.iterate (\\x. x) 1"
+                , "main : () ->IO Int"
+                , "main () ="
+                , "    let s = empty <> S.take 2 (map say ones) <> empty <> S.begin (Cons 5 Nil)"
+                , "    putLine \"built\""
+                , "    sum s * 10 + sum (S.take 3 ones)"
+                ]) ["built", "say", "say"] "93"
+
+        , testCase "a stream of the input's lines reads only those asked for" $ do
+            let source body = C8.unlines
+                    ([ "import Collections.Stream (Stream) qualified as S"
+                     , "say : (Int, Bytes) ->IO Int"
+                     , "say n s ="
+                     , "    putLine s"
+                     , "    n + 1"
+                     , "rest : () ->IO Bytes"
+                     , "rest () = case getLine () of"
+                     , "    Nothing -> \"none\""
+                     , "    Just s -> s"
+                     , "main () ="
+                     ] <> map ("    " <>) body)
+                first n = source
+                    [ "let n = S.lines |> S.filter (\\s. s /= \"\") |> map (\\s. s <> \"!\") |> S.take " <> n <> " |> S.fold say 0"
+                    , "putLine (rest ())"
+                    , "n"
+                    ]
+            given ["a", "", "b", "c"] (first "2") ["a!", "b!", "c"] "2"
+            given ["a", "", "b", "c"] (first "0") ["a"] "0"
+            given ["a", "", "b", "c"] (first "9") ["a!", "b!", "c!", "none"] "3"
+            given [] (first "2") ["none"] "0"
+            -- Building it reads nothing, and running it again reads on.
+            given ["a", "b", "c"] (source
+                [ "let one = S.take 1 S.lines"
+                , "putLine \"built\""
+                , "S.fold say 0 one + S.fold say 0 (one <> one)"
+                ]) ["built", "a", "b", "c"] "3"
+            rejected "import Collections.Stream (Stream) qualified as S\nf : () -> Stream r {} Bytes\nf () = S.lines\nmain = 1"
+            rejected "import Collections.Stream qualified as S\nf : () -> Int\nf () = S.fold (\\n _. n + 1) 0 S.lines\nmain = 1"
+
+        , testCase "a function that uses take can have a type signature" $ do
+            given ["a", "", "b", "c"] (C8.unlines
+                [ "import Collections.Stream (Stream, Counted) qualified as S"
+                , "firstTwo : Stream (Counted r) e Bytes -> Stream r e Bytes"
+                , "firstTwo s = s |> S.filter (\\x. x /= \"\") |> S.take 2"
+                , "twice : Stream (Counted (Counted r)) e a -> Stream r e a"
+                , "twice s = s |> S.take 5 |> S.take 1"
+                , "main () ="
+                , "    firstTwo S.lines |> S.fold (\\_ s. putLine s) ()"
+                , "    twice (S.iterate (\\x. x + 1) 7) |> S.fold (+) 0"
+                ]) ["a", "b"] "7"
+            loaded <- loadSource [] "import Collections.Stream qualified as S\nmain = case S.Counted 1 2 of\n    _ -> 0"
+            either id (const "loaded") loaded @?= "In <main>: 2:13: Collections.Stream does not export constructor Counted"
+
+        , testCase "bracket closes what it opens, after it's used" $ do
+            given [] (C8.unlines
+                [ "main () = bracket (\\u. let v = putLine \"open\" in 3) (\\h. putLine \"close\") (\\h. let v = putLine \"use\" in h + 1)"
+                ]) ["open", "use", "close"] "4"
+            runsTo "main = bracket (\\u. 3) (\\h. ()) (\\h. h + 1)" "4"
+            rejected "f : () -> Int\nf () = bracket (\\u. 3) (\\h. putLine \"close\") (\\h. h)\nmain = 1"
+
+        , testCase "a stream's bracket closes when it ends or is stopped" $ do
+            let source body = C8.unlines (
+                    [ "import Collections.List"
+                    , "import Collections.Stream (Stream, (>>=)) qualified as S"
+                    , "from : (Bytes, List Int) -> Stream r {IO} Int"
+                    , "from n xs = S.bracket (\\u. let v = putLine (\"open \" <> n) in n) (\\h. putLine (\"close \" <> h)) (\\h. S.begin xs)"
+                    , "sum : Stream Int {IO} Int ->IO Int"
+                    , "sum s = S.fold say 0 s"
+                    , "say : (Int, Int) ->IO Int"
+                    , "say a x ="
+                    , "    putLine \"step\""
+                    , "    a + x"
+                    , "main : () ->IO Int"
+                    , "main () ="
+                    , "    let xs = Cons 1 (Cons 2 (Cons 3 Nil))"
+                    , "    let a = from \"a\" xs"
+                    , "    putLine \"built\""
+                    ] <> map ("    " <>) body)
+            given [] (source ["sum a"]) ["built", "open a", "step", "step", "step", "close a"] "6"
+            given [] (source ["sum (S.take 1 a)"]) ["built", "open a", "step", "close a"] "1"
+            -- Each time it's run.
+            given [] (source ["sum (S.take 1 a) + sum (S.take 1 a)"])
+                ["built", "open a", "step", "close a", "open a", "step", "close a"] "2"
+            -- One that isn't reached isn't opened.
+            given [] (source ["sum (S.take 4 (a <> from \"b\" xs <> from \"c\" xs))"])
+                ["built", "open a", "step", "step", "step", "close a", "open b", "step", "close b"] "7"
+            given [] (source ["sum (S.take 4 (a >>= (\\x. from \"b\" xs)))"])
+                ["built", "open a", "open b", "step", "step", "step", "close b", "open b", "step", "close b", "close a"] "7"
+
+        , testCase "a stream is generated until there's Nothing" $ do
+            given ["a", "b", "c"] (C8.unlines
+                [ "import Collections.Stream qualified as S"
+                , "next : () ->IO Maybe Bytes"
+                , "next () = case getLine () of"
+                , "    Nothing -> Nothing"
+                , "    Just s -> if s == \"b\" then Nothing else Just s"
+                , "main () ="
+                , "    S.generate next |> S.fold (\\_ s. putLine s) ()"
+                , "    putLine (readLine ())"
+                , "    0"
+                ]) ["a", "c"] "0"
+            runsTo "import Collections.Stream qualified as S\nmain = S.generate (\\u. Just 2) |> S.take 3 |> S.fold (+) 0" "6"
+
+        , testCase "map and iter at any Functor and Foldable" $
             given ["x"] (C8.unlines
                 [ "import Collections.List"
                 , "import Collections.Map qualified as M"
-                , "shout : Functor f => f Bytes -> f Bytes"
+                , "shout : Functor f => f{e} Bytes -> f{e} Bytes"
                 , "shout xs = map (\\s. s <> \"!\") xs"
-                , "say : Iterable f => f Bytes ->IO ()"
+                , "say : Foldable f => f{} Bytes ->IO ()"
                 , "say xs = iter putLine xs"
                 , "main : () ->IO Int"
                 , "main () ="
@@ -940,14 +1107,46 @@ main = defaultMain $ testGroup "interpreters"
                 , "        Just s -> if s == \"x!\" then 1 else 2"
                 ]) ["a!", "b!", "one!", "two!"] "1"
 
+        , testCase "map, traverse, fold and iter in one generic function" $
+            prints (C8.unlines
+                [ "import Collections.List (List(..))"
+                , "import Collections.Map qualified as M"
+                , "say : Int ->IO Int"
+                , "say n ="
+                , "    putLine \"say\""
+                , "    n + 1"
+                , "all : (Traverse f, Foldable f) => f{} Int ->IO Int"
+                , "all xs ="
+                , "    iter (\\_. putLine \"iter\") xs"
+                , "    fold (+) 0 (traverse say (map (\\x. x * 10) xs))"
+                , "unsigned xs = fold (+) 0 (map (\\x. x + 1) xs)"
+                , "main () = all (Cons 1 (Cons 2 Nil)) + 100 * all (M.insert 1 3 empty) + 10000 * unsigned (Just 4 |> list)"
+                , "list m = case m of"
+                , "    Nothing -> Nil"
+                , "    Just x -> Cons x Nil"
+                ]) ["iter", "iter", "say", "say", "iter", "say"] "53132"
+
+        , testCase "iter over a Maybe, a Set and a Stream" $
+            given ["x"] (C8.unlines
+                [ "import Collections.List (List(..))"
+                , "import Collections.Set qualified as T"
+                , "import Collections.Stream qualified as S"
+                , "main () ="
+                , "    iter putLine (getLine ())"
+                , "    iter putLine (getLine ())"
+                , "    iter putLine (T.fromList (Cons \"b\" (Cons \"a\" Nil)))"
+                , "    S.begin (Cons \"c\" (Cons \"d\" (Cons \"e\" Nil))) |> S.take 2 |> S.iter putLine"
+                , "    fold (+) 1 (Just 2) + fold (+) 10 Nothing"
+                ]) ["x", "a", "b", "c", "d"] "13"
+
         , testCase "fold at any Foldable, in order" $
             given [] (C8.unlines
                 [ "import Collections.List"
                 , "import Collections.Map qualified as M"
                 , "import Collections.Set qualified as S"
-                , "digits : Foldable f => f Int -> Int"
+                , "digits : Foldable f => f{} Int -> Int"
                 , "digits xs = fold (\\n x. n * 10 + x) 0 xs"
-                , "say : Foldable f => f Bytes ->IO Int"
+                , "say : Foldable f => f{} Bytes ->IO Int"
                 , "say xs = fold (\\n x. let _ = putLine x in n + 1) 0 xs"
                 , "upTo : (Int, Int) -> List Int"
                 , "upTo i n = if i > n then Nil else Cons i (upTo (i + 1) n)"

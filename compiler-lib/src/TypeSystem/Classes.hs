@@ -3,6 +3,7 @@ module TypeSystem.Classes ( ClassEnv (..)
                           , InstanceInfo (..)
                           , classEnvOf
                           , findMethod
+                          , headVars
                           , methodScheme
                           , reduce
                           , reduceOrMissing
@@ -17,13 +18,14 @@ module TypeSystem.Classes ( ClassEnv (..)
 import Core.Module                 (ClassDefn (..), InstanceDefn (..), Module (..))
 import TypeSystem.Common           (Subst (..), matchInstantiation, substituteType, typeVarsInOrder)
 import TypeSystem.ConstraintSolver (freeInType)
-import TypeSystem.Types            (Polytype (..), Pred (..), Type (..), layoutTypeAt,
+import TypeSystem.Types            (Effect (..), Polytype (..), Pred (..), Type (..), layoutTypeAt,
                                     renderName, splitTyCon)
 
 import           Data.Containers.ListUtils (nubOrd)
 import           Data.Map.Strict           (Map)
 import qualified Data.Map.Strict as M
 import           Data.Maybe                (listToMaybe)
+import qualified Data.Set as S
 import           Data.String               (IsString, fromString)
 import           Data.String.Interpolate   (iii)
 
@@ -60,9 +62,17 @@ classEnvOf :: Ord s => Module a s -> ClassEnv s
 classEnvOf md =
     ClassEnv (M.fromList [ (c, ClassInfo [ s | Pred s _ <- ctx ] v (M.fromList ms))
                          | ClassDefn ctx c v ms <- getClasses md ])
-             (M.fromList [ ((c, k), InstanceInfo [ v | TyVar v <- args ] ctx (M.fromList ms))
+             (M.fromList [ ((c, k), InstanceInfo (headVars args) ctx (M.fromList ms))
                          | InstanceDefn ctx c t ms <- getInstances md
                          , Just (k, args) <- [splitTyCon t] ])
+
+-- | The variables an instance's head applies its type to, in order, so that
+-- they line up with a use's arguments.
+headVars :: [Type s] -> [s]
+headVars = concatMap $ \case
+    TyVar v -> [v]
+    TyEff e -> S.toList (effectVars e)
+    _       -> []
 
 methodScheme :: Ord s => s -> ClassInfo s -> Type s -> Polytype s
 methodScheme c ci t = Forall (typeVarsInOrder t) [Pred c (TyVar (ciVar ci))] t
