@@ -50,11 +50,13 @@ emitAssembly mode prog = do
     traps = trapMessages prog
     ctx   = Ctx (M.fromList (zip traps [0 ..])) (freesObjects prog) (mode == Debug)
 
+-- | Starts on a cache line, as a small loop can take nearly twice as long
+-- depending on where it falls in one.
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
 function ctx f@(Function lbl _ slots) = do
     code <- traverse (\p -> (labelled (placedBlock p) <>) <$> blockCode ctx p) (placed f)
     pure $ mconcat
-        [ "\n", sym lbl, ":\n"
+        [ "\n.balign 64\n", sym lbl, ":\n"
         , ins "push rbp"
         , ins "mov rbp, rsp"
         , if frame > 0 then ins [i|sub rsp, #{frame}|] else mempty
