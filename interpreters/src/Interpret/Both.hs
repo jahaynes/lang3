@@ -1,5 +1,6 @@
 module Interpret.Both ( Both (..)
                       , runBoth
+                      , runBothWithin
                       ) where
 
 import CodeGen                                (codegen)
@@ -34,14 +35,18 @@ data Both =
          , bothRegisterMachine :: Target -> Either ByteString (Eval ByteString Int)
          }
 
--- | Core is run as it is before any optimisation.
 runBoth :: Optimisations -> [LoadedModule] -> Both
-runBoth optimisations mods = Both compiled
+runBoth = runBothWithin maxBound
+
+-- | Core is run as it is before any optimisation. The machines can only have this
+-- many calls at once.
+runBothWithin :: Int -> Optimisations -> [LoadedModule] -> Both
+runBothWithin maxCalls optimisations mods = Both compiled
                     generated
                     (runCore <$> (checked >>= \cs -> settleOpens cs <$> monomorphiseProgram cs))
                     (runAnf <$> foreigns <*> compiled)
-                    (runAbstractMachine <$> (generated >>= link))
-                    (\t -> runRegisterMachine t <$> (generated >>= registerMachine t))
+                    (runAbstractMachine maxCalls <$> (generated >>= link))
+                    (\t -> runRegisterMachine maxCalls t <$> (generated >>= registerMachine t))
     where
     checked   = checkProgram mods
     foreigns  = concatMap (getForeigns . cmTyped) <$> checked

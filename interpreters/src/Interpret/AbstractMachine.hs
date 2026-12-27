@@ -21,6 +21,7 @@ data Frame =
 data Machine =
     Machine { regs    :: !(IntMap Int)
             , calls   :: ![Frame]
+            , room    :: !Int  -- ^ how many more calls there can be at once
             , heap    :: !(IntMap Int)
             , heapTop :: !Int
             , strs    :: !(IntMap ByteString)
@@ -28,10 +29,11 @@ data Machine =
 
 type Run a = Eval ByteString a
 
-runAbstractMachine :: LinkedProgram -> Run Int
-runAbstractMachine prog = enter start (entryAddr prog)
+-- | Fails if there are ever more calls at once than this, not counting tail calls.
+runAbstractMachine :: Int -> LinkedProgram -> Run Int
+runAbstractMachine maxCalls prog = enter start (entryAddr prog)
     where
-    (start, staticAddrs) = foldl' allocStatic (Machine IM.empty [] IM.empty 1 strings, []) (V.toList (statics prog))
+    (start, staticAddrs) = foldl' allocStatic (Machine IM.empty [] maxCalls IM.empty 1 strings, []) (V.toList (statics prog))
     strings     = IM.fromList (zip [0 ..] (V.toList (strTable prog)))
     staticTable = V.fromList (reverse staticAddrs)
 
@@ -51,9 +53,10 @@ runAbstractMachine prog = enter start (entryAddr prog)
     go m [] term = terminate m term
     go m (x : xs) term =
         case x of
+            Call{} | room m == 0 -> failWith "too many calls"
             Call d f args -> do
                 (addr, regs') <- invoke m f args
-                enter m { regs = regs', calls = Frame (regs m) d xs term : calls m } addr
+                enter m { regs = regs', calls = Frame (regs m) d xs term : calls m, room = room m - 1 } addr
             _ -> step m x >>= \m' -> go m' xs term
 
     terminate m = \case
@@ -61,7 +64,7 @@ runAbstractMachine prog = enter start (entryAddr prog)
             v <- reg m r
             case calls m of
                 []                         -> failWith "return with no caller"
-                Frame rs d body exit : rest -> go (set m { regs = rs, calls = rest } d v) body exit
+                Frame rs d body exit : rest -> go (set m { regs = rs, calls = rest, room = room m + 1 } d v) body exit
         Jump addr -> enter m addr
         Branch r t f -> do
             v <- reg m r

@@ -30,6 +30,7 @@ data Machine =
             , args     :: !(IntMap Int)
             , hostArgs :: !(IntMap Int)
             , calls    :: ![Frame]
+            , room     :: !Int  -- ^ how many more calls there can be at once
             , heap     :: !(IntMap Int)
             , heapTop  :: !Int
             , strs     :: !(IntMap ByteString)
@@ -37,9 +38,10 @@ data Machine =
 
 type Run a = Eval ByteString a
 
-runRegisterMachine :: Target -> Program Reg -> Run Int
-runRegisterMachine t prog = do
-    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) callers IM.empty IM.empty IM.empty [] IM.empty 1 strings, [])) (programStatics prog)
+-- | Fails if there are ever more calls at once than this, not counting tail calls.
+runRegisterMachine :: Int -> Target -> Program Reg -> Run Int
+runRegisterMachine maxCalls t prog = do
+    start <- foldl' (\m s -> m >>= allocStatic s) (pure (Machine (programEntry prog) callers IM.empty IM.empty IM.empty [] maxCalls IM.empty 1 strings, [])) (programStatics prog)
     let (m0, addrs) = start
         statics     = V.fromList (reverse addrs)
     enter statics m0 (programEntry prog)
@@ -69,10 +71,11 @@ runRegisterMachine t prog = do
     go statics m [] term = terminate statics m term
     go statics m (x : xs) term =
         case x of
+            Call{} | room m == 0 -> failWith "too many calls"
             Call f _ _ -> do
                 target <- callee m f
                 let frame = Frame (fun m) (slots m) (regs m) xs term
-                enter statics m { fun = target, regs = arguments m, slots = IM.empty, calls = frame : calls m } target
+                enter statics m { fun = target, regs = arguments m, slots = IM.empty, calls = frame : calls m, room = room m - 1 } target
             _ -> step statics m x >>= \m' -> go statics m' xs term
 
     terminate statics m = \case
@@ -85,7 +88,7 @@ runRegisterMachine t prog = do
                         r : _ -> failWith [i|#{renderLabel (fun m)}: returns to #{renderLabel f} without restoring #{targetRegName t r}|]
                         []    -> pure ()
                     let survivors = destroy (targetCallClobbers t) rs
-                    go statics (set m { fun = f, regs = survivors, slots = ss, calls = rest } (targetResult t) result) body exit
+                    go statics (set m { fun = f, regs = survivors, slots = ss, calls = rest, room = room m + 1 } (targetResult t) result) body exit
         Jump l -> enter statics m l
         Branch r yes no -> do
             v <- reg m r

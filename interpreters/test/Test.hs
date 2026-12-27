@@ -4,7 +4,7 @@ import CodeGen.Arm64.Target           (arm64)
 import CodeGen.RegisterMachine.Target (Target (..), smallTarget)
 import CodeGen.X86_64.Target          (x86_64)
 import Interpret.Anf                  (runAnf)
-import Interpret.Both                 (Both (..), runBoth)
+import Interpret.Both                 (Both (..), runBoth, runBothWithin)
 import Interpret.Common               (Value, renderValue)
 import Interpret.Core                 (runCore)
 import Interpret.Eval                 (Eval, collect)
@@ -17,6 +17,7 @@ import Transform.Monomorphise.Module  (monomorphise)
 import TypeSystem.CheckProgram        (inferProgram)
 import TypeSystem.InferModule         (inferModule)
 
+import           Control.Exception       (AsyncException (StackOverflow), evaluate, try)
 import           Control.Monad           (forM_)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
@@ -218,7 +219,10 @@ main = defaultMain $ testGroup "interpreters"
         runsTo "f k = let go n = if n == 0 then k else go (n - 1) in go 3\nmain = f 7" "7"
 
     , testCase "a deep tail-recursive loop" $
-        runsTo "loop n acc = if n == 0 then acc else loop (n - 1) (acc + 1)\nmain = loop 100000 0" "100000"
+        runsWithin 100 "loop n acc = if n == 0 then acc else loop (n - 1) (acc + 1)\nmain = loop 20000 0" "20000"
+
+    , testCase "a loop as deep that isn't tail-recursive needs too many calls" $
+        needsMoreThan 100 "loop n = if n == 0 then 0 else 1 + loop (n - 1)\nmain = loop 20000"
 
     , testCase "short circuit" $
         runsTo "main = if False && 1 / 0 == 1 then 1 else 2" "2"
@@ -1574,13 +1578,39 @@ runsModuleTo mods = runsModulePrinting mods [] []
 -- | Given these lines, every interpreter outputs these, and gives this result.
 runsModulePrinting :: [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Assertion
 runsModulePrinting mods input output expected =
-    mapM_ (runsOptimised mods input output expected) everyWay
+    mapM_ (runsOptimised maxBound mods input output expected) everyWay
+
+-- | With only this many calls at once in the machines. Core and ANF are limited
+-- by the stack that these tests are run with, in interpreters.cabal.
+runsWithin :: Int -> ByteString -> String -> Assertion
+runsWithin maxCalls src expected =
+    loadSource [] src >>= \case
+        Left err   -> assertFailure [i|load error: #{err}|]
+        Right mods -> mapM_ (runsOptimised maxCalls mods [] [] expected) everyWay
+
+needsMoreThan :: Int -> ByteString -> Assertion
+needsMoreThan maxCalls src =
+    loadSource [] src >>= \case
+        Left err   -> assertFailure [i|load error: #{err}|]
+        Right mods -> forM_ everyWay $ \optimisations -> do
+            let both = runBothWithin maxCalls optimisations mods
+            overflows "core" optimisations (bothCore both)
+            overflows "anf" optimisations (bothAnf both)
+            forM_ (bothAbstractMachine both : map (bothRegisterMachine both) [x86_64, arm64, smallTarget 3]) $ \run ->
+                (snd . collect [] <$> run) @?= Right (Left "too many calls")
+    where
+    overflows :: String -> Optimisations -> Either ByteString (Eval ByteString (Value ByteString)) -> Assertion
+    overflows stage optimisations run =
+        try (evaluate (either (const False) (either (const False) (const True) . snd . collect []) run)) >>= \case
+            Left StackOverflow -> pure ()
+            Left e             -> assertFailure [i|#{stage}, #{show optimisations}: #{show e}|]
+            Right ok           -> assertFailure [i|#{stage}, #{show optimisations}: #{if ok then "ran" else "failed" :: String}, without overflowing the stack|]
 
 everyWay :: [Optimisations]
 everyWay = map S.fromList [[], [Inlining], [Dataflow], [Inlining, Dataflow]]
 
-runsOptimised :: [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Optimisations -> Assertion
-runsOptimised mods input output expected optimisations = do
+runsOptimised :: Int -> [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Optimisations -> Assertion
+runsOptimised maxCalls mods input output expected optimisations = do
     check "core"               (bothCore both)
     check "anf"                (bothAnf both)
     machine "machine"                 (bothAbstractMachine both)
@@ -1592,7 +1622,7 @@ runsOptimised mods input output expected optimisations = do
     check "anf, whole program"  (runAnf (getForeigns md) <$> compile optimisations md)
     where
     md   = foldMap lmModule mods
-    both = runBoth optimisations mods
+    both = runBothWithin maxCalls optimisations mods
 
     machine :: String -> Either ByteString (Eval ByteString Int) -> Assertion
     machine = gives show
