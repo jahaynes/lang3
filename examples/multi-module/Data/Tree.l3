@@ -8,6 +8,9 @@ instance Foldable Tree
     fold f z t = case t of
         Leaf -> z
         Node l x r -> fold f (f (fold f z l) x) r
+    look f z t = case t of
+        Leaf -> z
+        Node l x r -> look f (f (look f z l) x) r
 
 insert : Ord a => (a, Tree a) -> Tree a
 insert x t = case t of

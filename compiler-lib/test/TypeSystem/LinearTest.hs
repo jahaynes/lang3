@@ -175,6 +175,10 @@ tests = testGroup "Something linear"
             accepted
                 "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\neat : List (once a) -> ()\neat xs = open xs of\n    Nil -> ()\n    Cons x xt ->\n        leave x\n        eat xt\nf : (view List a, view List b) -> Int\nf xs ys = view xs of\n    Nil -> 0\n    Cons x xt -> g xt ys\ng : (view List a, view List b) -> Int\ng xs ys =\n    eat ys\n    f xs ys\nmain () =\n    let t = Cons (N E 5 E) (Cons E Nil)\n    let n = f t (Cons 1 Nil)\n    let m = f t (Cons 1 Nil)\n    leave t\n    ()"
 
+        , testCase "a Foldable's look has to only look" $
+            refused "only viewed here"
+                "Box a = Box a\ninstance Foldable Box\n    fold f z b = view b of\n        Box x -> f z x\n    look f z b = open b of\n        Box x -> f z x\nmain () = iter (\\_. ()) (Box 1)"
+
         , testCase "and an instance's method has to only view what its class says" $
             refused "only viewed here"
                 "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\neat : List (once a) -> ()\neat xs = open xs of\n    Nil -> ()\n    Cons x xt ->\n        leave x\n        eat xt\nclass C c\n    size : (view List a, c) -> Int\ninstance C Int\n    size xs c =\n        eat xs\n        c\nmain () =\n    let t = Cons (N E 5 E) Nil\n    let n = size t 1\n    eat t\n    ()"

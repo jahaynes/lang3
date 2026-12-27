@@ -314,20 +314,20 @@ coreInstances = [ ("Copy", "()"), ("Copy", "Bool"), ("Copy", "Bytes"), ("Copy", 
 
 -- | The methods of the generic ones.
 coreGenerics :: [ByteString]
-coreGenerics = ["Copy$Maybe$Core.Copy.copy", "Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Traverse$Maybe$Core.Traverse.traverse"]
+coreGenerics = ["Copy$Maybe$Core.Copy.copy", "Foldable$Maybe$Core.Foldable.fold", "Foldable$Maybe$Core.Foldable.look", "Functor$Maybe$Core.Functor.map", "Traverse$Maybe$Core.Traverse.traverse"]
 
 coreArities :: [(ByteString, Int)]
-coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, arity c) | (c, t) <- coreInstances ]
+coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> m, arity c) | (c, t) <- coreInstances, m <- methods c ]
     where
-    method = \case
-        "Copy"     -> "copy"
-        "Eq"       -> "=="
-        "Foldable" -> "fold"
-        "Functor"  -> "map"
-        "Monoid"   -> "empty"
-        "Ord"      -> "<="
-        "Traverse" -> "traverse"
-        _          -> "<>"
+    methods = \case
+        "Copy"     -> ["copy"]
+        "Eq"       -> ["=="]
+        "Foldable" -> ["fold", "look"]
+        "Functor"  -> ["map"]
+        "Monoid"   -> ["empty"]
+        "Ord"      -> ["<="]
+        "Traverse" -> ["traverse"]
+        _          -> ["<>"]
 
     arity :: ByteString -> Int
     arity = \case
