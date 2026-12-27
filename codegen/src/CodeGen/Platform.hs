@@ -30,11 +30,11 @@ data Platform =
     Platform { platformName         :: !String
              , platformTarget       :: !Target
              , platformAssembly     :: !(Mode -> Program Reg -> Either ByteString BL.ByteString)
-             , platformCounts       :: !Bool
-               -- ^ whether a debug build counts allocations: see 'Mode'
              , platformRuntime      :: ![FilePath]
              , platformSymbolPrefix :: !ByteString
              , platformAssembler    :: ![String]
+             , platformDefine       :: !(String -> [String])
+               -- ^ what tells the assembler to define a symbol, for the runtime's assembly
              , platformCompiler     :: ![String]
              , platformLinker       :: ![String]
              , platformLibcLinker   :: ![String]
@@ -71,7 +71,7 @@ buildExecutable mode platform files libraries out prog = do
 
     object lib (o, f)
         | linkable f              = pure f
-        | takeExtension f == ".s" = o <$ tool (platformAssembler platform) ["-o", o, f]
+        | takeExtension f == ".s" = o <$ tool (platformAssembler platform) (concat [ platformDefine platform "L3_DEBUG" | mode == Debug ] <> ["-o", o, f])
         | otherwise               = o <$ tool (platformCompiler platform) (["-DL3_DEBUG" | mode == Debug] <> ["-I", lib, "-o", o, f])
 
     linkable f = takeExtension f `elem` [".o", ".a"]

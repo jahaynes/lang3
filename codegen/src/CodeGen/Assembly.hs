@@ -1,7 +1,12 @@
 module CodeGen.Assembly ( argArea
+                        , freesObjects
+                        , givenBack
                         , hostArgArea
                         , ins
+                        , largestFreed
                         , mangle
+                        , peak
+                        , reused
                         , stringData
                         , trapMessages
                         ) where
@@ -37,6 +42,20 @@ stringData name s =
 
 trapMessages :: Program r -> [ByteString]
 trapMessages prog = nub [ msg | f <- toList (programFunctions prog), Block _ _ (Trap msg) <- funBlocks f ]
+
+-- | Whether the program frees any objects, for others to be put there.
+freesObjects :: Program r -> Bool
+freesObjects prog = or [ True | f <- toList (programFunctions prog), b <- funBlocks f, Free{} <- blockBody b ]
+
+-- | Where these are in lang3.h's l3_arena, in words.
+reused, givenBack, peak :: Int
+reused    = 36
+givenBack = 37
+peak      = 38
+
+-- | lang3.h's L3_FREED.
+largestFreed :: Int
+largestFreed = 32
 
 -- | How many arguments go through the argument area, at most.
 argArea :: Program r -> Int

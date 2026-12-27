@@ -21,22 +21,15 @@ runtimeMessages =
 runtime :: Builder -> Builder
 runtime entry = [i|
 .weak _start, exit, fflush
-.globl main, l3_hp, l3_heap_end, l3_out_of_memory, l3_overflow, l3_fail, l3_write_line
+.globl main, l3_hp, l3_heap_end, l3_arena_in_use, l3_region, l3_new_arena, l3_out_of_memory, l3_overflow, l3_fail, l3_write_line
 _start:
 main:
-    mov eax, 9
-    xor edi, edi
-    mov rsi, #{heapBytes}
-    mov edx, 3
-    mov r10d, 0x4022
-    mov r8, -1
-    xor r9d, r9d
-    syscall
-    cmp rax, -4096
-    ja l3_out_of_memory
-    mov qword ptr [rip + l3_hp], rax
-    add rax, rsi
-    mov qword ptr [rip + l3_heap_end], rax
+    call l3_new_arena
+    mov qword ptr [rip + l3_arena_in_use], rax
+    mov rcx, qword ptr [rax + 264]
+    mov qword ptr [rip + l3_hp], rcx
+    mov rcx, qword ptr [rax + 272]
+    mov qword ptr [rip + l3_heap_end], rcx
     mov eax, 9
     xor edi, edi
     mov rsi, #{stackBytes}
@@ -55,6 +48,54 @@ main:
     syscall
     call #{entry}
     mov rdi, rax
+
+\# Twice as much always has an aligned one in it.
+l3_region:
+    mov eax, 9
+    xor edi, edi
+    mov rsi, 2 * #{regionBytes}
+    mov edx, 3
+    mov r10d, 0x4022
+    mov r8, -1
+    xor r9d, r9d
+    syscall
+    cmp rax, -4096
+    ja l3_out_of_memory
+    mov r8, rax
+    lea r9, [rax + #{regionBytes} - 1]
+    and r9, -#{regionBytes}
+    mov rdi, r8
+    mov rsi, r9
+    sub rsi, r8
+    jz 1f
+    mov eax, 11
+    syscall
+1:
+    lea rdi, [r9 + #{regionBytes}]
+    lea rsi, [r8 + #{regionBytes}]
+    sub rsi, r9
+    mov eax, 11
+    syscall
+    mov rax, r9
+    ret
+
+\# Its hp is after what lang3.h's l3_arena has, and its end is the region's. The
+\# system call is madvise, with MADV_NOHUGEPAGE: otherwise the first thing in an
+\# arena could take 2MB.
+l3_new_arena:
+    call l3_region
+    mov rdi, rax
+    mov rsi, #{smallPages}
+    mov edx, 15
+    mov r8, rax
+    mov eax, 28
+    syscall
+    mov rax, r8
+    lea rcx, [rax + 312]
+    mov qword ptr [rax + 264], rcx
+    lea rcx, [rax + #{regionBytes}]
+    mov qword ptr [rax + 272], rcx
+    ret
 
 l3_halt:
     mov rbx, rdi
@@ -164,5 +205,6 @@ l3_strcmp:
     ret
 |]
     where
-    heapBytes  = 1024 * 1024 * 1024 :: Int
-    stackBytes = 1024 * 1024 * 1024 :: Int
+    regionBytes = 1024 * 1024 * 1024 :: Int
+    smallPages  = 2 * 1024 * 1024 :: Int
+    stackBytes  = 1024 * 1024 * 1024 :: Int

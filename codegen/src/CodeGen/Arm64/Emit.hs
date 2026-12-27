@@ -3,7 +3,7 @@ module CodeGen.Arm64.Emit ( emitAssembly
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
 import CodeGen.Arm64.Target                   (regName, scratch, scratch')
-import CodeGen.Assembly                       (argArea, hostArgArea, ins, mangle, stringData, trapMessages)
+import CodeGen.Assembly                       (argArea, freesObjects, givenBack, hostArgArea, ins, largestFreed, mangle, peak, reused, stringData, trapMessages)
 import CodeGen.Mode                            (Mode (..))
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
@@ -52,7 +52,7 @@ emitAssembly mode prog = do
     where
     traps = trapMessages prog
     ctx   = Ctx (M.fromList (zip traps [0 ..]))
-                (or [ True | f <- M.elems (programFunctions prog), b <- funBlocks f, Free{} <- blockBody b ])
+                (freesObjects prog)
                 (mode == Debug)
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
@@ -174,16 +174,6 @@ countFree s n = mconcat
     (held, tmp) = case filter (/= s) [Reg 0, Reg 1, Reg 2] of
         a : b : _ -> (a, b)
         _         -> (Reg 0, Reg 1)
-
--- | Where these are in lang3.h's l3_arena, in words.
-reused, givenBack, peak :: Int
-reused    = 36
-givenBack = 37
-peak      = 38
-
--- | Core.c's FREED.
-largestFreed :: Int
-largestFreed = 32
 
 terminator :: Ctx -> Terminator Reg Label -> Builder
 terminator ctx = \case

@@ -52,7 +52,7 @@ main = getArgs >>= parseArgs (Opts [] Nothing False (Native <$> thisPlatform) Re
         mods <- orDie "load" =<< loadFile (roots opts) path
         refuseByHand opts mods
         checked <- orDie "codegen" (checkProgram mods)
-        warnCounts opts (platformName platform) (platformCounts platform) checked
+        warnCounts opts (platformName platform) True checked
         prog <- orDie "codegen" (codegen (optimisations opts) checked >>= registerMachine (platformTarget platform))
         let out = maybe (dropExtension path) id (output opts)
         if asmOnly opts

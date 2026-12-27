@@ -28,11 +28,11 @@ linuxX86_64 :: Platform
 linuxX86_64 =
     Platform { platformName         = "linux-x86_64"
              , platformTarget       = x86_64
-             , platformAssembly     = const X86_64.emitAssembly
-             , platformCounts       = False
+             , platformAssembly     = X86_64.emitAssembly
              , platformRuntime      = ["Core.linux-x86_64.s"]
              , platformSymbolPrefix = ""
              , platformAssembler    = ["as"]
+             , platformDefine       = \s -> ["--defsym", s <> "=1"]
              , platformCompiler     = ["cc", "-c", "-O2"]
              , platformLinker       = ["ld"]
              , platformLibcLinker   = ["cc", "-no-pie"]
@@ -44,10 +44,10 @@ darwinArm64 =
     Platform { platformName         = "darwin-arm64"
              , platformTarget       = arm64
              , platformAssembly     = Arm64.emitAssembly
-             , platformCounts       = True
              , platformRuntime      = ["runtime.c", "Core.c"]
              , platformSymbolPrefix = "_"
              , platformAssembler    = cc <> ["-c"]
+             , platformDefine       = const []
              , platformCompiler     = cc <> ["-c", "-O2"]
              , platformLinker       = cc
              , platformLibcLinker   = cc

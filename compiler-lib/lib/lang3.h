@@ -40,7 +40,7 @@ typedef struct l3_arena {
     char            *hp, *end;            /* out of date while it's in use */
     struct l3_arena *next;
     /* Only counted in a debug build, for bytesThrough and bytesPeak. The compiler
-       knows where these are. */
+       and Core.linux-x86_64.s know where these are. */
     int64_t          reused, given_back;  /* bytes, ever */
     int64_t          peak;                /* the most held at any free, with this header */
 } l3_arena;

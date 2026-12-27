@@ -3,7 +3,7 @@ module ArenaTest ( tests ) where
 import CodeGen                    (codegen, codegenUnits)
 import CodeGen.Mode               (Mode (..), arenasByHand, countsUsed)
 import CodeGen.Platform           (Platform (..), buildExecutable)
-import CodeGen.Platforms          (darwinArm64, linuxX86_64, thisPlatform)
+import CodeGen.Platforms          (linuxX86_64, thisPlatform)
 import CodeGen.RegisterMachine    (registerMachine)
 import CodeGen.Wasm               (buildWasm)
 import Loader                     (loadSource)
@@ -11,7 +11,7 @@ import Optimisation               (Optimisations, allOptimisations)
 import TypeSystem.CheckProgram    (checkProgram)
 
 import           Control.Exception       (bracket)
-import           Control.Monad           (forM_, when, zipWithM_)
+import           Control.Monad           (forM_, zipWithM_)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Maybe              (fromMaybe)
@@ -49,7 +49,7 @@ tests = testGroup "Arenas"
 
     , testCase "a set of sets" $
         -- Without inlining, the functions it's given have closures, which stay.
-        when (platformName platform == platformName darwinArm64) $ forM_ [Release, Debug] $ \mode -> printsAs mode allOptimisations [] "pair : (Int, Int) -> Set Int\npair a b = T.insert a (T.insert b empty)\n\nmain () =\n    @a\n    let s = T.insertWith @a T.drop (pair @a 1 2) (T.insertWith @a T.drop (pair @a 3 4) (T.insertWith @a T.drop (pair @a 2 1) T.new))\n    putLine (I.toDecimal (T.size s))\n    let gone = pair 4 3\n    let t = T.deleteWith @a T.drop gone s\n    T.drop gone\n    putLine (I.toDecimal (T.size t))\n    T.dropWith T.drop t\n    putLine (I.toDecimal (A.bytesHeld @a ()))" "" "2\n1\n0\n"
+        forM_ [Release, Debug] $ \mode -> printsAs mode allOptimisations [] "pair : (Int, Int) -> Set Int\npair a b = T.insert a (T.insert b empty)\n\nmain () =\n    @a\n    let s = T.insertWith @a T.drop (pair @a 1 2) (T.insertWith @a T.drop (pair @a 3 4) (T.insertWith @a T.drop (pair @a 2 1) T.new))\n    putLine (I.toDecimal (T.size s))\n    let gone = pair 4 3\n    let t = T.deleteWith @a T.drop gone s\n    T.drop gone\n    putLine (I.toDecimal (T.size t))\n    T.dropWith T.drop t\n    putLine (I.toDecimal (A.bytesHeld @a ()))" "" "2\n1\n0\n"
 
     , testCase "lines of UTF-8 that are kept" $
         prints "main () = S.generate U.getUtf8Line |> S.take 2 |> S.end |> iter U.putUtf8Ln" "\195\&\169\&\n\226\&\152\&\131\&\nthree\n" "\195\&\169\&\n\226\&\152\&\131\&\n"
@@ -199,8 +199,7 @@ tests = testGroup "Arenas"
                 "" "-6510615555426900571\n"
 
         , testCase "and so is a node that open frees, but for its first word" $
-            when (platformName platform == platformName darwinArm64) $
-                forM_ [(Release, "12\n"), (Debug, "-6510615555426900571\n")] $ \(mode, output) ->
+            forM_ [(Release, "12\n"), (Debug, "-6510615555426900571\n")] $ \(mode, output) ->
                     printsAs mode mempty ["#include \"lang3.h\"\nstatic int64_t *kept;\nvoid l3_host_Main_keep(int64_t unit) { kept = (int64_t *)l3_hp - 3; }\nint64_t l3_host_Main_second(int64_t unit) { return kept[2]; }\n"]
                         (C8.unlines
                             [ "linear N = N Int Int | Z"
@@ -280,7 +279,8 @@ load mode optimisations src = do
     where
     build prog cs out = buildExecutable mode poisoning cs [] out prog
     -- A debug build does this by itself.
-    poisoning = platform { platformCompiler = platformCompiler platform <> ["-DL3_POISON" | mode == Release] }
+    poisoning = platform { platformAssembler = platformAssembler platform <> concat [ platformDefine platform "L3_POISON" | mode == Release ]
+                         , platformCompiler  = platformCompiler platform <> ["-DL3_POISON" | mode == Release] }
 
 platform :: Platform
 platform = fromMaybe linuxX86_64 thisPlatform
@@ -305,16 +305,15 @@ prints src input output = do
     printsIn Release src input output
     printsAs Debug allOptimisations [] src input output
 
--- | Only where arenas are freed, and so counted.
 counts :: ByteString -> ByteString -> ByteString -> Assertion
-counts src input output = when (platformName platform == platformName darwinArm64) (printsIn Debug src input output)
+counts = printsIn Debug
 
 measures :: ByteString -> ByteString -> ByteString -> Assertion
-measures src input output = when (platformName platform == platformName darwinArm64) (prints src input output)
+measures = prints
 
--- | Where arenas are freed, a program that ends with an error, and prints nothing.
+-- | A program that ends with an error, and prints nothing.
 fails :: ByteString -> ByteString -> Assertion
-fails src message = when (platformName platform == platformName darwinArm64) $ forM_ [allOptimisations, mempty] $ \optimisations ->
+fails src message = forM_ [allOptimisations, mempty] $ \optimisations ->
     load Release optimisations src >>= either (assertFailure . C8.unpack) (\build -> inScratch $ \dir -> do
         let out = dir </> "out"
         build [] out >>= either (assertFailure . C8.unpack) pure

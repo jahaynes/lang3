@@ -4,6 +4,14 @@
 .intel_syntax noprefix
 .text
 
+# A debug build defines L3_DEBUG.
+.ifndef L3_DEBUG
+.equ L3_DEBUG, 0
+.endif
+.ifndef L3_POISON
+.equ L3_POISON, 0
+.endif
+
 # A Word wraps, but an Int doesn't.
 .weak l3_host_Core_Word_toWord
 l3_host_Core_Word_toWord:
@@ -157,28 +165,144 @@ fill:
 1:
     ret
 
-# Nothing is freed here yet: every arena is the one heap. See Core.c.
+# Where these are in lang3.h's l3_arena, and how big it is.
+.equ arena_freed, 33
+.equ arena_hp, 264
+.equ arena_end, 272
+.equ arena_next, 280
+.equ arena_reused, 288
+.equ arena_given_back, 296
+.equ arena_peak, 304
+.equ arena_size, 312
+
+# An arena that's freed keeps this much of its memory for the next one.
+.equ kept, 1024 * 1024
+
+# Everything is allocated between l3_hp and l3_heap_end, or where an object was
+# freed in l3_arena_in_use, so using an arena is having those be its own.
 .weak l3_host_Core_Allocator_arenaNew
 l3_host_Core_Allocator_arenaNew:
+    mov r8, qword ptr [rip + unused]
+    test r8, r8
+    jz l3_new_arena
+    mov rax, qword ptr [r8 + arena_next]
+    mov qword ptr [rip + unused], rax
+    mov rdi, r8
+    mov ecx, arena_freed
+    xor eax, eax
+    rep stosq
+    mov qword ptr [r8 + arena_reused], rax
+    mov qword ptr [r8 + arena_given_back], rax
+    mov qword ptr [r8 + arena_peak], rax
+    lea rax, [r8 + arena_size]
+    mov qword ptr [r8 + arena_hp], rax
+    mov rax, r8
+    ret
+
+# The program's own arena is 0 to the program. The first time, it's the only one
+# in use.
 .weak l3_host_Core_Allocator_arenaEnter
 l3_host_Core_Allocator_arenaEnter:
-.weak l3_host_Core_Allocator_bytesHeld
-l3_host_Core_Allocator_bytesHeld:
-    xor eax, eax
-    ret
-
-# These aren't counted here either.
-.weak l3_host_Core_Allocator_bytesThrough
-l3_host_Core_Allocator_bytesThrough:
-.weak l3_host_Core_Allocator_bytesPeak
-l3_host_Core_Allocator_bytesPeak:
-    mov rax, -1
-    ret
-
 .weak l3_host_Core_Allocator_arenaLeave
 l3_host_Core_Allocator_arenaLeave:
+    mov rcx, qword ptr [rip + l3_arena_in_use]
+    mov rdx, qword ptr [rip + permanent]
+    test rdx, rdx
+    jnz 1f
+    mov rdx, rcx
+    mov qword ptr [rip + permanent], rcx
+1:
+    mov rax, qword ptr [rip + l3_hp]
+    mov qword ptr [rcx + arena_hp], rax
+    test rdi, rdi
+    cmovz rdi, rdx
+    mov qword ptr [rip + l3_arena_in_use], rdi
+    mov rax, qword ptr [rdi + arena_hp]
+    mov qword ptr [rip + l3_hp], rax
+    mov rax, qword ptr [rdi + arena_end]
+    mov qword ptr [rip + l3_heap_end], rax
+    xor eax, eax
+    cmp rcx, rdx
+    cmovne rax, rcx
+    ret
+
+# The system call is madvise, with MADV_FREE.
 .weak l3_host_Core_Allocator_arenaFree
 l3_host_Core_Allocator_arenaFree:
+    mov r8, rdi
+    mov rsi, qword ptr [r8 + arena_hp]
+    sub rsi, r8
+    sub rsi, kept
+    jle 1f
+    lea rdi, [r8 + kept]
+    mov edx, 8
+    mov eax, 28
+    syscall
+1:
+.if L3_POISON + L3_DEBUG
+    lea rdi, [r8 + arena_size]
+    mov rcx, qword ptr [r8 + arena_hp]
+    sub rcx, rdi
+    mov eax, 0xA5
+    rep stosb
+.endif
+    mov rax, qword ptr [rip + unused]
+    mov qword ptr [r8 + arena_next], rax
+    mov qword ptr [rip + unused], r8
+    ret
+
+# How many bytes the arena in use has given out, without those that have been
+# freed since.
+.weak l3_host_Core_Allocator_bytesHeld
+l3_host_Core_Allocator_bytesHeld:
+    mov rdx, qword ptr [rip + l3_arena_in_use]
+    mov rax, qword ptr [rip + l3_hp]
+    sub rax, rdx
+    sub rax, arena_size
+    mov ecx, 1
+1:
+    mov rsi, qword ptr [rdx + 8 * rcx]
+    jmp 3f
+2:
+    lea rdi, [8 * rcx]
+    sub rax, rdi
+    mov rsi, qword ptr [rsi]
+3:
+    test rsi, rsi
+    jnz 2b
+    inc ecx
+    cmp ecx, arena_freed
+    jb 1b
+    ret
+
+# How many it has given out since it was made, whether or not they were freed.
+# Only a debug build counts them.
+.weak l3_host_Core_Allocator_bytesThrough
+l3_host_Core_Allocator_bytesThrough:
+.if L3_DEBUG
+    mov rdx, qword ptr [rip + l3_arena_in_use]
+    mov rax, qword ptr [rip + l3_hp]
+    sub rax, rdx
+    sub rax, arena_size
+    add rax, qword ptr [rdx + arena_reused]
+.else
+    mov rax, -1
+.endif
+    ret
+
+# The most it has held at once. That's only ever just before a free, or now.
+.weak l3_host_Core_Allocator_bytesPeak
+l3_host_Core_Allocator_bytesPeak:
+.if L3_DEBUG
+    call l3_host_Core_Allocator_bytesHeld
+    mov rdx, qword ptr [rip + l3_arena_in_use]
+    mov rdx, qword ptr [rdx + arena_peak]
+    sub rdx, arena_size
+    cmp rax, rdx
+    cmovl rax, rdx
+.else
+    mov rax, -1
+.endif
     ret
 
 .section .rodata
@@ -202,5 +326,9 @@ copyRange_out_of_range:
 in_next: .zero 8
 in_end:  .zero 8
 in:      .zero 65536
+
+.balign 8
+permanent: .zero 8
+unused:    .zero 8
 
 .section .note.GNU-stack, "", @progbits
