@@ -248,13 +248,14 @@ function ctx (Function lbl ps bs) = do
     case bs of
         Block l _ _ : _ | l == lbl -> pure ()
         _                          -> bad [i|#{show lbl} doesn't start with its own block|]
-    code <- traverse (\(ix, b) -> block ctx locals lbl ix positions b) (zip [0 ..] bs)
+    code <- traverse (\(ix, b) -> block ctx locals lbl ps ix positions b) (zip [0 ..] bs)
     pure Body { bodyName   = C8.pack (labelName lbl)
               , bodyType   = typeIndex ctx M.! FuncType (length ps) 1
               , bodyLocals = length others + 1
-              , bodyCode   = nest code
+              , bodyCode   = if again then [W.Loop (nest code), W.Unreachable] else nest code
               }
     where
+    again     = or [ l == lbl | Block _ _ (TailCall (Direct l) _) <- bs ]
     others    = distinct (concatMap blockRegs bs) `without` ps
     locals    = Locals (M.fromList (zip (ps <> others) [0 ..])) (length ps + length others)
     positions = M.fromList (zip (map blockLabel bs) [0 ..])
@@ -262,14 +263,15 @@ function ctx (Function lbl ps bs) = do
     without xs ys = let s = S.fromList ys in filter (`S.notMember` s) xs
 
 -- | Every jump is forward, so block k's code follows the end of the k-th
--- of the blocks nested around the first's.
+-- of the blocks nested around the first's. A function that tail calls itself
+-- goes back to the start of a loop around them all.
 nest :: [[W.Instr]] -> [W.Instr]
 nest = \case
     []         -> []
     c : rest   -> foldl (\inner next -> W.Block inner : next) c rest
 
-block :: Ctx -> Locals -> Label -> Int -> Map Label Int -> Block Label -> Either ByteString [W.Instr]
-block ctx locals owner here positions (Block _ body exit) = do
+block :: Ctx -> Locals -> Label -> [R] -> Int -> Map Label Int -> Block Label -> Either ByteString [W.Instr]
+block ctx locals owner ps here positions (Block _ body exit) = do
     is <- traverse (instr ctx locals) body
     t  <- terminator
     pure (concat is <> t)
@@ -285,6 +287,8 @@ block ctx locals owner here positions (Block _ body exit) = do
         Return r        -> pure [get r, W.Return]
         Jump l          -> (\d -> [W.Br d]) <$> depth l
         Branch r t f    -> (\dt df -> [get r, W.i64Eqz, W.BrIf df, W.Br dt]) <$> depth t <*> depth f
+        TailCall (Direct l) xs | l == owner ->
+            pure (map get xs <> map (W.LocalSet . reg locals) (reverse ps) <> [W.Br (M.size positions - 1 - here)])
         TailCall f xs   -> (map get xs <>) <$> case f of
             Direct l   -> (\ix -> [W.ReturnCall ix]) <$> function' l
             Indirect r -> (\(t, tbl) -> [get r, W.i32WrapI64, W.ReturnCallIndirect t tbl]) <$> indirect ctx (length xs)

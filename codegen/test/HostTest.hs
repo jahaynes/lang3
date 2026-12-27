@@ -11,12 +11,13 @@ import Optimisation               (Optimisations, allOptimisations)
 import TypeSystem.CheckProgram    (checkProgram)
 
 import CodeGen.PortableHostInterface             (HostFunction (..), HostType (..), hostSymbol)
-import CodeGen.RegisterMachine.InstructionSet    (Program, Reg)
+import CodeGen.RegisterMachine.InstructionSet    (Block (..), Callee (..), Function (..), Program (..), Reg, Terminator (..))
 
 import           Control.Exception       (bracket)
 import           Control.Monad           (zipWithM_)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.Map.Strict as M
 import           Data.Maybe              (fromMaybe)
 import           Data.String.Interpolate (i)
 import           System.Directory        (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
@@ -26,7 +27,7 @@ import           System.IO               (hClose, openTempFile)
 import           System.Process          (readProcessWithExitCode)
 
 import Test.Tasty       (TestTree, testGroup)
-import Test.Tasty.HUnit (Assertion, testCase, (@?=))
+import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
 
 tests :: TestTree
 tests = testGroup "PortableHostInterface"
@@ -160,6 +161,33 @@ tests = testGroup "PortableHostInterface"
             , "pure2 : Parser e Int"
             , "pure2 = map toInt any"
             ]) "" "built\nf\ng\nf\ng\nrun\nparsed\n"
+
+    , testCase "a function that tail calls itself jumps instead" $
+        native allOptimisations platform (selfCalls <> "main = swap 3 1 2 + rotate 3 1 2 3 4 5 6 7 8 9 + across 3 0") >>= \case
+            Left err   -> assertFailure (C8.unpack err)
+            Right prog -> [ l | Function l bs _ <- M.elems (programFunctions prog), Block _ _ (TailCall (Direct l') _) <- bs, l == l' ] @?= []
+
+    , testCase "with its arguments swapped, or in memory, or kept over a call" $ do
+        gives [] (selfCalls <> "result = swap 1001 5 100") "5494"
+        gives [] (selfCalls <> "result = rotate 10 1 2 3 4 5 6 7 8 9") "234567891"
+        gives [] (selfCalls <> "result = across 100 0") "500"
+
+    , testCase "a branch on a comparison goes the right way, and it can still be used after" $
+        gives [] (C8.unlines
+            [ "ints : (Int, Int) -> Int"
+            , "ints a b = (if a < b then 1 else 0) + (if a <= b then 2 else 0) + (if a > b then 4 else 0) + (if a >= b then 8 else 0) + (if a == b then 16 else 0) + (if a /= b then 32 else 0)"
+            , "words : (Word, Word) -> Int"
+            , "words a b = (if a < b then 1 else 0) + (if a <= b then 2 else 0) + (if a > b then 4 else 0) + (if a >= b then 8 else 0) + (if a == b then 16 else 0) + (if a /= b then 32 else 0)"
+            , "limit : Int -> Int"
+            , "limit n = (if n < 4095 then 1 else 0) + (if n == 4096 then 2 else 0) + (if n > (0 - 1) then 4 else 0)"
+            , "kept : (Int, Int) -> Int"
+            , "kept a b = let c = a < b in if c && a > 0 then (if c then 7 else 8) else (if c then 9 else 10)"
+            , "right = ints 1 2 == 35 && ints 2 1 == 44 && ints 2 2 == 26 && ints (0 - 1) 1 == 35"
+            , "    && words 1w 2w == 35 && words 2w 1w == 44 && words 2w 2w == 26 && words (0w - 1w) 1w == 44"
+            , "    && limit 4095 == 4 && limit 4096 == 6 && limit 0 == 5 && limit (0 - 5) == 1"
+            , "    && kept 1 2 == 7 && kept 0 2 == 9 && kept 3 2 == 10"
+            , "result = if right then 1 else 0"
+            ]) "1"
 
     -- Copying each tail of 100 KB would take 5 GB, more than the heap holds.
     , testCase "a Slice's tails aren't copied, and the smallest Int is read and written" $
@@ -356,6 +384,20 @@ tests = testGroup "PortableHostInterface"
     , testCase "a symbol includes its module, so two modules can use one name" $
         map (\n -> hostSymbol (HostFunction n [] HostUnit)) ["Main.f", "List.f", "Data.List.f"]
             @?= ["l3_host_Main_f", "l3_host_List_f", "l3_host_Data_List_f"]
+    ]
+
+selfCalls :: ByteString
+selfCalls = C8.unlines
+    [ "swap : (Int, Int, Int) -> Int"
+    , "swap n a b = if n == 0 then a * 10 - b else swap (n - 1) b (a + 1)"
+    , "rotate : (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int) -> Int"
+    , "rotate n a b c d e f g h i ="
+    , "    if n == 0 then ((((((((a * 10 + b) * 10 + c) * 10 + d) * 10 + e) * 10 + f) * 10 + g) * 10 + h) * 10 + i)"
+    , "    else rotate (n - 1) b c d e f g h i a"
+    , "fib : Int -> Int"
+    , "fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)"
+    , "across : (Int, Int) -> Int"
+    , "across n acc = if n == 0 then acc else across (n - 1) (acc + fib 5)"
     ]
 
 bounds :: ByteString

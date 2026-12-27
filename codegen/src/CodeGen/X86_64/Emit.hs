@@ -2,7 +2,7 @@ module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
-import CodeGen.Assembly                       (argArea, freesObjects, givenBack, hostArgArea, ins, largestFreed, mangle, peak, reused, stringData, trapMessages)
+import CodeGen.Assembly                       (Placed (..), argArea, comparison, freesObjects, givenBack, hostArgArea, ins, inverse, largestFreed, mangle, peak, placed, reused, stringData, trapMessages)
 import CodeGen.Mode                            (Mode (..))
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
@@ -14,7 +14,6 @@ import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.ByteString.Builder (Builder, intDec, string7, toLazyByteString)
 import qualified Data.ByteString.Lazy as BL
-import           Data.List               (partition)
 import qualified Data.Map.Strict as M
 import           Data.Maybe              (fromMaybe)
 import           Data.String.Interpolate (i)
@@ -52,28 +51,42 @@ emitAssembly mode prog = do
     ctx   = Ctx (M.fromList (zip traps [0 ..])) (freesObjects prog) (mode == Debug)
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
-function ctx f@(Function lbl bs slots) = do
-    first <- traverse (blockCode ctx) entry
-    body  <- traverse (block ctx) rest
+function ctx f@(Function lbl _ slots) = do
+    code <- traverse (\p -> (labelled (placedBlock p) <>) <$> blockCode ctx p) (placed f)
     pure $ mconcat
         [ "\n", sym lbl, ":\n"
         , ins "push rbp"
         , ins "mov rbp, rsp"
         , if frame > 0 then ins [i|sub rsp, #{frame}|] else mempty
-        , mconcat first
-        , mconcat body
+        , mconcat code
         ]
     where
-    (entry, rest) = partition ((== lbl) . blockLabel) bs
-    frame         = 16 * ((8 * (slots + hostArgArea f) + 15) `div` 16)
+    labelled b = if blockLabel b == lbl then mempty else sym (blockLabel b) <> ":\n"
 
-block :: Ctx -> Block Reg Label -> Either ByteString Builder
-block ctx b = ((sym (blockLabel b) <> ":\n") <>) <$> blockCode ctx b
+    frame = 16 * ((8 * (slots + hostArgArea f) + 15) `div` 16)
 
-blockCode :: Ctx -> Block Reg Label -> Either ByteString Builder
-blockCode ctx (Block _ body exit) = do
-    body' <- traverse (instr ctx) body
-    pure (mconcat body' <> terminator ctx exit)
+blockCode :: Ctx -> Placed Reg Label -> Either ByteString Builder
+blockCode ctx p@(Placed (Block _ body exit) next _) = case (comparison fitsImm32 p, exit) of
+    (Just (before, (s, op, a, b)), Branch _ t f) -> do
+        before' <- instrs before
+        yes     <- condition s op
+        no      <- condition s (inverse op)
+        pure (before' <> op2 "cmp" (reg a) (either intDec reg b) <> branch next yes no t f)
+    _ -> (<> terminator ctx next exit) <$> instrs body
+    where
+    instrs = fmap mconcat . traverse (instr ctx)
+
+-- | Go to the first label if the condition holds, or the second if its inverse
+-- does.
+branch :: Maybe Label -> Builder -> Builder -> Label -> Label -> Builder
+branch next yes no t f
+    | next == Just t = ins [i|j#{no} #{sym f}|]
+    | otherwise      = ins [i|j#{yes} #{sym t}|] <> jump next f
+
+jump :: Maybe Label -> Label -> Builder
+jump next l
+    | next == Just l = mempty
+    | otherwise      = ins [i|jmp #{sym l}|]
 
 instr :: Ctx -> Instr Reg Label -> Either ByteString Builder
 instr ctx = \case
@@ -156,11 +169,11 @@ countFree s n = mconcat
     where
     held = if s == rax then rdx else rax
 
-terminator :: Ctx -> Terminator Reg Label -> Builder
-terminator ctx = \case
+terminator :: Ctx -> Maybe Label -> Terminator Reg Label -> Builder
+terminator ctx next = \case
     Return _       -> ins "leave" <> ins "ret"
-    Jump l         -> ins [i|jmp #{sym l}|]
-    Branch r t f   -> op2 "test" (reg r) (reg r) <> ins [i|jne #{sym t}|] <> ins [i|jmp #{sym f}|]
+    Jump l         -> jump next l
+    Branch r t f   -> op2 "test" (reg r) (reg r) <> branch next "ne" "e" t f
     TailCall f _   -> ins "leave" <> ins [i|jmp #{target f}|]
     Halt r         -> op2 "mov" "rdi" (reg r) <> ins "jmp l3_halt"
     Trap msg       -> op2 "lea" "rsi" [i|[rip + l3_msg_#{fromMaybe 0 (M.lookup msg (trapIndex ctx))}]|] <> ins "jmp l3_trap"

@@ -7,6 +7,7 @@ import           CodeGen.RegisterMachine.Target         (Fixed (..), Target (..)
 
 import           Data.List       (nub)
 import qualified Data.Map.Strict as M
+import           Data.Maybe      (fromMaybe)
 
 lower :: Target -> A.Program A.Label -> Program Loc
 lower t p =
@@ -16,12 +17,28 @@ lower t p =
             , programStrings   = A.programStrings p
             }
 
+-- | A function that tail calls itself jumps back to a block after its entry, so
+-- that it sets up its frame, and saves registers, only once.
 lowerFunction :: Target -> A.Function A.Label -> Function Loc A.Label
-lowerFunction t (A.Function lbl ps bs) = Function lbl (map block bs) 0
+lowerFunction t (A.Function lbl ps bs) = Function lbl (entry <> map block bs) 0
     where
+    entry = [ Block lbl [] (Jump l) | Just l <- [loop] ]
+
+    loop = case lbl of
+        A.Fun n | or [ f == lbl | A.Block _ _ (A.TailCall (A.Direct f) _) <- bs ] ->
+            Just (A.Local n (1 + maximum (-1 : [ ix | A.Block (A.Local _ ix) _ _ <- bs ])))
+        _ -> Nothing
+
     block (A.Block l body exit) =
         let (pre, exit') = terminator t exit
-        in Block l ([ x | l == lbl, x <- receive t ps ] <> concatMap (instr t) body <> pre) exit'
+            first        = l == lbl
+        in Block (if first then fromMaybe l loop else l)
+                 ([ x | first, x <- receive t ps ] <> concatMap (instr t) body <> pre)
+                 (again exit')
+
+    again = \case
+        TailCall (Direct f) _ | f == lbl, Just l <- loop -> Jump l
+        exit -> exit
 
 receive :: Target -> [A.R] -> [Instr Loc l]
 receive t ps =

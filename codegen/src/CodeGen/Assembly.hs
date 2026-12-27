@@ -1,24 +1,33 @@
-module CodeGen.Assembly ( argArea
+module CodeGen.Assembly ( Placed (..)
+                        , argArea
+                        , comparison
                         , freesObjects
                         , givenBack
                         , hostArgArea
                         , ins
+                        , inverse
                         , largestFreed
                         , mangle
                         , peak
+                        , placed
                         , reused
                         , stringData
                         , trapMessages
                         ) where
 
-import CodeGen.RegisterMachine.InstructionSet (Block (..), Function (..), Instr (..), Program (..), Terminator (..))
+import CodeGen.AbstractMachine.InstructionSet (Signedness)
+import CodeGen.RegisterMachine.InstructionSet (Block (..), Function (..), Instr (..), Program (..), Terminator (..), successors)
+import CodeGen.RegisterMachine.Liveness       (liveIn)
+import Core.Expression                        (Op (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as B
 import           Data.ByteString.Builder (Builder, byteString, intDec, word8HexFixed)
 import           Data.Char               (chr, isAlphaNum)
 import           Data.Foldable           (toList)
-import           Data.List               (nub)
+import           Data.List               (nub, partition)
+import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import           Data.String.Interpolate (i)
 
 ins :: Builder -> Builder
@@ -69,3 +78,43 @@ argArea prog = maximum (0 : [ k + 1 | f <- toList (programFunctions prog), b <- 
 -- | How many of a function's host call arguments go on the stack, at most.
 hostArgArea :: Function r l -> Int
 hostArgArea f = maximum (0 : [ k + 1 | b <- funBlocks f, HostArg k _ <- blockBody b ])
+
+data Placed r l =
+    Placed { placedBlock :: !(Block r l)
+           , placedNext  :: !(Maybe l)
+             -- ^ the label of the block after it, which it can run on into
+           , placedDead  :: !(r -> Bool)
+             -- ^ whether a register isn't read once the block has ended
+           }
+
+-- | A function's blocks in the order they're put, starting with its entry.
+placed :: (Ord r, Ord l) => Function r l -> [Placed r l]
+placed f = zipWith place blocks (map (Just . blockLabel) (drop 1 blocks) <> [Nothing])
+    where
+    blocks = uncurry (<>) (partition ((== funLabel f) . blockLabel) (funBlocks f))
+    live   = liveIn f
+
+    place b next = Placed b next $ \r ->
+        and [ S.notMember r (M.findWithDefault S.empty l live) | l <- successors (blockExit b) ]
+
+-- | What a block compares only to branch on, so that it can set the flags and
+-- not a register, and the instructions before that. The second operand is a
+-- constant if it's one that fits.
+comparison :: Eq r => (Int -> Bool) -> Placed r l -> Maybe ([Instr r l], (Signedness, Op, r, Either Int r))
+comparison fits (Placed (Block _ body exit) _ dead) = case (reverse body, exit) of
+    (Bin d s op a b _ : before, Branch r _ _) | d == r, dead d, inverse op /= op -> Just $ case before of
+        Mov c n : earlier | c == b, c /= a, c == d || dead c, fits n -> (reverse earlier, (s, op, a, Left n))
+        _                                                            -> (reverse before, (s, op, a, Right b))
+    _ -> Nothing
+
+-- | The comparison that holds when this one doesn't. Any other operator is
+-- left as it is.
+inverse :: Op -> Op
+inverse = \case
+    Equals    -> NotEquals
+    NotEquals -> Equals
+    Lt        -> GtEq
+    GtEq      -> Lt
+    LtEq      -> Gt
+    Gt        -> LtEq
+    op        -> op

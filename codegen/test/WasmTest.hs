@@ -274,6 +274,17 @@ tests = testGroup "WebAssembly"
             , "result = loop 10000000 0 + (if even 10000001 then 1 else 2) + count 10000000 0"
             ]) "30000002"
 
+    , testCase "a function that tail calls itself can swap its arguments, or have many" $
+        gives (C8.unlines
+            [ "swap : (Int, Int, Int) -> Int"
+            , "swap n a b = if n == 0 then a * 10 - b else swap (n - 1) b (a + 1)"
+            , "rotate : (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int) -> Int"
+            , "rotate n a b c d e f g h i ="
+            , "    if n == 0 then ((((((((a * 10 + b) * 10 + c) * 10 + d) * 10 + e) * 10 + f) * 10 + g) * 10 + h) * 10 + i)"
+            , "    else rotate (n - 1) b c d e f g h i a"
+            , "result = swap 1001 5 100 * 1000000000 + rotate 10 1 2 3 4 5 6 7 8 9"
+            ]) "5494234567891"
+
     , testCase "a program's foreign functions are given in JS" $
         embedded "foreign greet : (Bytes, Int) ->IO Bytes\nforeign big : Word -> Bool\nmain () =\n    putLine (greet \"ab\" 3)\n    if big 18446744073709551615w then 1 else 0"
             "{ Main: { greet: (s, n) => new TextDecoder().decode(s).repeat(Number(n)) + '!', big: w => w > 2n ** 63n } }"

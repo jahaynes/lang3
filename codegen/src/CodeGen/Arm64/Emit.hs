@@ -3,7 +3,7 @@ module CodeGen.Arm64.Emit ( emitAssembly
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
 import CodeGen.Arm64.Target                   (regName, scratch, scratch')
-import CodeGen.Assembly                       (argArea, freesObjects, givenBack, hostArgArea, ins, largestFreed, mangle, peak, reused, stringData, trapMessages)
+import CodeGen.Assembly                       (Placed (..), argArea, comparison, freesObjects, givenBack, hostArgArea, ins, inverse, largestFreed, mangle, peak, placed, reused, stringData, trapMessages)
 import CodeGen.Mode                            (Mode (..))
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
@@ -14,7 +14,6 @@ import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.ByteString.Builder (Builder, intDec, string7, toLazyByteString)
 import qualified Data.ByteString.Lazy as BL
-import           Data.List               (partition)
 import qualified Data.Map.Strict as M
 import           Data.Maybe              (fromMaybe)
 import           Data.String.Interpolate (i)
@@ -57,25 +56,45 @@ emitAssembly mode prog = do
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
 function ctx f@(Function lbl bs slots) = do
-    first <- traverse (blockCode ctx out) entry
-    body  <- traverse (\b -> ((sym (blockLabel b) <> ":\n") <>) <$> blockCode ctx out b) rest
+    code <- traverse (\p -> (labelled (placedBlock p) <>) <$> blockCode ctx out p) (placed f)
     pure $ mconcat
         [ "\n.p2align 2\n", sym lbl, ":\n"
         , ins "stp x29, x30, [sp, #-16]!"
         , ins "mov x29, sp"
         , if frame > 0 then loadInt scratch frame <> op3 "sub" "sp" "sp" (reg scratch) else mempty
-        , mconcat first
-        , mconcat body
+        , mconcat code
+        , if or [ True | b <- bs, Bin _ Signed op _ _ _ <- blockBody b, op `elem` [Plus, Minus, Times, Div] ]
+            then "9:\n" <> ins "bl _l3_overflow"
+            else mempty
         ]
     where
-    (entry, rest) = partition ((== lbl) . blockLabel) bs
+    labelled b = if blockLabel b == lbl then mempty else sym (blockLabel b) <> ":\n"
+
     out           = hostArgArea f
     frame         = 16 * ((8 * (slots + out) + 15) `div` 16)
 
-blockCode :: Ctx -> Int -> Block Reg Label -> Either ByteString Builder
-blockCode ctx out (Block _ body exit) = do
-    body' <- traverse (instr ctx out) body
-    pure (mconcat body' <> terminator ctx exit)
+blockCode :: Ctx -> Int -> Placed Reg Label -> Either ByteString Builder
+blockCode ctx out p@(Placed (Block _ body exit) next _) = case (comparison (\n -> n >= 0 && n < 4096) p, exit) of
+    (Just (before, (s, op, a, b)), Branch _ t f) -> do
+        before' <- instrs before
+        yes     <- condition s op
+        no      <- condition s (inverse op)
+        pure (before' <> op2 "cmp" (reg a) (either (\n -> [i|\##{n}|]) reg b) <> branch next ("b." <> yes <> " ") ("b." <> no <> " ") t f)
+    _ -> (<> terminator ctx next exit) <$> instrs body
+    where
+    instrs = fmap mconcat . traverse (instr ctx out)
+
+-- | Go to the first label if the condition holds, or the second if its inverse
+-- does.
+branch :: Maybe Label -> Builder -> Builder -> Label -> Label -> Builder
+branch next yes no t f
+    | next == Just t = ins (no <> sym f)
+    | otherwise      = ins (yes <> sym t) <> jump next f
+
+jump :: Maybe Label -> Label -> Builder
+jump next l
+    | next == Just l = mempty
+    | otherwise      = ins [i|b #{sym l}|]
 
 instr :: Ctx -> Int -> Instr Reg Label -> Either ByteString Builder
 instr ctx out = \case
@@ -175,11 +194,11 @@ countFree s n = mconcat
         a : b : _ -> (a, b)
         _         -> (Reg 0, Reg 1)
 
-terminator :: Ctx -> Terminator Reg Label -> Builder
-terminator ctx = \case
+terminator :: Ctx -> Maybe Label -> Terminator Reg Label -> Builder
+terminator ctx next = \case
     Return _              -> leave <> ins "ret"
-    Jump l                -> ins [i|b #{sym l}|]
-    Branch r t f          -> op2 "cbz" (reg r) "1f" <> ins [i|b #{sym t}|] <> "1:\n" <> ins [i|b #{sym f}|]
+    Jump l                -> jump next l
+    Branch r t f          -> branch next [i|cbnz #{reg r}, |] [i|cbz #{reg r}, |] t f
     TailCall (Direct l) _   -> leave <> ins [i|b #{sym l}|]
     TailCall (Indirect r) _ -> leave <> ins [i|br #{reg r}|]
     Halt r                -> op2 "mov" "x0" (reg r) <> ins "bl _l3_halt"
@@ -206,7 +225,7 @@ binOp sign op d a b =
 
     addition o = case sign of
         Unsigned -> op3 o (reg d) (reg a) (reg b)
-        Signed   -> op3 (o <> "s") (reg d) (reg a) (reg b) <> overflowUnless "vc"
+        Signed   -> op3 (o <> "s") (reg d) (reg a) (reg b) <> overflowIf "vs"
 
     -- It fits if the high half is only the low half's sign.
     multiply = \case
@@ -215,10 +234,11 @@ binOp sign op d a b =
             [ op3 "smulh" (reg scratch) (reg a) (reg b)
             , op3 "mul" (reg d) (reg a) (reg b)
             , op2 "cmp" (reg scratch) [i|#{reg d}, asr \#63|]
-            , overflowUnless "eq"
+            , overflowIf "ne"
             ]
 
-    overflowUnless cc = ins ("b." <> cc <> " 1f") <> ins "bl _l3_overflow" <> "1:\n"
+    -- The call is after the function's code, so that nothing jumps over it.
+    overflowIf cc = ins ("b." <> cc <> " 9f")
 
     divide = \case
         Unsigned -> op3 "udiv" (reg d) (reg a) (reg b)
@@ -226,7 +246,8 @@ binOp sign op d a b =
             [ op2 "cmn" (reg b) "#1"
             , ins "b.ne 1f"
             , op2 "negs" (reg scratch) (reg a)
-            , overflowUnless "vc"
+            , overflowIf "vs"
+            , "1:\n"
             , op3 "sdiv" quotient (reg a) (reg b)
             , ins [i|msub #{remainder}, #{quotient}, #{reg b}, #{reg a}|]
             , op2 "cbz" remainder "1f"
