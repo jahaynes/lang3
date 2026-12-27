@@ -44,4 +44,4 @@ main () =
     let sorted = M.sort @out (M.foldr @out (\w n cs. Cons (Count n w) cs) Nil counts)
     iter (\c. view c of
         Count n w -> putLine @out ((<>) @out (I.toDecimal @out n) ((<>) @out " " w))) sorted
-    M.drop counts
+    drop counts

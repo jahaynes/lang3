@@ -399,7 +399,7 @@ main = defaultMain $ testGroup "interpreters"
 
     -- An interpreter fails if anything freed is used, or freed again.
     , testCase "a map that frees what each insert and delete replaces" $
-        loadSource [] "import Collections.Map (Map) qualified as M\nimport Core.Allocator qualified as A (bytesHeld)\nimport Core.Int qualified as I\nnext : Int -> Int\nnext x =\n    let y = x * 1103 + 12345\n    y - y / 1000003 * 1000003\n\nmain () =\n    @a\n    let start = A.bytesHeld @a ()\n    let step n x m bad =\n            if n == 0 then\n                let k = M.size m\n                M.drop m\n                putLine (I.toDecimal k)\n            else\n                let y = next x\n                let key = y - y / 200 * 200\n                let m2 = if y / 200 - y / 400 * 2 == 0 then M.insert @a key n m else M.delete @a key m\n                let bad2 = if A.bytesHeld @a () - start == 48 * M.size m2 then bad else bad + 1\n                step (n - 1) y m2 bad2\n    step 200 7 empty 0\n"
+        loadSource [] "import Collections.Map (Map) qualified as M\nimport Core.Allocator qualified as A (bytesHeld)\nimport Core.Int qualified as I\nnext : Int -> Int\nnext x =\n    let y = x * 1103 + 12345\n    y - y / 1000003 * 1000003\n\nmain () =\n    @a\n    let start = A.bytesHeld @a ()\n    let step n x m bad =\n            if n == 0 then\n                let k = M.size m\n                drop m\n                putLine (I.toDecimal k)\n            else\n                let y = next x\n                let key = y - y / 200 * 200\n                let m2 = if y / 200 - y / 400 * 2 == 0 then M.insert @a key n m else M.delete @a key m\n                let bad2 = if A.bytesHeld @a () - start == 48 * M.size m2 then bad else bad + 1\n                step (n - 1) y m2 bad2\n    step 200 7 empty 0\n"
             >>= either (assertFailure . C8.unpack) (\mods -> runsModulePrinting mods [] ["68"] "0")
 
     , testCase "UTF-8 takes only what's valid, and reads and writes it" $
@@ -968,7 +968,7 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "streams are joined in order" $ do
             let source body = C8.unlines (
                     [ "import Collections.List"
-                    , "import Collections.Stream (Stream, (>>=)) qualified as S"
+                    , "import Collections.Stream (Stream) qualified as S"
                     , "say : (Bytes, Bytes) ->IO Bytes"
                     , "say p s ="
                     , "    putLine (p <> s)"
@@ -984,19 +984,11 @@ main = defaultMain $ testGroup "interpreters"
                 [ "let xs = S.begin ab <> (S.begin cd |> S.map (\\x. say \"1\" x)) |> S.map (\\x. say \"2\" x) |> S.end"
                 , "putLine (concat xs)"
                 , "length xs" ]) ["2a", "2b", "1c", "2c", "1d", "2d", "abcd"] "4"
-            given [] (source
-                [ "let xs = S.begin (Cons ab (Cons Nil (Cons cd Nil))) |> S.map S.begin |> S.concat |> S.map (\\x. say \"1\" x) |> S.end"
-                , "putLine (concat xs)"
-                , "length xs" ]) ["1a", "1b", "1c", "1d", "abcd"] "4"
-            given [] (source
-                [ "let xs = S.begin ab |> S.map (\\x. say \"1\" x) >>= (\\x. S.begin cd |> S.map (\\y. say x y)) |> S.end"
-                , "putLine (concat xs)"
-                , "length xs" ]) ["1a", "ac", "ad", "1b", "bc", "bd", "cdcd"] "4"
 
         , testCase "a stream can stop early, and be infinite" $ do
             let source body = C8.unlines (
                     [ "import Collections.List"
-                    , "import Collections.Stream (Stream, (>>=)) qualified as S"
+                    , "import Collections.Stream (Stream) qualified as S"
                     , "say : (Bytes, Int) ->IO Int"
                     , "say p x ="
                     , "    putLine p"
@@ -1008,29 +1000,21 @@ main = defaultMain $ testGroup "interpreters"
                     ] <> map ("    " <>) body)
             -- Nothing is asked for past the last element taken, from any stage.
             given [] (source
-                [ "S.iterate (\\x. x + 1) 1 |> S.map (\\x. say \"m\" x) |> S.filter (\\x. x /= 2) |> S.take 2 |> sum" ]) ["m", "m", "m"] "4"
-            given [] (source
-                [ "S.iterate (\\x. say \"f\" (x + 1)) 1 |> S.take 3 |> sum" ]) ["f", "f"] "6"
+                [ "S.from 1 |> S.map (\\x. say \"m\" x) |> S.filter (\\x. x /= 2) |> S.take 2 |> sum" ]) ["m", "m", "m"] "4"
             given [] (source
                 [ "let a = S.begin (Cons 1 (Cons 2 Nil)) |> S.take 0 |> S.end"
                 , "let b = S.begin (Cons 1 (Cons 2 Nil)) |> S.take 5 |> S.end"
                 , "length a * 10 + length b" ]) [] "2"
             -- Each take counts what reaches it.
             given [] (source
-                [ "S.iterate (\\x. x + 1) 1 |> S.take 10 |> S.filter (\\x. x / 2 * 2 == x) |> S.take 3 |> sum" ]) [] "12"
+                [ "S.from 1 |> S.take 10 |> S.filter (\\x. x / 2 * 2 == x) |> S.take 3 |> sum" ]) [] "12"
             given [] (source
-                [ "S.iterate (\\x. x + 1) 1 |> S.take 3 |> S.take 10 |> sum" ]) [] "6"
+                [ "S.from 1 |> S.take 3 |> S.take 10 |> sum" ]) [] "6"
             -- A stop inside a join stops the join, and the streams after it.
             given [] (source
-                [ "S.iterate (\\x. x + 1) 1 <> (S.begin (Cons 10 Nil) |> S.map (\\x. say \"never\" x)) |> S.take 2 |> sum" ]) [] "3"
+                [ "S.from 1 <> (S.begin (Cons 10 Nil) |> S.map (\\x. say \"never\" x)) |> S.take 2 |> sum" ]) [] "3"
             given [] (source
-                [ "(S.iterate (\\x. x + 1) 1 |> S.take 2) <> S.begin (Cons 10 (Cons 20 Nil)) |> S.take 3 |> sum" ]) [] "13"
-            given [] (source
-                [ "S.iterate (\\x. x + 1) 1 >>= (\\x. S.begin (Cons x (Cons x Nil))) |> S.take 3 |> sum" ]) [] "4"
-            given [] (source
-                [ "S.begin (Cons 1 (Cons 2 Nil)) >>= (\\x. S.iterate (\\y. y + 1) x |> S.take 2) |> sum" ]) [] "8"
-            given [] (source
-                [ "S.iterate (\\x. x + 1) 1 |> S.map (\\x. S.iterate (\\y. say \"g\" y) x) |> S.concat |> S.take 3 |> sum" ]) ["g", "g"] "3"
+                [ "(S.from 1 |> S.take 2) <> S.begin (Cons 10 (Cons 20 Nil)) |> S.take 3 |> sum" ]) [] "13"
 
         , testCase "a stream is a Monoid, and IO in building one isn't run until its end" $
             given [] (C8.unlines
@@ -1043,7 +1027,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "sum : Stream Int e Int ->e Int"
                 , "sum s = S.fold (\\a x. a + x) 0 s"
                 , "ones : Stream (once r) e Int"
-                , "ones = S.iterate (\\x. x) 1"
+                , "ones = S.generate (\\u. Just 1)"
                 , "main : () ->IO Int"
                 , "main () ="
                 , "    let s = empty <> S.take 2 (S.map say ones) <> empty <> S.begin (Cons 5 Nil)"
@@ -1091,7 +1075,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "twice s = s |> S.take 5 |> S.take 1"
                 , "main () ="
                 , "    firstTwo S.lines |> S.fold (\\_ s. putLine s) ()"
-                , "    twice (S.iterate (\\x. x + 1) 7) |> S.fold (+) 0"
+                , "    twice (S.from 7) |> S.fold (+) 0"
                 ]) ["a", "b"] "7"
             loaded <- loadSource [] "import Collections.Stream qualified as S\nmain = case S.Counted 1 2 of\n    _ -> 0"
             either id (const "loaded") loaded @?= "In <main>: 2:13: Collections.Stream does not export constructor Counted"
@@ -1106,7 +1090,7 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "a stream's bracket closes when it ends or is stopped" $ do
             let source body = C8.unlines (
                     [ "import Collections.List"
-                    , "import Collections.Stream (Stream, (>>=)) qualified as S"
+                    , "import Collections.Stream (Stream) qualified as S"
                     , "from : (Bytes, List Int) -> Stream (once r) {IO} Int"
                     , "from n xs = S.bracket (\\u. let v = putLine (\"open \" <> n) in n) (\\h. putLine (\"close \" <> h)) (\\h. S.begin xs)"
                     , "sum : Stream Int {IO} Int ->IO Int"
@@ -1129,8 +1113,6 @@ main = defaultMain $ testGroup "interpreters"
             -- One that isn't reached isn't opened.
             given [] (source ["sum (S.take 4 (a <> from \"b\" xs <> from \"c\" xs))"])
                 ["built", "open a", "step", "step", "step", "close a", "open b", "step", "close b"] "7"
-            given [] (source ["sum (S.take 4 (a >>= (\\x. from \"b\" xs)))"])
-                ["built", "open a", "open b", "step", "step", "step", "close b", "open b", "step", "close b", "close a"] "7"
 
         , testCase "a stream is generated until there's Nothing" $ do
             given ["a", "b", "c"] (C8.unlines
@@ -1161,7 +1143,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "    say (shout (Cons \"a\" (Cons \"b\" Nil)))"
                 , "    let m = shoutMap (M.insert 2 \"two\" (M.insert 1 \"one\" empty))"
                 , "    say m"
-                , "    M.drop m"
+                , "    drop m"
                 , "    case shout (getLine ()) of"
                 , "        Nothing -> 0"
                 , "        Just s -> if s == \"x!\" then 1 else 2"
@@ -1185,7 +1167,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "    iter (\\_. putLine \"iter\") m"
                 , "    let said = traverse say (map (\\x. x * 10) m)"
                 , "    let n = fold (+) 0 said"
-                , "    M.drop said"
+                , "    drop said"
                 , "    n"
                 , "unsigned xs = fold (+) 0 (map (\\x. x + 1) xs)"
                 , "main () = all (Cons 1 (Cons 2 Nil)) + 100 * allOf (M.insert 1 3 empty) + 10000 * unsigned (Just 4 |> list)"
@@ -1204,7 +1186,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "    iter putLine (getLine ())"
                 , "    let t = T.fromList (Cons \"b\" (Cons \"a\" Nil))"
                 , "    iter putLine t"
-                , "    T.drop t"
+                , "    drop t"
                 , "    S.begin (Cons \"c\" (Cons \"d\" (Cons \"e\" Nil))) |> S.take 2 |> S.iter putLine"
                 , "    fold (+) 1 (Just 2) + fold (+) 10 Nothing"
                 ]) ["x", "a", "b", "c", "d"] "13"
@@ -1223,7 +1205,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "main () ="
                 , "    let xs = Cons (upTo 2) (Cons (upTo 1) Nil)"
                 , "    let m = M.insertWith (<>) 2 (upTo 4) (M.insertWith (<>) 1 (upTo 3) M.new)"
-                , "    let s = S.insertWith S.drop (upTo 6) (S.insertWith S.drop (upTo 5) S.new)"
+                , "    let s = S.insertWith drop (upTo 6) (S.insertWith drop (upTo 5) S.new)"
                 , "    let j = Just (upTo 7)"
                 , "    let k = copy j"
                 , "    iter (\\s. putLine (I.toDecimal (S.size s))) xs"
@@ -1330,19 +1312,19 @@ main = defaultMain $ testGroup "interpreters"
                 , "    check \"equality\" (x == y)"
                 , "    let abc = S.insert \"c\" (S.insert \"a\" (S.insert \"b\" empty))"
                 , "    iter putLine abc"
-                , "    S.drop abc"
-                , "    S.drop u"
-                , "    S.drop i"
-                , "    S.drop d"
-                , "    S.drop f"
-                , "    S.drop without"
-                , "    S.drop same"
-                , "    S.drop none"
-                , "    S.drop x"
-                , "    S.drop y"
-                , "    S.drop b"
+                , "    drop abc"
+                , "    drop u"
+                , "    drop i"
+                , "    drop d"
+                , "    drop f"
+                , "    drop without"
+                , "    drop same"
+                , "    drop none"
+                , "    drop x"
+                , "    drop y"
+                , "    drop b"
                 , "    let size = S.size a"
-                , "    S.drop a"
+                , "    drop a"
                 , "    size"
                 ]) ["a", "b", "c"] "40"
 

@@ -38,18 +38,18 @@ tests = testGroup "Arenas"
     , testCase "a stream's elements" $
         prints "main () = S.begin (Cons \"a\" (Cons \"b\" Nil)) |> S.map (\\s. s <> s) |> S.filter (\\s. s /= \"aa\") |> S.end |> iter putLine" "" "bb\n"
 
-    , testCase "a stream of streams" $
-        prints "main () = (S.>>=) (S.begin (Cons \"a\" (Cons \"b\" Nil))) (\\s. S.map (\\t. s <> t) (S.begin (Cons \"x\" (Cons \"y\" Nil)))) |> S.end |> iter putLine" "" "ax\nay\nbx\nby\n"
+    , testCase "a long stream holds no more than a short one" $
+        measures "held : Int ->IO Int\nheld n =\n    @a\n    let k = S.fold @a (\\k s. if s == \"x\" then k else k + 1) 0 (S.take @a n (S.filter @a (\\s. s /= \"3!\") (S.map @a (\\s. s <> \"!\") (S.map @a I.toDecimal (S.begin @a (Cons @a 0 Nil) <> S.from @a 1)))))\n    if k == n then A.bytesHeld @a () else 0 - 1\nmain () =\n    let few = held 10\n    putLine (if few > 0 && few == held 100000 then \"same\" else \"more\")" "" "same\n"
 
     , testCase "a list of maps, that's freed as it's used up" $
-        measures "main () =\n    @a\n    let say () = putLine (I.toDecimal (A.bytesHeld @a ()))\n    let xs = Cons @a (M2.insert @a 1 1 empty) (Cons @a (M2.insert @a 2 2 empty) Nil)\n    say ()\n    let ys = map @a (\\m. M2.insert 9 9 m) xs\n    say ()\n    let zs = copy @a ys\n    L.consume (\\_ m. M2.drop m) () ((<>) @a ys zs)\n    say ()" "" "144\n240\n0\n"
+        measures "main () =\n    @a\n    let say () = putLine (I.toDecimal (A.bytesHeld @a ()))\n    let xs = Cons @a (M2.insert @a 1 1 empty) (Cons @a (M2.insert @a 2 2 empty) Nil)\n    say ()\n    let ys = map @a (\\m. M2.insert 9 9 m) xs\n    say ()\n    let zs = copy @a ys\n    L.consume (\\_ m. drop m) () ((<>) @a ys zs)\n    say ()" "" "144\n240\n0\n"
 
     , testCase "append, whose first list can be freed" $
         measures "both : List Int -> List Int\nboth xs =\n    @tmp\n    L.append (map @tmp (\\x. x + 1) xs) xs\n\nmain () =\n    @a\n    let ys = both @a (Cons 1 (Cons 2 Nil))\n    putLine (I.toDecimal (A.bytesHeld @a ()))\n    putLine (I.toDecimal (L.foldl (\\n y. n * 10 + y) 0 ys))" "" "48\n2312\n"
 
     , testCase "a set of sets" $
         -- Without inlining, the functions it's given have closures, which stay.
-        forM_ [Release, Debug] $ \mode -> printsAs mode allOptimisations [] "pair : (Int, Int) -> Set Int\npair a b = T.insert a (T.insert b empty)\n\nmain () =\n    @a\n    let s = T.insertWith @a T.drop (pair @a 1 2) (T.insertWith @a T.drop (pair @a 3 4) (T.insertWith @a T.drop (pair @a 2 1) T.new))\n    putLine (I.toDecimal (T.size s))\n    let gone = pair 4 3\n    let t = T.deleteWith @a T.drop gone s\n    T.drop gone\n    putLine (I.toDecimal (T.size t))\n    T.dropWith T.drop t\n    putLine (I.toDecimal (A.bytesHeld @a ()))" "" "2\n1\n0\n"
+        forM_ [Release, Debug] $ \mode -> printsAs mode allOptimisations [] "pair : (Int, Int) -> Set Int\npair a b = T.insert a (T.insert b empty)\n\nmain () =\n    @a\n    let s = T.insertWith @a drop (pair @a 1 2) (T.insertWith @a drop (pair @a 3 4) (T.insertWith @a drop (pair @a 2 1) T.new))\n    putLine (I.toDecimal (T.size s))\n    let gone = pair 4 3\n    let t = T.deleteWith @a drop gone s\n    drop gone\n    putLine (I.toDecimal (T.size t))\n    T.dropWith drop t\n    putLine (I.toDecimal (A.bytesHeld @a ()))" "" "2\n1\n0\n"
 
     , testCase "lines of UTF-8 that are kept" $
         prints "main () = S.generate U.getUtf8Line |> S.take 2 |> S.end |> iter U.putUtf8Ln" "\195\&\169\&\n\226\&\152\&\131\&\nthree\n" "\195\&\169\&\n\226\&\152\&\131\&\n"
@@ -78,7 +78,7 @@ tests = testGroup "Arenas"
         , testCase "by a copy" $ holdsOneList "copy @used xs"
         , testCase "by <>" $ holdsOneList "(<>) @used xs Nil"
         , testCase "by a map, after each of 5,000 random inserts and deletes" $
-            measures "next : Int -> Int\nnext x =\n    let y = x * 1103 + 12345\n    y - y / 1000003 * 1000003\n\nmain () =\n    @a\n    let start = A.bytesHeld @a ()\n    let step n x m bad =\n            if n == 0 then\n                let k = M2.size m\n                M2.drop m\n                putLine (I.toDecimal k <> \" kept, \" <> I.toDecimal bad <> \" wrong, \" <> I.toDecimal (A.bytesHeld @a () - start) <> \" left\")\n            else\n                let y = next x\n                let key = y - y / 200 * 200\n                let m2 = if y / 200 - y / 400 * 2 == 0 then M2.insert @a key n m else M2.delete @a key m\n                let bad2 = if A.bytesHeld @a () - start == 48 * M2.size m2 then bad else bad + 1\n                step (n - 1) y m2 bad2\n    step 5000 7 empty 0\n"
+            measures "next : Int -> Int\nnext x =\n    let y = x * 1103 + 12345\n    y - y / 1000003 * 1000003\n\nmain () =\n    @a\n    let start = A.bytesHeld @a ()\n    let step n x m bad =\n            if n == 0 then\n                let k = M2.size m\n                drop m\n                putLine (I.toDecimal k <> \" kept, \" <> I.toDecimal bad <> \" wrong, \" <> I.toDecimal (A.bytesHeld @a () - start) <> \" left\")\n            else\n                let y = next x\n                let key = y - y / 200 * 200\n                let m2 = if y / 200 - y / 400 * 2 == 0 then M2.insert @a key n m else M2.delete @a key m\n                let bad2 = if A.bytesHeld @a () - start == 48 * M2.size m2 then bad else bad + 1\n                step (n - 1) y m2 bad2\n    step 5000 7 empty 0\n"
                      "" "101 kept, 0 wrong, 0 left\n"
 
         , testCase "which is nothing after comparing, folding and searching maps and sets" $
@@ -116,10 +116,16 @@ tests = testGroup "Arenas"
                 "" "50 2416\n"
 
         , testCase "by adjusting what's in a map, which needs no more" $
-            measures "main () =\n    @a\n    let m = M2.insert @a 2 20 (M2.insert @a 1 10 empty)\n    let start = A.bytesHeld @a ()\n    let n = M2.adjust @a (\\x. x + 5) 3 (M2.adjust @a (\\x. x + 5) 2 m)\n    putLine (I.toDecimal (A.bytesHeld @a () - start))\n    M2.foldr (\\k v _. putLine (I.toDecimal k <> \" \" <> I.toDecimal v)) () n\n    M2.drop n" "" "0\n2 25\n1 10\n"
+            measures "main () =\n    @a\n    let m = M2.insert @a 2 20 (M2.insert @a 1 10 empty)\n    let start = A.bytesHeld @a ()\n    let n = M2.adjust @a (\\x. x + 5) 3 (M2.adjust @a (\\x. x + 5) 2 m)\n    putLine (I.toDecimal (A.bytesHeld @a () - start))\n    M2.foldr (\\k v _. putLine (I.toDecimal k <> \" \" <> I.toDecimal v)) () n\n    drop n" "" "0\n2 25\n1 10\n"
 
         , testCase "which is nothing once a map is dropped" $
-            measures "main () =\n    @used\n    A.assertEmpty @used ()\n    let m = M2.insert @used 2 2 (M2.insert @used 1 1 empty)\n    M2.drop m\n    A.assertEmpty @used ()\n    putLine \"empty\"" "" "empty\n"
+            measures "main () =\n    @used\n    A.assertEmpty @used ()\n    let m = M2.insert @used 2 2 (M2.insert @used 1 1 empty)\n    drop m\n    A.assertEmpty @used ()\n    putLine \"empty\"" "" "empty\n"
+
+        , testCase "whatever is in it" $
+            measures "main () =\n    @used\n    let m = M2.insertWith @used (<>) \"a\" (T.insert @used 1 T.new) M2.new\n    let xs = Cons @used (Just @used m) (Cons @used Nothing Nil)\n    drop xs\n    A.assertEmpty @used ()\n    putLine \"empty\"" "" "empty\n"
+
+        , testCase "a parse's result too" $
+            measures "import Parser.Parser (Result(..)) qualified as P\nmain () =\n    @used\n    let r = Parsed @used (T.insert @used 1 T.new)\n    let c = copy @used r\n    drop r\n    drop c\n    A.assertEmpty @used ()\n    putLine \"empty\"" "" "empty\n"
 
         , testCase "and assertEmpty says what's left if it isn't" $
             fails "main () =\n    @used\n    A.assertEmpty @used ()\n    let m = M2.insert @used 2 2 (M2.insert @used 1 1 empty)\n    let n = M2.size m\n    leave m\n    if n == 2 then () else putLine \"wrong\"\n    A.assertEmpty @used ()\n    putLine \"empty\""
@@ -153,7 +159,7 @@ tests = testGroup "Arenas"
                 ]) "" "5050\n820\n1200\n4560\n2400\n1275\n8515\n3120\n"
 
         , testCase "but not from an arena that had the same memory before" $
-            counts "f : () ->IO Int\nf () =\n    @used\n    let m = M2.insert @used 2 2 (M2.insert @used 1 1 empty)\n    let n = M2.size m\n    M2.drop m\n    if n == 2 then A.bytesPeak @used () else 0\ng : () ->IO Int\ng () =\n    @used\n    A.bytesPeak @used () + A.bytesThrough @used ()\nmain () =\n    let a = f ()\n    putLine (if a >= 96 then \"yes\" else \"no\")\n    putLine (I.toDecimal (g ()))"
+            counts "f : () ->IO Int\nf () =\n    @used\n    let m = M2.insert @used 2 2 (M2.insert @used 1 1 empty)\n    let n = M2.size m\n    drop m\n    if n == 2 then A.bytesPeak @used () else 0\ng : () ->IO Int\ng () =\n    @used\n    A.bytesPeak @used () + A.bytesThrough @used ()\nmain () =\n    let a = f ()\n    putLine (if a >= 96 then \"yes\" else \"no\")\n    putLine (I.toDecimal (g ()))"
                      "" "yes\n0\n"
 
         , testCase "which are -1 in a release build, with a warning" $ do

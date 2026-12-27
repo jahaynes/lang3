@@ -131,7 +131,7 @@ tests = testGroup "Reach"
             accepted "f : List Int -> List Int\nf xs =\n    @tmp\n    let m = L.foldl (\\m x. M.insert @tmp x x m) empty xs\n    let ks = M.keys m\n    leave m\n    ks\nmain = L.length (f (Cons 3 (Cons 2 Nil))) - 2"
 
         , testCase "a stream that is copied at its end" $
-            accepted "main =\n    let xs = S.iterate (\\x. x + 1) 1 |> S.map (\\x. x * 2) |> S.filter (\\x. x > 4) |> S.take 10 |> S.end\n    L.foldl (\\a b. a + b) 0 xs - 150"
+            accepted "main =\n    let xs = S.from 1 |> S.map (\\x. x * 2) |> S.filter (\\x. x > 4) |> S.take 10 |> S.end\n    L.foldl (\\a b. a + b) 0 xs - 150"
 
         , testCase "a comparison" $
             accepted "f : Int -> Bool\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    xs == xs\nmain = if f 1 then 0 else 1"
