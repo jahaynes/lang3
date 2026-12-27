@@ -2,7 +2,6 @@ import Collections.List (List(..))
 import Core.Int qualified as I (toDecimal)
 import Data.RedBlackTree (RedBlackTree) qualified as RB
 import Data.Tree (Tree) qualified as T
-import String.UTF8.IO (putStrLn)
 import Util (double, range, sum)
 
 xs : List Int
@@ -24,4 +23,4 @@ result = sum (map double (T.toList tree))
        + found
 
 main : () ->IO ()
-main () = putStrLn (I.toDecimal result)
+main () = putLine (I.toDecimal result)

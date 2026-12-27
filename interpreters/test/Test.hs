@@ -836,6 +836,33 @@ main = defaultMain $ testGroup "interpreters"
                 , ""
                 ] "0"
 
+        , testCase "at and takeExactly give Nothing for what a Slice doesn't have" $
+            prints (C8.unlines
+                [ "import Core.Slice (Slice) qualified as S (fromBytes, toBytes, at, take, takeExactly, drop)"
+                , "mid : Slice"
+                , "mid = S.drop 1 (S.take 4 (S.fromBytes \"xabcy\"))"
+                , "byte k = view S.at mid k of"
+                , "    Nothing -> putLine \"none\""
+                , "    Just b -> putLine (if b == 97w then \"a\" else if b == 99w then \"c\" else \"other\")"
+                , "part n = view S.takeExactly n mid of"
+                , "    Nothing -> putLine \"none\""
+                , "    Just s -> putLine (S.toBytes s)"
+                , "main () ="
+                , "    byte 0"
+                , "    byte 2"
+                , "    byte 3"
+                , "    byte (-1)"
+                , "    byte 9223372036854775807"
+                , "    part 0"
+                , "    part 2"
+                , "    part 3"
+                , "    part 4"
+                , "    part (-1)"
+                , "    part 9223372036854775807"
+                , "    0"
+                ])
+                ["a", "c", "none", "none", "none", "", "ab", "abc", "none", "none", "none"] "0"
+
         , testCase "a Slice is walked a byte at a time" $ do
             runsTo (C8.unlines
                 [ "import Core.Slice (Slice, Front(..)) qualified as S (fromBytes, uncons, byteAt, length)"

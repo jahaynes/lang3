@@ -1,5 +1,3 @@
-import String.UTF8.IO
-
 Day = Saturday | Sunday | Monday | Tuesday | Wednesday | Thursday | Friday
 
 mod : (Int, Int) -> Int
@@ -36,6 +34,6 @@ name day = case day of
 
 main : () ->IO ()
 main () =
-    putStrLn "The first moon landing, 20 July 1969, was on a"
+    putLine "The first moon landing, 20 July 1969, was on a"
     let day = weekday 1969 7 20
-    putStrLn (name day)
+    putLine (name day)

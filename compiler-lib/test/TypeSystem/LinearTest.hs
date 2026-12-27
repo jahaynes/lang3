@@ -119,6 +119,65 @@ tests = testGroup "Something linear"
         , testCase "or the other way round" $
             refused "doesn't treat its linear arguments"
                 "use : (view Map Int Int -> (), Map Int Int) -> ()\nuse f m =\n    f m\n    M.drop m\nf m = use M.drop m\nmain = 0"
+
+        , testCase "can't be used after in a box it's been got out of" $
+            refused "still needed"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\nunBox : view Box a -> a\nunBox b = view b of\n    Box x -> x\nf : T -> Int\nf t =\n    let b = Box (\\k. sum t + k)\n    let g = unBox b\n    free t\n    g 1\nmain = 0"
+
+        , testCase "or as something of a type variable's type" $
+            refused "still needed"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nf : (T, (Int -> Int) -> a, a -> Int) -> Int\nf t wrap use =\n    let w = wrap (\\k. sum t + k)\n    free t\n    use w\nmain = 0"
+
+        , testCase "that a class makes" $
+            refused "still needed"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nclass K a\n    wrap : (Int -> Int) -> a\n    use : a -> Int\nW = W (Int -> Int)\ninstance K W\n    wrap g = W g\n    use w = view w of\n        W g -> g 1\nf : K a => (T, a) -> Int\nf t z =\n    let w = if True then wrap (\\k. sum t + k) else z\n    free t\n    use w\nmain = 0"
+
+        , testCase "that views what's in a list that it was given to view" $
+            refused "still needed"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nf : (view List a, view a -> Int) -> (Int -> Int)\nf xs m = view xs of\n    Nil -> \\k. k\n    Cons x xt -> \\k. m x + k\nfreeAll : List T -> ()\nfreeAll xs = open xs of\n    Nil -> ()\n    Cons x xt ->\n        free x\n        freeAll xt\ng : List T -> Int\ng ts =\n    let h = f ts sum\n    freeAll ts\n    h 1\nmain = 0"
+
+        , testCase "but can be before" $
+            accepted
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\nunBox : view Box a -> a\nunBox b = view b of\n    Box x -> x\nf : T -> Int\nf t =\n    let b = Box (\\k. sum t + k)\n    let g = unBox b\n    let r = g 1\n    free t\n    r\nmain = 0"
+        ]
+
+    , testGroup "what only views a type variable can be used with something linear"
+
+        [ testCase "can't be if it gives that to something that uses it up" $
+            refused "can't be used with something linear"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\neat : List (once a) -> ()\neat xs = open xs of\n    Nil -> ()\n    Cons x xt ->\n        leave x\n        eat xt\nf : view List a -> ()\nf xs = eat xs\nmain () =\n    let t = Cons (N E 5 E) Nil\n    f t\n    eat t\n    ()"
+
+        , testCase "by a class's method either" $
+            refused "can't be used with something linear"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\nclass D a\n    drop : a -> ()\ninstance D T\n    drop t = free t\nf : D a => view a -> Int\nf x =\n    drop x\n    1\nmain () =\n    let t = N E 5 E\n    let n = f t\n    let s = sum t\n    free t\n    ()"
+
+        , testCase "or with a type that takes types" $
+            refused "can't be used with something linear"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\nclass F f\n    eat : f (once a) -> ()\ninstance F Box\n    eat b = open b of\n        Box x -> leave x\ng : F f => view f a -> ()\ng q = eat q\nmain () =\n    let q = Box (N E 5 E)\n    g q\n    g q\n    eat q\n    ()"
+
+        , testCase "or a function that calls itself by way of another" $
+            refused "can't be used with something linear"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\neat : List (once a) -> ()\neat xs = open xs of\n    Nil -> ()\n    Cons x xt ->\n        leave x\n        eat xt\nevens : view List a -> Int\nevens xs = view xs of\n    Nil -> 0\n    Cons x xt -> odds xt\nodds : view List a -> Int\nodds xs = view xs of\n    Nil -> 1\n    Cons x xt ->\n        let n = evens xt\n        eat xs\n        n\nmain () =\n    let t = Cons (N E 5 E) (Cons E Nil)\n    let n = evens t\n    let m = evens t\n    leave t\n    ()"
+
+        , testCase "or is given as an argument" $
+            refused "can't be used with something linear"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\neat : List (once a) -> ()\neat xs = open xs of\n    Nil -> ()\n    Cons x xt ->\n        leave x\n        eat xt\nf : view List a -> ()\nf xs = eat xs\ncall : (view List T -> (), List T) -> ()\ncall g xs =\n    g xs\n    g xs\n    leave xs\nmain () =\n    call f (Cons (N E 5 E) Nil)\n    ()"
+
+        , testCase "or that it's used up something of its own that it still needs" $
+            refused "can't be used with something linear"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\nclass D a\n    drop : a -> ()\n    cp : view a -> a\n    run : view a -> Int\ninstance D T\n    drop t = free t\n    cp t = view t of\n        E -> E\n        N l n r -> N (cp l) n (cp r)\n    run t = sum t\nf : D a => view a -> Int\nf x =\n    let y = cp x\n    let g = \\k. run y + k\n    drop y\n    g 1\nok : D a => view a -> Int\nok x =\n    let y = cp x\n    let n = run y\n    drop y\n    n + run x\nmain () =\n    let t = N E 5 E\n    let n = f t\n    free t\n    ()"
+
+        , testCase "but can be if all that it does is view it" $
+            accepted
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\nclass D a\n    drop : a -> ()\n    cp : view a -> a\n    run : view a -> Int\ninstance D T\n    drop t = free t\n    cp t = view t of\n        E -> E\n        N l n r -> N (cp l) n (cp r)\n    run t = sum t\nf : D a => view a -> Int\nf x =\n    let y = cp x\n    let g = \\k. run y + k\n    drop y\n    g 1\nok : D a => view a -> Int\nok x =\n    let y = cp x\n    let n = run y\n    drop y\n    n + run x\nmain () =\n    let t = N E 5 E\n    let n = ok t\n    free t\n    ()"
+
+        , testCase "and with something ordinary whatever it does" $
+            accepted
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\neat : List (once a) -> ()\neat xs = open xs of\n    Nil -> ()\n    Cons x xt ->\n        leave x\n        eat xt\nf : (view List a, view List b) -> Int\nf xs ys = view xs of\n    Nil -> 0\n    Cons x xt -> g xt ys\ng : (view List a, view List b) -> Int\ng xs ys =\n    eat ys\n    f xs ys\nmain () =\n    let t = Cons (N E 5 E) (Cons E Nil)\n    let n = f t (Cons 1 Nil)\n    let m = f t (Cons 1 Nil)\n    leave t\n    ()"
+
+        , testCase "and an instance's method has to only view what its class says" $
+            refused "only viewed here"
+                "linear T = E | N T Int T\nsum : view T -> Int\nsum t = view t of\n    E -> 0\n    N l n r -> sum l + n + sum r\nfree : T -> ()\nfree t = open t of\n    E -> ()\n    N l n r ->\n        free l\n        free r\nBox a = Box a\neat : List (once a) -> ()\neat xs = open xs of\n    Nil -> ()\n    Cons x xt ->\n        leave x\n        eat xt\nclass C c\n    size : (view List a, c) -> Int\ninstance C Int\n    size xs c =\n        eat xs\n        c\nmain () =\n    let t = Cons (N E 5 E) Nil\n    let n = size t 1\n    eat t\n    ()"
         ]
 
     , testGroup "in other types"

@@ -8,6 +8,7 @@ module TypeSystem.Reach ( InstanceOf (..)
                         , at
                         , checkReach
                         , firstPos
+                        , keptBy
                         , matching
                         , methodOf
                         , new
@@ -28,6 +29,7 @@ import           Control.Monad                    (forM_, unless, when, zipWithM
 import           Control.Monad.Trans.State.Strict (State, modify', runState, state)
 import           Data.ByteString                  (ByteString)
 import qualified Data.ByteString.Char8 as C8
+import           Data.List                        (partition)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
 import           Data.Maybe                       (fromMaybe, isJust, listToMaybe)
@@ -83,6 +85,9 @@ data Signatures =
                , sgLinear    :: !(Set Name)
                , sgOnce      :: !(Map Name (Set Name))
                  -- ^ the type variables of a function's that can be linear
+               , sgViewed    :: !(Map Name (Set Name))
+                 -- ^ those that can as well, as it only views them, once
+                 -- 'TypeSystem.Linear' has found which do
                , sgInstances :: !(Map (Name, Name) InstanceOf)
                  -- ^ by class and type constructor
                }
@@ -96,11 +101,11 @@ data InstanceOf =
                }
 
 instance Semigroup Signatures where
-    Signatures f t c m l o i <> Signatures f' t' c' m' l' o' i' =
-        Signatures (f <> f') (t <> t') (c <> c') (m <> m') (l <> l') (o <> o') (i <> i')
+    Signatures f t c m l o v i <> Signatures f' t' c' m' l' o' v' i' =
+        Signatures (f <> f') (t <> t') (c <> c') (m <> m') (l <> l') (o <> o') (v <> v') (i <> i')
 
 instance Monoid Signatures where
-    mempty = Signatures mempty mempty mempty mempty mempty mempty mempty
+    mempty = Signatures mempty mempty mempty mempty mempty mempty mempty mempty
 
 -- | Those a module defines, given it as it was written, and as it was inferred.
 signaturesOf :: Signatures -> Module a Name -> Module (Expr Ty Name) Name -> Signatures
@@ -111,6 +116,7 @@ signaturesOf imported written typed =
                , sgMethods   = own
                , sgLinear    = S.fromList (getLinear written)
                , sgOnce      = M.filter (not . S.null) (M.map (\(Scheme _ t) -> onceIn t) functions)
+               , sgViewed    = mempty
                , sgInstances = M.fromList [ ((c, instanceHead t), InstanceOf ctx (maybe [] snd (splitTyCon (plain t))) (onceIn t'))
                                           | (InstanceDefn ctx c t _, InstanceDefn _ _ t' _) <- zip (getInstances typed) (getInstances written) ]
                }
@@ -229,15 +235,17 @@ data Parts =
             -- ^ those that its functions could give
           , shown  :: !(Set Ty)
             -- ^ those that its functions only let others look at
+          , arrows :: !(Set Ty)
+            -- ^ the functions, with their marks
           , opaque :: !Bool
             -- ^ whether it has functions, which can hold anything
           }
 
 instance Semigroup Parts where
-    Parts a b c d <> Parts a' b' c' d' = Parts (a <> a') (b <> b') (c <> c') (d || d')
+    Parts a b c d e <> Parts a' b' c' d' e' = Parts (a <> a') (b <> b') (c <> c') (d <> d') (e || e')
 
 instance Monoid Parts where
-    mempty = Parts mempty mempty mempty False
+    mempty = Parts mempty mempty mempty mempty False
 
 everything :: Parts -> Set Ty
 everything p = direct p <> given p <> shown p
@@ -272,7 +280,7 @@ partsOf sigs = go S.empty . plain
         functions sealed = \case
             TyMark Sealed f -> functions True f
             TyMark _ f      -> functions sealed f
-            TyArr ps _ r    -> (if sealed then mempty else mempty { given = everything (go inside r) })
+            f@(TyArr ps _ r) -> mempty { given = if sealed then mempty else everything (go inside r), arrows = S.insert f (arrows (go inside r)) }
                                <> foldMap (handed sealed (direct (go inside r))) ps
             _               -> mempty
 
@@ -285,9 +293,9 @@ partsOf sigs = go S.empty . plain
         -- that could give it back, for it to be the result.
         passed sealed back = \case
             TyMark Sealed p    -> passed sealed back p
-            TyMark _ p         -> mempty { shown = everything (go inside p) }
-            p | sealed         -> mempty { shown = everything (go inside p) `S.difference` back }
-              | otherwise      -> mempty { given = everything (go inside p) }
+            TyMark _ p         -> mempty { shown = everything (go inside p), arrows = arrows (go inside p) }
+            p | sealed         -> mempty { shown = everything (go inside p) `S.difference` back, arrows = arrows (go inside p) }
+              | otherwise      -> mempty { given = everything (go inside p), arrows = arrows (go inside p) }
 
     arguments = \case
         TyApp f x -> x : arguments f
@@ -324,6 +332,40 @@ unkept sigs = \case
         TyMark ViewAll t -> Just (direct (partsOf sigs t))
         t                -> inner t
 
+-- | The types of what a marked parameter's result may still keep, though they
+-- could be a type's own objects too: a T a that has a Bytes as well is all that
+-- a view T Bytes says it is.
+mayKeep :: Signatures -> Ty -> Set Ty
+mayKeep sigs = \case
+    TyMark ViewAll _ -> mempty
+    TyMark View t    -> foldMap argument (given' t)
+    TyMark Sealed t  -> mayKeep sigs t
+    t | hasMarks t   -> everything (partsOf sigs (whole t)) <> foldMap argument (given' t)
+      | otherwise    -> everything (partsOf sigs t)
+    where
+    argument = \case
+        TyMark ViewAll _ -> mempty
+        t                -> everything (partsOf sigs t)
+
+    given' = maybe [] snd . splitTyCon . withoutTop
+
+    -- Without the arguments that are viewed.
+    whole t = case splitTyCon t of
+        Just (c, args) -> foldl TyApp (TyCon c) [ case a of { TyMark ViewAll _ -> typeUnit; _ -> a } | a <- args ]
+        Nothing        -> t
+
+    withoutTop = \case
+        TyMark _ t -> withoutTop t
+        t          -> t
+
+-- | Whether keeping one mark's promise keeps another's, for a parameter.
+keepsAs :: Signatures -> Ty -> Ty -> Bool
+keepsAs sigs needed actual = case (unkept sigs needed, unkept sigs actual) of
+    (_, Nothing)      -> True
+    (Nothing, Just _) -> False
+    (Just ts, Just _) | S.null ts -> True
+    (Just ts, Just us) -> withoutMarks needed == withoutMarks actual && ts `S.isSubsetOf` (us S.\\ mayKeep sigs actual)
+
 isVar :: Ty -> Bool
 isVar = \case
     TyVar _ -> True
@@ -344,9 +386,22 @@ data Held =
     Held { heldType :: !(Maybe Ty)
            -- ^ Nothing if a function has it, which could be of any type
          , heldRoot :: !Root
+         , heldAs   :: !(Maybe Ty)
+           -- ^ its type there, which is another if a function that isn't known
+           -- was given it, and could have given it back
          , heldVia  :: !(Set Root)
            -- ^ the functions, themselves given, that may have given it back
+         , heldIn   :: !Bool
+           -- ^ whether it's a function that has it, and so its type says
+           -- nothing of the types that it can be got at through
          } deriving (Eq, Ord, Show)
+
+held :: Maybe Ty -> Root -> Held
+held t r = Held t r t mempty False
+
+-- | What a function holds, once it's what has these.
+enclosed :: Set Held -> Set Held
+enclosed = S.map (\h -> h { heldIn = True })
 
 data Value =
     Value { holds :: !(Set Held)
@@ -413,9 +468,9 @@ instance Monoid Value where
     mempty = nothing
 
 replaceRoots :: Map Root Root -> Value -> Value
-replaceRoots m (Value hs f) = Value (S.map held hs) (fmap callable f)
+replaceRoots m (Value hs f) = Value (S.map replaced hs) (fmap callable f)
     where
-    held (Held t r via) = Held t (one r) (S.map one via)
+    replaced h = h { heldRoot = one (heldRoot h), heldVia = S.map one (heldVia h) }
     one r = M.findWithDefault r r m
     callable = \case
         Known ps c r -> Known ps c (replaceRoots m r)
@@ -429,11 +484,55 @@ gives cur (Value hs f) = hs <> case f of
     _                   -> mempty
 
 -- | Whether objects of two types could be the same, where a type variable
--- could stand for any type.
+-- could stand for any type: a List a could be a b, or a List Int, but not a
+-- List (List a). What's of type a is everything that's in an a, and that can be a
+-- List a, if a data type has a List of itself. An f of something could have
+-- anything else in it.
 couldBe :: Ty -> Ty -> Bool
-couldBe a b = a == b || general a || general b
+couldBe t t' = hides t || hides t' || isJust (go [(t, t')] M.empty)
     where
-    general t = not (null (typeVarsInOrder t))
+    hides = \case
+        TyVar _    -> True
+        TyMark _ a -> hides a
+        TyNoSlot a -> hides a
+        TyApp f _  -> headed f
+        _          -> False
+
+    headed = \case
+        TyVar _    -> True
+        TyMark _ a -> headed a
+        TyNoSlot a -> headed a
+        TyApp f _  -> headed f
+        _          -> False
+
+    go todo su = case todo of
+        []            -> Just su
+        (a, b) : rest -> case (resolve su a, resolve su b) of
+            (x, y) | x == y            -> go rest su
+            (TyVar v, y)               -> if occurs su v y then Nothing else go rest (M.insert v y su)
+            (x, TyVar v)               -> go ((TyVar v, x) : rest) su
+            (TyApp f x, TyApp g y)     -> go ((f, g) : (x, y) : rest) su
+            (TyArr ps _ r, TyArr qs _ r')
+                | length ps == length qs -> go (zip (r : ps) (r' : qs) <> rest) su
+            -- Effects don't matter here.
+            (x, y) | effect x || effect y -> go rest su
+            _                          -> Nothing
+
+    resolve su = \case
+        TyMark _ a                        -> resolve su a
+        TyNoSlot a                        -> resolve su a
+        TyVar v | Just a <- M.lookup v su -> resolve su a
+        a                                 -> a
+
+    occurs su v a = case resolve su a of
+        TyVar u     -> u == v
+        TyApp f x   -> occurs su v f || occurs su v x
+        TyArr ps _ r -> any (occurs su v) (r : ps)
+        _           -> False
+
+    effect = \case
+        TyEff _ -> True
+        _       -> False
 
 -- | Of what's held, what's of these types.
 only :: Set Ty -> Set Held -> Set Held
@@ -503,8 +602,14 @@ relevant sigs t e = hasMarks t || any interesting (S.toList (freeVars e)) || con
         App _ f xs     -> any constructs (f : xs)
         Lam _ _ b      -> constructs b
         Let bs b       -> any (\(_, _, x) -> constructs x) bs || constructs b
-        Case _ s alts  -> constructs s || any (constructs . snd) alts
+        Case _ s alts  -> constructs s || any (\(p, b) -> matches p || constructs b) alts
         BinOp _ _ a b  -> constructs a || constructs b
+
+    -- What's matched can have a function that needs promises kept.
+    matches = \case
+        PDataCon c ps -> promises c || any matches ps
+        POpen c ps    -> promises c || any matches ps
+        _             -> False
 
 at, new :: Name
 at  = "Core.Allocator." <> arenaAt
@@ -577,8 +682,8 @@ value env expected = \case
     -- f @tmp on its own, to be called later.
     f@(App n (Term (Var _ a)) [_, _]) | a == at -> do
         (g, _, arena) <- callee f
-        pure (Value (gives (envCaller env) g <> S.fromList (Held (Just (plain (nodeType n))) (envCaller env) mempty
-                                                            : [ Held Nothing (Arena k) mempty | k <- S.toList arena ]))
+        pure (Value (enclosed (gives (envCaller env) g) <> S.fromList (held (Just (plain (nodeType n))) (envCaller env)
+                                                                     : [ held Nothing (Arena k) | k <- S.toList arena ]))
                     (Typed <$> (signature =<< calls g)))
 
     App n f xs -> do
@@ -589,8 +694,8 @@ value env expected = \case
         let reached = holds f' <> foldMap holds xs'
         modify' (\s -> s { foundCalls = M.insertWith (<>) (nodeId n) (arenasIn reached <> arena) (foundCalls s) })
         if length xs < arity (typeAt f)
-            then pure (Value (reached <> S.fromList (Held (Just (plain (nodeType n))) (envCaller env) mempty
-                                                     : [ Held Nothing (Arena a) mempty | a <- S.toList arena ]))
+            then pure (Value (enclosed reached <> S.fromList (held (Just (plain (nodeType n))) (envCaller env)
+                                                            : [ held Nothing (Arena a) | a <- S.toList arena ]))
                              (Typed <$> (remaining (length xs) =<< signature =<< calls f')))
             else pure (callWith (envSigs env) caller f' (typeAt f) xs')
 
@@ -612,17 +717,17 @@ value env expected = \case
         let used     = freeVars e
             captured = M.restrictKeys (envLocals env) used
             arenas   = M.restrictKeys (envArenas env) used
-            itself   = [ Held (Just (plain (nodeType n))) (envCaller env) mempty | not (M.null captured) ]
-        pure (Value (foldMap holds captured <> S.fromList (itself <> [ Held Nothing (Arena a) mempty | a <- M.elems arenas ]))
+            itself   = [ held (Just (plain (nodeType n))) (envCaller env) | not (M.null captured && M.null arenas) ]
+        pure (Value (enclosed (foldMap holds captured) <> S.fromList (itself <> [ held Nothing (Arena a) | a <- M.elems arenas ]))
                     (Just (Known (zip vs roots) caller r)))
 
     Let [(n, tmp, App _ (Term (Var _ f)) _)] body | f == new -> do
         let env' = env { envArenas = M.insert tmp (nodeId n) (envArenas env), envLocals = M.delete tmp (envLocals env) }
         Value hs f' <- value env' expected body
-        let (inside, outside) = S.partition ((== Arena (nodeId n)) . heldRoot) hs
-        unless (S.null inside) $ complain (nodePos n) [iii|
+        let (within, outside) = S.partition ((== Arena (nodeId n)) . heldRoot) hs
+        unless (S.null within) $ complain (nodePos n) [iii|
             what this block gives may still need what's in @#{renderName tmp}, which is freed when the block ends:
-            #{describe (plain (typeAt body)) inside}
+            #{describe (plain (typeAt body)) within}
         |]
         pure (Value outside f')
 
@@ -631,8 +736,12 @@ value env expected = \case
             let start = M.fromList [ (v, Value mempty (Just Uncalled)) | (_, v, _) <- bs ]
                 again k vs = do
                     vs' <- M.fromList <$> traverse (\(_, v, e) -> (,) v <$> value (binding vs) Nothing e) bs
-                    if vs' == vs || k == (0 :: Int) then pure vs' else again (k - 1) vs'
-            final <- again 30 start
+                    case () of
+                        _ | vs' == vs       -> pure vs'
+                          | k == (0 :: Int) -> vs' <$ complain (listToMaybe bs >>= \(n, _, _) -> nodePos n)
+                                                  "what this recursive function gives is too complicated to follow: give it a signature at the top level"
+                          | otherwise       -> again (k - 1) vs'
+            final <- again 100 start
             value (binding final) expected body
         | otherwise -> do
             vs <- traverse (\(_, v, e) -> (,) v <$> value env Nothing e) bs
@@ -655,7 +764,7 @@ value env expected = \case
         pure $ case () of
             _ | null fields             -> nothing
               | null xs                 -> Value mempty (Just (Global [] t (nodeType n)))
-              | otherwise               -> Value (foldMap holds xs' <> S.singleton (Held (Just (plain (nodeType n))) (envCaller env) mempty)) Nothing
+              | otherwise               -> Value (foldMap holds xs' <> S.singleton (held (Just (plain (nodeType n))) (envCaller env))) Nothing
 
     Case _ s alts -> do
         s' <- value env Nothing s
@@ -702,7 +811,7 @@ value env expected = \case
         in Value hs (if isJust (arrowOf t) then Just (Typed t) else Nothing)
 
 arenasIn :: Set Held -> Set Int
-arenasIn hs = S.fromList [ a | Held _ (Arena a) _ <- S.toList hs ]
+arenasIn hs = S.fromList [ a | Arena a <- map heldRoot (S.toList hs) ]
 
 variable :: Env -> Node -> Name -> Value
 variable env n v = case M.lookup v (envLocals env) of
@@ -714,7 +823,7 @@ variable env n v = case M.lookup v (envLocals env) of
 -- | A parameter, or a function that's only known by its type.
 parameter :: Signatures -> Root -> Ty -> Value
 parameter sigs r t =
-    Value (S.fromList ([ Held (Just o) r mempty | o <- S.toList (direct parts) ] <> [ Held Nothing r mempty | opaque parts ]))
+    Value (S.fromList ([ held (Just o) r | o <- S.toList (direct parts) ] <> [ held Nothing r | opaque parts ]))
           (if isJust (arrowOf t) then Just (Typed t) else Nothing)
     where
     parts = partsOf sigs t
@@ -733,7 +842,7 @@ matching general t =
     general' = eraseEffects (withoutMarks general)
 
 describe :: Ty -> Set Held -> String
-describe t inside = case [ o | Held (Just o) _ _ <- S.toList inside ] of
+describe t hs = case [ o | Just o <- map heldType (S.toList hs) ] of
     o : _ | o == t    -> [iii|its #{renderType t} may be there|]
           | otherwise -> [iii|its #{renderType t} may have something of type #{renderType o} from there|]
     []                -> [iii|its #{renderType t} may have a function that uses it|]
@@ -764,22 +873,37 @@ callWith sigs caller f t xs = case calls f of
     where
     substituted args c = go
         where
-        go (Value hs g) = Value (S.unions (map one (S.toList hs))) (fmap inside g)
+        go (Value hs g) = Value (S.unions (map one (S.toList hs))) (fmap within g)
 
-        inside = \case
+        within = \case
             Known ps c' r -> Known ps c' (go r)
             g             -> g
 
-        one (Held ty r via)
-            | r == c                     = S.singleton (Held ty caller via')
-            | Just a <- M.lookup r args = S.map (\h -> h { heldVia = heldVia h <> via' }) (typed ty (gives caller a))
-            | otherwise                  = S.singleton (Held ty r via')
+        one (Held ty r was via deep)
+            | r == c                    = S.singleton (Held ty caller was via' deep)
+            | Just a <- M.lookup r args = S.map (\h -> h { heldVia = heldVia h <> via', heldIn = heldIn h || deep }) (typed was ty (gives caller a))
+            | otherwise                 = S.singleton (Held ty r was via' deep)
             where
             via' = S.unions [ maybe (S.singleton v) (S.map heldRoot . holds) (M.lookup v args) | v <- S.toList via ]
 
-        typed ty = case ty of
-            Nothing -> id
-            Just o  -> only (S.singleton o)
+        -- What the parameter had, as what it was given has it, and then as
+        -- what it became.
+        typed was ty = case (was, ty) of
+            (Nothing, Nothing) -> id
+            (Nothing, Just o)  -> turning (S.singleton o)
+            (Just o, _)
+                | was == ty    -> only (S.singleton o)
+                | otherwise    -> S.map (\h -> h { heldType = ty }) . only (S.singleton o)
+
+-- | Whether what a call gives could need anything of each of its arguments: a
+-- view List a's elements could be, if an a could. That's for a function at a type,
+-- given how it was declared, if it's a top level, and otherwise its marks.
+keptBy :: Signatures -> Maybe Scheme -> Ty -> Ty -> [Bool]
+keptBy sigs known t marks = [ root `S.member` roots | (root, _) <- args ] <> repeat True
+    where
+    f     = maybe (Typed marks) (\(Scheme ctx d) -> Global ctx d t) known
+    args  = zip (map (Param 0) [0 ..]) (maybe [] fst (arrowOf =<< signature f))
+    roots = S.map heldRoot (holds (callWith sigs (Caller 0) (Value mempty (Just f)) t [ parameter sigs root p | (root, p) <- args ]))
 
 -- | The type variables that are given types, like the f of f a.
 applied :: Ty -> Set Name
@@ -816,35 +940,42 @@ flow sigs caller ctx unknown self d su args = Value (if opaque result then opene
     given' = zip ps args
 
     -- Of the objects that a declared type stands for, those that are held.
-    at' o hs
-        | isVar o, opaque parts = hs
-        | isVar o               = only (direct parts) hs
-        | otherwise             = only (S.singleton (used o)) hs
-        where
-        parts = partsOf sigs (used o)
+    at' = amongst only
 
-    new' o = S.map (\t -> Held (Just t) caller mempty)
+    -- A function's type says nothing of what it holds.
+    amongst how o hs
+        | opaque (partsOf sigs (used o)) = hs
+        | otherwise                      = how (atoms o) hs
+
+    new' o = S.map (\t -> held (Just t) caller)
                    (if isVar o then direct (partsOf sigs (used o)) else S.singleton (used o))
 
     -- What the function has of each declared type, to call others with, and to
     -- give back.
-    (toShow, toGive) = settle (30 :: Int) (start False, start True)
+    (toShow, toGive) = settle (start False, start True)
 
-    settle k now
-        | k == 0 || next == now = now
-        | otherwise             = settle (k - 1) next
+    -- These only grow, and there are only so many types and roots, so it ends.
+    settle now
+        | next == now = now
+        | otherwise   = settle next
         where
         next = (add (fst now), add (snd now))
-        add  = M.unionWith (<>) (returned (fst now))
+        add  = convert . M.unionWith (<>) (returned (fst now))
 
     start back = M.unionsWith (<>) (made : [ M.unionWith (<>) (contributed back p x) (converted back p x) | (p, x) <- given' ])
 
-    -- A class's method can get anything out of what it's given, of any type
-    -- that a function has.
-    converted back p x
-        | null [ () | Pred c (TyVar v) <- ctx, TyVar v `S.member` everything (partsOf sigs p), converts sigs c ] = mempty
-        | otherwise = M.fromList [ (o, turning (atoms o) (if back then kept p (holds x) else holds x))
-                                 | o <- S.toList (S.unions (map (everything . partsOf sigs) (r : ps))) ]
+    -- A class's method can get anything out of what it's given, or make what
+    -- it's given part of something of its own type.
+    converted back p x = if converting then become (if back then kept p (holds x) else holds x) else mempty
+
+    hidden a b = a == b || not (null (typeVarsInOrder a) && null (typeVarsInOrder b))
+
+    convert has = if converting then M.unionWith (<>) has (become (S.unions (M.elems has))) else has
+
+    converting = or [ converts sigs c | Pred c _ <- ctx ]
+
+    -- What's of a type variable's type could have anything in it.
+    become hs = M.fromList [ (o, enclosed (amongst (selecting hidden) o hs)) | o <- S.toList (S.unions (map (mentioned sigs) (r : ps))) ]
 
     -- New ones, and those of a class's methods.
     made = M.fromList $
@@ -856,39 +987,62 @@ flow sigs caller ctx unknown self d su args = Value (if opaque result then opene
 
     contributed back p x = M.fromListWith (<>) $
         [ (o, at' o hs) | o <- S.toList (direct parts), not (isJust (arrowOf p)) ]
-        <> [ (o, turning (atoms o) hs <> new' o) | not (isJust (arrowOf p))
-                                                       , o <- S.toList (if back then given parts else given parts <> shown parts) ]
+        <> [ (o, amongst turning o hs <> new' o) | not (isJust (arrowOf p))
+                                                 , o <- S.toList (if back then given parts else given parts <> shown parts) ]
         where
         parts   = partsOf sigs p
         hs | back      = kept p (holds x)
            | otherwise = holds x
 
+    -- Two of its types can be one type where it's used, and then what's kept of
+    -- either is kept.
     kept p hs = case unkept sigs p of
         Nothing -> mempty
-        Just ts -> S.filter (\h -> maybe True (`S.notMember` S.map used ts) (heldType h)) hs
+        Just ts -> S.filter (\h -> heldIn h || maybe True (`S.notMember` gone) (heldType h)) hs
+            where
+            gone = S.map used ts S.\\ foldMap (everything . partsOf sigs . used) ((everything (partsOf sigs p) S.\\ ts) <> mayKeep sigs p)
 
     -- What the functions it was given give it, when they're given what it has.
-    returned has = M.unionsWith (<>)
+    returned has = M.unionWith (<>) (M.unionsWith (<>)
         [ M.fromList [ (o, at' o (holds v)) | o <- S.toList (everything (partsOf sigs b)) ]
         | (p, x) <- given', Just (as, b) <- [arrowOf p]
-        , let v = callWith sigs caller x (used (withoutMarks p)) (map (shownAs has) as) ]
+        , let v = callWith sigs caller x (used (withoutMarks p)) (map (shownAs has) as) ])
+        (M.unionsWith (<>)
+        [ M.fromList [ (o, foldMap (back o) as) | o <- S.toList (everything (partsOf sigs b)) ]
+        | f <- S.toList (S.unions [ arrows (partsOf sigs (maybe p snd (arrowOf p))) | p <- ps ]), Just (as, b) <- [arrowOf f] ])
+        where
+        -- A function that it gets from somewhere can give back what it's given,
+        -- as what it's said to give, if those are one type where it's from.
+        back o a = kept a $ if opaque (partsOf sigs (used o))
+            then enclosed (S.unions (M.elems has))
+            else S.unions [ (if o' == o then at' else amongst turning) o (M.findWithDefault mempty o' has)
+                          | o' <- S.toList (everything (partsOf sigs (maybe a snd (arrowOf a)))) ]
 
     shownAs has a =
         let parts = partsOf sigs a
-        in Value (if opaque parts then S.unions (M.elems has) else S.unions [ M.findWithDefault mempty o has | o <- S.toList (direct parts) ]) Nothing
+        in Value (if opaque parts then let hs = S.unions (M.elems has) in hs <> enclosed hs else S.unions [ M.findWithDefault mempty o has | o <- S.toList (direct parts) ]) Nothing
 
     own ts | not unknown = mempty
            | otherwise   = (if sealed then mempty else turning ts (holds self))
-                           <> S.map (\t -> Held (Just t) caller mempty) ts
+                           <> S.map (\t -> held (Just t) caller) ts
                            <> S.map (\h -> h { heldVia = heldVia h <> S.map heldRoot (holds self) })
                                     (turning ts (S.unions [ kept p (holds x) | (p, x) <- given' ]))
 
     closed = S.unions [ M.findWithDefault mempty o toGive | o <- S.toList (direct result) ] <> own (S.map used (direct result))
 
     -- It could have been given anything that it was given.
-    opened = S.unions (S.map (\t -> Held (Just (used t)) caller mempty) (direct result)
-                       : [ kept p (holds x) | (p, x) <- given' ] <> M.elems (returned toShow))
+    opened = both <> enclosed both
+        where
+        both = S.unions (S.map (\t -> held (Just (used t)) caller) (direct result)
+                       : [ kept p (holds x) | (p, x) <- given' ] <> M.elems (returned toShow) <> M.elems toGive)
              <> (if unknown && not sealed then holds self else mempty)
+
+-- | The types that a function's type is about, other than itself, with those of
+-- the functions that it's given.
+mentioned :: Signatures -> Ty -> Set Ty
+mentioned sigs t = everything (partsOf sigs t) <> case arrowOf t of
+    Just (ps, r) -> foldMap (mentioned sigs) (r : ps)
+    Nothing      -> mempty
 
 -- | Whether a class has a method that can make something of its type.
 makes :: Signatures -> Name -> Bool
@@ -896,17 +1050,30 @@ makes sigs c = case M.lookup c (sgClasses sigs) of
     Nothing            -> True
     Just (supers, v, ms) -> any (\t -> TyVar v `S.member` everything (partsOf sigs (maybe t snd (arrowOf (plain t))))) ms || any (makes sigs) supers
 
--- | Whether a class has a method that can get something of another type from
--- its own, as a comparison can't.
+-- | Whether a class has a method that could get something of another type from
+-- its own, or put it there, as a comparison can't. Something of a type that's
+-- only a variable is no use to it, but something of any other could be held by a
+-- function in what's of the class's. If that's an f of something, it's known by
+-- its type that it could have a function: see 'partsOf'.
 converts :: Signatures -> Name -> Bool
 converts sigs c = case M.lookup c (sgClasses sigs) of
     Nothing              -> True
     Just (supers, v, ms) -> any (method v . plain) ms || any (converts sigs) supers
     where
-    method v t = case arrowOf t of
-        Just (ps, r) | any (elem v . typeVarsInOrder) ps ->
-            let parts = partsOf sigs r in opaque parts || not (S.null (S.delete (TyVar v) (direct parts)))
-        _ -> False
+    method v t = or [ w == TyVar v || vars o `S.isSubsetOf` vars w | w <- own, o <- others ]
+        where
+        (own, others) = partition ((== Just v) . headVar) (filter (`notElem` [ x | x@(TyVar u) <- types, u /= v ]) types)
+        types         = S.toList (S.map withoutMarks (maybe mempty (\(ps, r) -> foldMap (mentioned sigs) (r : ps)) (arrowOf t)
+                                                      <> maybe (mentioned sigs t) (const mempty) (arrowOf t)))
+
+    vars = S.fromList . typeVarsInOrder
+
+    headVar = \case
+        TyVar v    -> Just v
+        TyApp f _  -> headVar f
+        TyMark _ t -> headVar t
+        TyNoSlot t -> headVar t
+        _          -> Nothing
 
 -- * Promises
 
@@ -918,20 +1085,14 @@ promise sigs definition pos expected v = case expected of
     _ | Just Uncalled <- calls v -> pure ()
     Just t | Just (ps, r) <- arrowOf t -> do
         when (sealedType t) checkSealed
-        when (hasMarks t) $ forM_ (zip [0 ..] ps) $ \(k, p) -> checkParam k p r
-        forM_ (zip ps (maybe [] fst (arrowOf =<< actualType))) $ \(p, q) ->
-            when (isJust (arrowOf q) && hasMarks q && not (hasMarks p)) $
-                complain pos "this function relies on being given one that only views its argument, which isn't known here"
+        case calls v of
+            Just (Known params _ res) -> do
+                when (hasMarks t) $ forM_ (zip ps params) $ \(p, x) -> checkParam p x res
+                promise sigs False pos (Just r) res
+            _ -> mapM_ (complain pos) (listToMaybe (unfit sigs t (fromMaybe (withoutMarks t) (signature =<< calls v))))
     _ -> pure ()
     where
     ofType h = maybe "" (\o -> " of type " <> renderType o) (heldType h)
-
-    sealedType = \case
-        TyMark Sealed _ -> True
-        TyMark _ t      -> sealedType t
-        _               -> False
-
-    actualType = signature =<< calls v
 
     checkSealed = case calls v of
         Just (Known params c r) ->
@@ -947,52 +1108,45 @@ promise sigs definition pos expected v = case expected of
         _ | S.null (holds v) -> pure ()
           | otherwise -> complain pos "this function has to be sealed: what it gives can only come from what it's given, but that isn't known here"
 
-    checkParam k p r = case calls v of
-        Just (Known params _ res) | (x, root) : _ <- drop k params ->
-            let own    = S.fromList (map snd params)
-                broken = [ h | h <- S.toList (holds res), heldRoot h == root, isKept p (heldType h)
-                             , not (definition && not (S.disjoint own (heldVia h))) ]
-            in case broken of
-                []    -> pure ()
-                h : _ -> complain pos [iii|
-                             this function can only view #{named x}, but what it gives may keep
-                             something#{ofType h} from there
-                         |]
-        Just (Known _ _ _) -> pure ()
-        _                  -> maybe unknown typed actualType
+    checkParam p (x, root) res = case broken of
+        []    -> pure ()
+        h : _ -> complain pos [iii|
+                     this function can only view #{named x}, but what it gives may keep
+                     something#{ofType h} from there
+                 |]
         where
-        isKept q ty = case q of
-            TyMark ViewAll _ -> True
-            TyMark View _    -> maybe True (`S.member` fromMaybe mempty (viewed q)) ty
-            _                -> maybe False (`S.member` fromMaybe mempty (viewed q)) ty
+        broken = [ h | h <- S.toList (holds res), heldRoot h == root, isKept (heldAs h), not (definition && viaOwn h) ]
+        viaOwn h = not (S.disjoint (S.fromList (maybe [] knownRoots (calls v))) (heldVia h))
+        isKept ty = case unkept sigs p of
+            Nothing -> True
+            Just ts -> not (S.null ts) && maybe True (`S.member` ts) ty
 
-        viewed = unkept sigs
+    knownRoots = \case
+        Known params _ _ -> map snd params
+        _                -> []
 
-        typed d = case arrowOf d of
-            Just (ps', _) | q : _ <- drop k ps' ->
-                if implied p q then pure () else unknown
-            _ -> unknown
+    named x | any (`elem` ("$" :: String)) (renderName x) = "its argument"
+            | otherwise                                    = renderName x
 
-        -- A promise that's stronger will do.
-        implied q actual = case (q, actual) of
-            (TyMark ViewAll _, TyMark ViewAll _) -> True
-            (TyMark View _, TyMark ViewAll _)    -> True
-            (TyMark _ a, TyMark _ b)             -> a == b || withoutMarks a == withoutMarks b && not (hasArguments a)
-            (TyMark _ a, b)                      -> not (hasMarks a) && nothingIn b
-            (a, b)                               -> a == b || not (hasMarks a || hasMarks b)
+sealedType :: Ty -> Bool
+sealedType = \case
+    TyMark Sealed _ -> True
+    TyMark _ t      -> sealedType t
+    _               -> False
 
-        hasArguments = \case
-            TyApp _ _ -> True
-            TyVar _   -> True
-            _         -> False
-
-        nothingIn t = withoutMarks t `elem` [typeInt, typeWord, typeBool, typeUnit]
-
-        unknown
-            | not (hasMarks p) || nothingIn (withoutMarks p) || nothingIn (withoutMarks r) = pure ()
-            | otherwise = complain pos [iii|
-                  this function can only view its argument #{k + 1 :: Int}, but that isn't known here: its type would have to say so
-              |]
-
-        named x | any (`elem` ("$" :: String)) (renderName x) = "its argument"
-                | otherwise                                    = renderName x
+-- | Why a function of one type can't be used as another, which differs only in
+-- its marks. It has to view what it's needed to view, and can only need of the
+-- functions that it's given what they're said to do.
+unfit :: Signatures -> Ty -> Ty -> [String]
+unfit sigs needed actual = case (arrowOf needed, arrowOf actual) of
+    (Just (ps, r), Just (qs, r')) ->
+        [ [iii|
+              this function can only view its argument #{k}, but that isn't known here: its type would have to say so
+          |] | (k, p, q) <- zip3 [1 :: Int ..] ps qs, not (nothingIn p || nothingIn r || keepsAs sigs p q) ]
+        <> [ "this function relies on being given one that only views its argument, which isn't known here"
+           | (p, q) <- zip ps qs, not (null (unfit sigs q p)) || sealedType q && isJust (arrowOf q) && not (sealedType p) ]
+        <> [ "this function has to give one that's sealed, which isn't known here" | sealedType r, not (sealedType r') ]
+        <> unfit sigs r r'
+    _ -> []
+    where
+    nothingIn t = withoutMarks t `elem` [typeInt, typeWord, typeBool, typeUnit]

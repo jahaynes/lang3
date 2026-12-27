@@ -5,10 +5,10 @@ import Core.FreeVars      (freeVars)
 import Core.Module        (Fun (..), InstanceDefn (..), Module (..), declaredInstance, instanceHead)
 import Core.Position      (Located (..), Pos)
 import TypeSystem.Classes (renderPred)
-import TypeSystem.Common  (Subst (..), substituteType)
+import TypeSystem.Common  (Subst (..), substituteType, typeVarsInOrder)
 import TypeSystem.Holds   (Holds, holdsOf, isLinear)
-import TypeSystem.Reach   (InstanceOf (..), Node (..), Parts (opaque), Reached (..), Scheme (..), Signatures (..), arrowOf, at,
-                           firstPos, matching, methodOf, new, partsOf, plain, typeAt)
+import TypeSystem.Reach   (InstanceOf (..), Node (..), Parts (direct, opaque), Reached (..), Scheme (..), Signatures (..), arrowOf, at,
+                           firstPos, keptBy, matching, methodOf, new, partsOf, plain, typeAt)
 import TypeSystem.Types
 
 import           Control.Monad                    (forM_, unless, when, zipWithM)
@@ -53,6 +53,9 @@ data Local =
           , reaches :: !(Set Int)
             -- ^ the linear values that it could still view, if it's a function,
             -- or has one, or is part of one
+          , within  :: !(Set Int)
+            -- ^ those of them that what's in it could view, whatever it's part of:
+            -- all of them, but for what it's part of
           , depth   :: !Int
           }
 
@@ -62,6 +65,9 @@ data Env =
         , sigs   :: !Signatures
         , once   :: !(Set Name)
         , holds  :: !(Holds Name)
+        , trying :: !Bool
+          -- ^ whether this is to see if it can be used with something linear. Then
+          -- what it gives can view that still, as whoever uses it knows from its type.
         }
 
 data Checking =
@@ -79,19 +85,34 @@ data Want = Keep | Look
 complain :: Maybe Pos -> String -> M ()
 complain pos why = modify' (\c -> c { errors = Located pos (fromString why) : errors c })
 
--- | Check a module. What's opened is then only nodes of linear types.
-checkLinear :: Signatures -> Module a Name -> Reached -> Either (Located Name) Reached
-checkLinear known typed reached
-    | S.null (sgLinear known), M.null (sgOnce known), all (S.null . marks) instances, not (any (\(Fun _ e) -> opens e) funs) = Right reached
+-- | Check a module. What's opened is then only nodes of linear types. The signatures
+-- are then also of what its functions can view.
+checkLinear :: Signatures -> Module a Name -> Reached -> Either (Located Name) (Reached, Signatures)
+checkLinear given typed reached
+    | S.null (sgLinear known), M.null (sgOnce known), all (S.null . marks) instances, not (any (\(Fun f e) -> opens e || not (S.null (views known f))) funs) = Right (reached, known)
     | e : _ <- concatMap superclasses instances ++ concatMap check funs = Left e
-    | otherwise = Right reached { reachedFunctions = [ Fun f (settle known kinds (M.findWithDefault mempty f (sgOnce known) <> M.findWithDefault mempty f headOnce) e) | Fun f e <- funs ] }
+    | otherwise = Right (reached { reachedFunctions = [ Fun f (settle known kinds (M.findWithDefault mempty f (sgOnce known) <> M.findWithDefault mempty f headOnce) e) | Fun f e <- funs ] }, known)
     where
+    known     = viewing given funs
     funs      = reachedFunctions reached
     instances = getInstances typed
 
     kinds = holdsIn known
 
-    check fun@(Fun f _) = errorsOf known kinds (M.findWithDefault mempty f headOnce) fun
+    check fun@(Fun f _) = errorsOf False known kinds (M.findWithDefault mempty f headOnce <> M.findWithDefault mempty f promised) fun
+
+    -- Whatever uses a method doesn't know which instance's it is, so they all have to
+    -- only view what the class says that they do.
+    promised = M.fromList [ (f, methodViews c t m f) | InstanceDefn _ c t ms <- instances, (m, f) <- ms ]
+
+    methodViews c t m f = fromMaybe mempty $ do
+        (m', (_, v, _)) <- methodOf (sgMethods known) c m
+        Scheme _ s      <- M.lookup m' (sgFunctions known)
+        Scheme _ has    <- M.lookup f (sgFunctions known)
+        let own      = [ x | x <- S.toList (views known m'), x /= v ]
+            apart    = substituteType (Subst (M.fromList [ (x, TyVar ("own$" <> x)) | x <- typeVarsInOrder s, x /= v ])) s
+            Subst su = matching (plain (substituteType (Subst (M.singleton v t)) apart)) (plain has)
+        pure (S.fromList [ x' | x <- own, Just (TyVar x') <- [M.lookup ("own$" <> x) su] ])
 
     -- An instance's methods have to use what's marked once in its head just once.
     headOnce = M.fromList [ (f, headVars c t (marks ins) m f) | ins@(InstanceDefn _ c t ms) <- instances, (m, f) <- ms ]
@@ -123,13 +144,13 @@ markedIn ins = \case
     TyVar v -> v `S.member` inOnce ins
     _       -> False
 
-errorsOf :: Signatures -> Holds Name -> Set Name -> Fun (Expr Node Name) Name -> [Located Name]
-errorsOf known kinds extra (Fun f e)
+errorsOf :: Bool -> Signatures -> Holds Name -> Set Name -> Fun (Expr Node Name) Name -> [Located Name]
+errorsOf try known kinds extra (Fun f e)
     | f == "Core.Allocator.leave" = []
     | otherwise = reverse (errors (execState check (Checking 0 mempty mempty [])))
     where
     t   = maybe (typeAt e) (\(Scheme _ s) -> plain s) (M.lookup f (sgFunctions known))
-    env = Env mempty 0 known (M.findWithDefault mempty f (sgOnce known) <> extra) kinds
+    env = Env mempty 0 known (M.findWithDefault mempty f (sgOnce known) <> extra) kinds try
 
     check = case e of
         Lam {} -> () <$ expr env Keep (Just t) e
@@ -160,9 +181,15 @@ involves env t = linear env t || case t of
     TyArr ps _ r -> any (involves env) (r : ps)
     _            -> False
 
--- | Whether a value of a type could have a function in it.
+-- | Whether a value of a type could have a function in it, as anything of a type
+-- variable's type could.
 functional :: Env -> Ty -> Bool
-functional env = opaque . partsOf (sigs env)
+functional env t = opaque parts || any isVar (S.toList (direct parts))
+    where
+    parts = partsOf (sigs env) t
+    isVar = \case
+        TyVar _ -> True
+        _       -> False
 
 viewed :: Ty -> Bool
 viewed = \case
@@ -224,8 +251,8 @@ expr env want expected e = do
             forgotten n
             tf <- expr env Keep Nothing (marked f)
             ts <- zipWithM (argument n partial) (map Just ps <> repeat Nothing) xs
-            still (nodePos n) (tf <> foldMap fst ts)
-            let kept = tf <> foldMap snd ts
+            still (nodePos n) (tf <> S.unions ts)
+            let kept = tf <> S.unions [ t | (t, True) <- zip (zipWith contents xs ts) (if partial then repeat True else keeping (marked f)) ]
             pure (if partial || functional env (nodeType n) then kept else mempty)
 
         Lam n vs b -> do
@@ -234,12 +261,12 @@ expr env want expected e = do
                               Just (ps', r') | length ps' == length vs -> (ps', Just r')
                               _ -> maybe ([], Nothing) (fmap Just) (arrowOf (plain (nodeType n)))
                 inner   = env { level = level env + 1 }
-            ls <- zipWithM (\v p -> (,) v <$> if linear env p then linearLocal inner (if viewed p then Viewed else Owned) p v mempty
+            ls <- zipWithM (\v p -> (,) v <$> if linear env p then linearLocal inner (if viewed p then Viewed else Owned) p v mempty mempty
                                                               else ordinary inner p mempty) vs ps
             result <- expr inner { locals = M.fromList ls <> locals env } Keep r b
             mapM_ (usedUp (nodePos n)) ls
             let own = S.fromList [ ident l | (_, l) <- ls ]
-            forM_ (take 1 [ v | (v, l) <- ls, holding l == Viewed, ident l `S.member` result ]) $ \v ->
+            forM_ (take 1 [ v | (v, l) <- ls, not (trying env), holding l == Viewed, ident l `S.member` result ]) $ \v ->
                 complain (nodePos n) [iii|#{renderName v} is only viewed here, but what this gives could still need it|]
             still (nodePos n) result
             pure ((captured (freeVars e)) S.\\ own)
@@ -262,7 +289,7 @@ expr env want expected e = do
             scoped [] env' = expr env' want expected body
             scoped ((n, v, x) : rest) env' = do
                 t <- expr env' Keep Nothing x
-                l <- if linear env (typeAt x) then linearLocal env' Owned (plain (typeAt x)) v t
+                l <- if linear env (typeAt x) then linearLocal env' Owned (plain (typeAt x)) v t t
                                               else ordinary env' (markedType env' x) t
                 result <- scoped rest env' { locals = M.insert v l (locals env') }
                 usedUp (nodePos n) (v, l)
@@ -278,8 +305,8 @@ expr env want expected e = do
                 fields'         = map (plain . substituteType (matching whole resultType)) fields
             unless (null xs) (forgotten n)
             ts <- zipWithM (argument n (length xs < length fields)) (map Just fields') xs
-            still (nodePos n) (foldMap fst ts)
-            pure (foldMap snd ts)
+            still (nodePos n) (S.unions ts)
+            pure (S.unions ts)
 
         Case n s alts -> do
             let opening = any (isOpen . fst) alts
@@ -290,7 +317,7 @@ expr env want expected e = do
             start <- get
             ways  <- mapM (\(p, b) -> do
                          modify' (\c -> c { gone = gone start })
-                         ls <- bindings (nodePos n) (if opening then Owned else Viewed) t ts p env
+                         ls <- bindings (nodePos n) (if opening then Owned else Viewed) t ts (maybe ts within (localOf s)) p env
                          r  <- expr env { locals = M.fromList ls <> locals env } want expected b
                          mapM_ (usedUp (nodePos n)) ls
                          used <- gets gone
@@ -340,14 +367,31 @@ expr env want expected e = do
     captured vs = S.unions [ if holding l == Ordinary then reaches l else S.insert (ident l) (reaches l)
                            | l <- M.elems (M.restrictKeys (locals env) vs) ]
 
-    -- What the argument views, and what a result could still view because of it.
+    -- What the argument views.
     argument n partial p x = do
         let isLin = linear env (typeAt x)
             looks = maybe False viewed p
         when (partial && isLin && not looks && not (shareable (locals env) x)) $
             complain (nodePos n) "a function can't hold something linear, as it could be called more than once: give it all its arguments"
-        t <- expr env (if isLin && looks then Look else Keep) p x
-        pure (t, if looks && not partial then mempty else t)
+        expr env (if isLin && looks then Look else Keep) p x
+
+    -- What anything kept of an argument could view. What's in something linear is
+    -- still there without it, unless that's linear too.
+    contents x t = case localOf x of
+        Just l | holding l /= Ordinary, not (any (involves env) (maybe [] snd (splitTyCon (withoutMarks (localTy l))))) -> within l
+        _ -> t
+
+    localOf = \case
+        Term (Var _ v) -> M.lookup v (locals env)
+        App _ x []     -> localOf x
+        _              -> Nothing
+
+    -- Which arguments a call's result could still need something from.
+    keeping f = keptBy (sigs env) known (case f of { Term (Var n _) -> nodeType n; _ -> typeAt f }) (markedType env f)
+        where
+        known = case f of
+            Term (Var _ v) | v `M.notMember` locals env -> M.lookup v (sgFunctions (sigs env))
+            _                                           -> Nothing
 
     -- A function has to view, or use up, the linear things that it's going to
     -- be given to.
@@ -371,13 +415,18 @@ expr env want expected e = do
         Just (Scheme ctx d) -> do
             let Subst m = matching d (nodeType n)
                 method  = (\(_, x, _) -> x) <$> M.lookup v (sgMethods (sigs env))
-                allowed = M.findWithDefault mempty v (sgOnce (sigs env))
+                allowed = M.findWithDefault mempty v (sgOnce (sigs env)) <> views (sigs env) v
             forM_ (M.toList m) $ \(x, t) -> do
-                when (linear env t && x `S.notMember` allowed && Just x /= method && not (onlyViewed x (plain d))) $
-                    complain (nodePos n) [iii|
-                        #{renderName v} is used here with something linear, #{renderType (plain t)}, but its type doesn't say that it's used just once:
-                        that's a type variable marked once
-                    |]
+                when (linear env t && x `S.notMember` allowed && Just x /= method) $
+                    complain (nodePos n) $ if onlyViewed x (plain d)
+                        then [iii|
+                            #{renderName v} can't be used with something linear, #{renderType (plain t)}: its type says that it only views it,
+                            but it gives it to something that could use it up
+                        |]
+                        else [iii|
+                            #{renderName v} is used here with something linear, #{renderType (plain t)}, but its type doesn't say that it's used just once:
+                            that's a type variable marked once
+                        |]
                 forM_ (take 1 [ r | Pred c (TyVar x') <- ctx, x' == x, r <- refusing c t ]) $ \(c, t') ->
                     complain (nodePos n) [iii|
                         the instance of #{renderName c} for #{renderType (plain t')} can't be used with something linear in it,
@@ -392,6 +441,36 @@ expr env want expected e = do
                 concat [ refusing c' a | Pred c' (TyVar x) <- inContext ins, (TyVar x', a) <- zip (inHead ins) args, x == x' ]
             _ -> [(c, t)]
         _ -> []
+
+-- | The type variables of a function's that it only views, and so can stand for
+-- something linear without being marked once.
+views :: Signatures -> Name -> Set Name
+views known f = M.findWithDefault mempty f (sgViewed known)
+
+-- | Its type isn't enough to say so, as what it calls could use up what it's only
+-- meant to view:
+--
+--     f : view List a -> ()
+--     f xs = eat xs
+--
+-- That's fine for a List Int, so f is, but isn't for use with a List of something
+-- linear. They're those that it can be checked with as if they were linear. One that
+-- calls itself can if it can when it's assumed to.
+viewing :: Signatures -> [Fun (Expr Node Name) Name] -> Signatures
+viewing known funs = go known { sgViewed = sgViewed known <> M.map said (sgFunctions known) }
+    where
+    said (Scheme _ d) = let t = plain d in S.fromList [ x | x <- typeVarsInOrder t, onlyViewed x t ]
+    kinds = holdsIn known
+
+    go now | sgViewed next == sgViewed now = now
+           | otherwise                     = go next
+        where
+        next = now { sgViewed = M.fromList [ (f, can fun (views now f)) | fun@(Fun f _) <- funs ] <> sgViewed now }
+
+        can fun vs | fits fun vs = vs
+                   | otherwise   = foldl (\ok v -> if fits fun (S.insert v ok) then S.insert v ok else ok) mempty vs
+
+        fits fun vs = S.null vs || null (errorsOf True now kinds vs fun)
 
 onlyViewed :: Name -> Ty -> Bool
 onlyViewed x = \case
@@ -417,18 +496,18 @@ stops = \case
 
 -- * Locals
 
-newLocal :: Env -> Holding -> Ty -> Set Int -> M Local
-newLocal env h t reach = do
+newLocal :: Env -> Holding -> Ty -> Set Int -> Set Int -> M Local
+newLocal env h t reach inside = do
     k <- gets next
     modify' (\c -> c { next = k + 1 })
-    pure (Local k h t reach (level env))
+    pure (Local k h t reach inside (level env))
 
 ordinary :: Env -> Ty -> Set Int -> M Local
-ordinary env = newLocal env Ordinary
+ordinary env t reach = newLocal env Ordinary t reach reach
 
-linearLocal :: Env -> Holding -> Ty -> Name -> Set Int -> M Local
-linearLocal env h t v reach = do
-    l <- newLocal env h t reach
+linearLocal :: Env -> Holding -> Ty -> Name -> Set Int -> Set Int -> M Local
+linearLocal env h t v reach inside = do
+    l <- newLocal env h t reach inside
     modify' (\c -> c { called = M.insert (ident l) v (called c) })
     pure l
 
@@ -440,13 +519,14 @@ usedUp pos (_, l) = when (holding l == Owned) $ do
         complain pos [iii|#{v} is linear, but it's never used up: leave it, to keep it until its allocator is freed|]
         modify' (\c -> c { gone = S.insert (ident l) (gone c) })
 
--- | A pattern's variables, matched on something that could view these.
-bindings :: Maybe Pos -> Holding -> Ty -> Set Int -> Pattern Name -> Env -> M [(Name, Local)]
-bindings pos how t0 from p0 env = go t0 p0
+-- | A pattern's variables, matched on something that could view these, and what's in
+-- it these.
+bindings :: Maybe Pos -> Holding -> Ty -> Set Int -> Set Int -> Pattern Name -> Env -> M [(Name, Local)]
+bindings pos how t0 from inside p0 env = go t0 p0
     where
     go t = \case
-        PVar v | linear env t -> (\l -> [(v, l)]) <$> linearLocal env how t v from
-               | otherwise    -> (\l -> [(v, l)]) <$> ordinary env t (if functional env t then from else mempty)
+        PVar v | linear env t -> (\l -> [(v, l)]) <$> linearLocal env how t v from inside
+               | otherwise    -> (\l -> [(v, l)]) <$> ordinary env t (if functional env t then inside else mempty)
         PWild  | linear env t, how == Owned ->
                    [] <$ complain pos "this opens something linear, and _ would forget it, or a part of it: name it, to use it up"
         PDataCon c ps -> fields t c ps

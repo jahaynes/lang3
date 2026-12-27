@@ -266,6 +266,61 @@ tests = testGroup "Reach"
             refused "isn't an allocator"
                 "f : (Int, List Int) -> List Int\nf n xs = L.reverse @n xs\nmain = 0"
         ]
+
+    , testGroup "what's got to in a roundabout way"
+
+        [ testCase "a long way round a loop" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nf : Int -> Bytes\nf n =\n    @tmp\n    let go k a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 = if k == 0 then a0 else go (k - 1) a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a0\n    go 39 \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" \"x\" (bang @tmp \"hello\") \"x\"\nmain = 0"
+
+        , testCase "what's come through many functions" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nch : (a0, a0 -> a1, a1 -> a2, a2 -> a3, a3 -> a4, a4 -> a5, a5 -> a6, a6 -> a7, a7 -> a8, a8 -> a9, a9 -> a10, a10 -> a11, a11 -> a12, a12 -> a13, a13 -> a14, a14 -> a15, a15 -> a16, a16 -> a17, a17 -> a18, a18 -> a19, a19 -> a20, a20 -> a21, a21 -> a22, a22 -> a23, a23 -> a24, a24 -> a25, a25 -> a26, a26 -> a27, a27 -> a28, a28 -> a29, a29 -> a30, a30 -> a31, a31 -> a32, a32 -> a33, a33 -> a34, a34 -> a35, a35 -> a36, a36 -> a37, a37 -> a38, a38 -> a39, a39 -> a40) -> a40\nch x f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29 f30 f31 f32 f33 f34 f35 f36 f37 f38 f39 f40 = f40 (f39 (f38 (f37 (f36 (f35 (f34 (f33 (f32 (f31 (f30 (f29 (f28 (f27 (f26 (f25 (f24 (f23 (f22 (f21 (f20 (f19 (f18 (f17 (f16 (f15 (f14 (f13 (f12 (f11 (f10 (f9 (f8 (f7 (f6 (f5 (f4 (f3 (f2 (f1 (x))))))))))))))))))))))))))))))))))))))))\nf : Int -> Bytes\nf n =\n    @tmp\n    ch (bang @tmp \"hello\") (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x)\nmain = 0"
+
+        , testCase "what a pattern's function views" $
+            refused "can only view x"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nSrc a = Src (((List Bytes, view a) -> List Bytes) -> List Bytes)\none : Src Bytes\none = Src (\\step.\n    @tmp\n    step Nil (bang @tmp \"hello\"))\nbad : Src Bytes -> List Bytes\nbad s = view s of\n    Src go -> go (\\acc x. Cons x acc)\nmain () = L.length (bad one)"
+
+        , testCase "a function that keeps what's in what it's to view" $
+            refused "can only view its argument 2"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nkeep : (List Bytes, view List Bytes) -> List Bytes\nkeep acc xs = L.foldl (\\a x. Cons x a) acc xs\nmain () =\n    let s = S.begin (Cons \"a\" (Cons \"b\" Nil)) |> S.map (\\x. Cons (bang x) Nil)\n    L.length (S.fold keep Nil s)"
+
+        , testCase "what a class makes of something else" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nclass K a\n    k : Bytes -> a\ninstance K Bytes\n    k x = x\ng : K a => a -> a\ng x =\n    @tmp\n    k (bang @tmp \"hello\")\nmain = 0"
+
+        , testCase "nor of a class of type constructors" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nF a = F Bytes a\nclass G f\n    seen : f Int -> Bytes\ninstance G F\n    seen x = view x of\n        F s _ -> s\nh : G f => (() -> f Int) -> Bytes\nh mk =\n    @tmp\n    seen (mk @tmp ())\nmain = 0"
+
+        , testCase "two types that turn out to be one" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nT a = T a Bytes\nfstT : view T a -> a\nfstT t = view t of\n    T x _ -> x\nf : ((view T Bytes) -> Bytes, Int) -> Bytes\nf g n =\n    @tmp\n    g (T (bang @tmp \"hello\") \"a\")\nmain = 0"
+
+        , testCase "a promise that a callback needs" $
+            refused "relies on being given one that only views"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nBox a = Box a\nunBox : view Box a -> a\nunBox b = view b of\n    Box x -> x\nneed : ((() -> a), (view a -> b), (b -> Int)) -> Int\nneed mk cb k =\n    let r =\n            @tmp\n            cb (mk @tmp ())\n    k r\nexp : ((() -> Box Bytes, (view Box Bytes -> Bytes), Bytes -> Int) -> Int) -> Int\nexp h = h (\\u. Box (bang \"hello\")) unBox (\\s. if s == \"hello!\" then 1 else 0)\nmain () = exp need"
+
+        , testCase "what a function in data gives back" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nFn a b = Fn (a -> b)\napp : (Fn a b, a) -> b\napp f x = view f of\n    Fn g -> g x\nf : Int -> Bytes\nf n =\n    @tmp\n    app (Fn (\\x. x)) (bang @tmp \"hello\")\nmain = 0"
+
+        , testCase "a function that only has an arena" $
+            refused "may still need what's in @b"
+                "app : (() -> a) -> a\napp g = g ()\nf : Int -> Int\nf n =\n    @a\n    let g =\n            @b\n            app @b (\\u. \\k. k + L.length (L.reverse @a (Cons k Nil)))\n    g n\nmain = 0"
+
+        , testCase "what a function that isn't known makes into another type" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nf : (a -> b, () -> a) -> b\nf g mk =\n    @tmp\n    let h = \\x. g x\n    h (mk @tmp ())\nmain = 0"
+
+        , testCase "nor one that's in a class" $
+            refused "can only view s"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nclass K a\n    mix : (a, Bytes) -> a\ninstance K Bytes\n    mix x y = y\ng : K a => (a, view Bytes) -> a\ng z s = mix z s\nf : Int -> Bytes\nf n =\n    @tmp\n    g \"a\" (bang @tmp \"hello\")\nmain = 0"
+
+        , testCase "part of what's of a type variable's type, which could have itself in it" $
+            refused "may still need what's in @tmp"
+                "Shape a = Shape Int\nD = D (Shape D)\nf : (a -> Shape a, () -> a) -> Shape a\nf g mk =\n    @tmp\n    g (mk @tmp ())\nshape : D -> Shape D\nshape d = view d of\n    D s -> s\nnum : Shape D -> Int\nnum s = view s of\n    Shape b -> b\nmake : () -> D\nmake () = D (Shape 5)\nmain = 0"
+        ]
     ]
 
 check :: ByteString -> IO (Either ByteString ())
