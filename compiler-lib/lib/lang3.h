@@ -27,6 +27,29 @@ typedef struct {
 
 extern char *l3_hp, *l3_heap_end;
 
+/* What each allocator has: address space, which only takes memory once it's
+   used. */
+enum { L3_REGION = 1024 * 1024 * 1024 };
+
+/* A region starts at a multiple of its size, so an address says which one it's
+   in. A heap's starts with this. */
+enum { L3_FREED = 32 };
+
+typedef struct l3_arena {
+    char            *freed[L3_FREED + 1]; /* the freed objects of each size, in words */
+    char            *hp, *end;            /* out of date while it's in use */
+    struct l3_arena *next;
+    /* Only counted in a debug build, for bytesThrough and bytesPeak. The compiler
+       knows where these are. */
+    int64_t          reused, given_back;  /* bytes, ever */
+    int64_t          peak;                /* the most held at any free, with this header */
+} l3_arena;
+
+extern l3_arena *l3_arena_in_use;
+
+char     *l3_region(void);
+l3_arena *l3_new_arena(void);
+
 /* Stop the program. */
 _Noreturn void l3_fail(const l3_bytes *message);
 _Noreturn void l3_out_of_memory(void);

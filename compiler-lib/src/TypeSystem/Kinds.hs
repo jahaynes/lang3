@@ -237,6 +237,7 @@ check cons context whole expected = go [] whole
             unify' KEff expected $ \su -> [iii|
                 the effect #{renderType (TyEff e)} is used as a type of kind #{render su expected} in #{context}
             |]
+        TyMark _ t -> go args t
         TyNoSlot t -> do
             k <- fresh
             unify' (KFun KEff k) expected $ \su -> [iii|#{renderType t} is used as a type of kind #{render su expected} in #{context}|]

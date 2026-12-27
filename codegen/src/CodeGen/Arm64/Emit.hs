@@ -4,6 +4,7 @@ module CodeGen.Arm64.Emit ( emitAssembly
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
 import CodeGen.Arm64.Target                   (regName, scratch, scratch')
 import CodeGen.Assembly                       (argArea, hostArgArea, ins, mangle, stringData, trapMessages)
+import CodeGen.Mode                            (Mode (..))
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
 import Core.Expression                        (Op (..))
@@ -19,14 +20,19 @@ import           Data.Maybe              (fromMaybe)
 import           Data.String.Interpolate (i)
 import           Data.Word               (Word64)
 
-newtype Ctx =
-    Ctx { trapIndex :: M.Map ByteString Int
+data Ctx =
+    Ctx { trapIndex :: !(M.Map ByteString Int)
+        , frees     :: !Bool
+          -- ^ whether the program frees any objects, for others to be put there
+        , counts    :: !Bool
+          -- ^ whether to count what an arena gives out and gets back, and to
+          -- write over an object that's freed
         }
 
 -- | For Darwin's assembler. The runtime is in runtime.c. C's names start with
 -- an underscore, so can't clash with a program's.
-emitAssembly :: Program Reg -> Either ByteString BL.ByteString
-emitAssembly prog = do
+emitAssembly :: Mode -> Program Reg -> Either ByteString BL.ByteString
+emitAssembly mode prog = do
     funs <- traverse (function ctx) (M.elems (programFunctions prog))
     pure . toLazyByteString $ mconcat
         [ ".build_version macos, 11, 0\n"
@@ -46,6 +52,8 @@ emitAssembly prog = do
     where
     traps = trapMessages prog
     ctx   = Ctx (M.fromList (zip traps [0 ..]))
+                (or [ True | f <- M.elems (programFunctions prog), b <- funBlocks f, Free{} <- blockBody b ])
+                (mode == Debug)
 
 function :: Ctx -> Function Reg Label -> Either ByteString Builder
 function ctx f@(Function lbl bs slots) = do
@@ -66,11 +74,11 @@ function ctx f@(Function lbl bs slots) = do
 
 blockCode :: Ctx -> Int -> Block Reg Label -> Either ByteString Builder
 blockCode ctx out (Block _ body exit) = do
-    body' <- traverse (instr out) body
+    body' <- traverse (instr ctx out) body
     pure (mconcat body' <> terminator ctx exit)
 
-instr :: Int -> Instr Reg Label -> Either ByteString Builder
-instr out = \case
+instr :: Ctx -> Int -> Instr Reg Label -> Either ByteString Builder
+instr ctx out = \case
     Mov d n              -> pure (loadInt d n)
     Move d s             -> pure (op2 "mov" (reg d) (reg s))
     Bin d s op a b _     -> binOp s op d a b
@@ -81,6 +89,30 @@ instr out = \case
     LoadStatic d ix      -> pure (loadAddr d [i|static_#{ix}|])
     LoadFunAddr d l      -> pure (loadAddr d (sym l))
     Call f _ _           -> pure (call f)
+    -- An arena starts with its freed objects, a list for each size, and at a
+    -- multiple of its own size: see Core.c.
+    Free s n | n > largestFreed -> pure mempty
+             | otherwise        -> pure $ mconcat
+        [ op3 "and" (reg scratch) (reg s) "#0xffffffffc0000000"
+        , if counts ctx then countFree s n else mempty
+        , memory "ldr" scratch' (reg scratch) n
+        , memory "str" scratch' (reg s) 0
+        , memory "str" s (reg scratch) n
+        , if counts ctx then loadInt scratch' (fromIntegral (0xA5A5A5A5A5A5A5A5 :: Word64)) <> foldMap (memory "str" scratch' (reg s)) [1 .. n - 1] else mempty
+        ]
+    Alloc d n | frees ctx, n > 1, n <= largestFreed -> (\new -> mconcat
+        [ op2 "adrp" (reg scratch) "_l3_arena_in_use@PAGE"
+        , op2 "ldr" (reg scratch) [i|[#{reg scratch}, _l3_arena_in_use@PAGEOFF]|]
+        , memory "ldr" d (reg scratch) n
+        , op2 "cbz" (reg d) "2f"
+        , memory "ldr" scratch' (reg d) 0
+        , memory "str" scratch' (reg scratch) n
+        , if counts ctx then countIn reused scratch' n else mempty
+        , ins "b 3f"
+        , "2:\n"
+        , new
+        , "3:\n"
+        ]) <$> instr ctx { frees = False } out (Alloc d n)
     Alloc d n            -> pure $ mconcat
         [ op2 "adrp" (reg scratch) "_l3_hp@PAGE"
         , op2 "ldr" (reg d) [i|[#{reg scratch}, _l3_hp@PAGEOFF]|]
@@ -102,6 +134,56 @@ instr out = \case
     ArgIn d k            -> pure (loadAddr scratch "args" <> memory "ldr" d (reg scratch) k)
     Spill k s            -> pure (memory "str" s "sp" (out + k))
     Reload d k           -> pure (memory "ldr" d "sp" (out + k))
+
+-- | Add an object's size to one of the counts of the arena that's in scratch.
+countIn :: Int -> Reg -> Int -> Builder
+countIn field tmp n = mconcat
+    [ memory "ldr" tmp (reg scratch) field
+    , op3 "add" (reg tmp) (reg tmp) [i|\##{8 * n}|]
+    , memory "str" tmp (reg scratch) field
+    ]
+
+-- | Before an object goes back to the arena that's in scratch, that has as much
+-- as it will until something else is made: see bytesPeak in Core.c. What it has
+-- given out for the first time ends at l3_hp, if it's in use.
+countFree :: Reg -> Int -> Builder
+countFree s n = mconcat
+    [ ins [i|stp #{reg held}, #{reg tmp}, [sp, \#-16]!|]
+    , memory "ldr" held (reg scratch) 33
+    , op2 "adrp" (reg scratch') "_l3_arena_in_use@PAGE"
+    , op2 "ldr" (reg scratch') [i|[#{reg scratch'}, _l3_arena_in_use@PAGEOFF]|]
+    , op2 "cmp" (reg scratch') (reg scratch)
+    , ins "b.ne 1f"
+    , op2 "adrp" (reg scratch') "_l3_hp@PAGE"
+    , op2 "ldr" (reg held) [i|[#{reg scratch'}, _l3_hp@PAGEOFF]|]
+    , "1:\n"
+    , op3 "sub" (reg held) (reg held) (reg scratch)
+    , memory "ldr" tmp (reg scratch) reused
+    , op3 "add" (reg held) (reg held) (reg tmp)
+    , memory "ldr" tmp (reg scratch) givenBack
+    , op3 "sub" (reg held) (reg held) (reg tmp)
+    , countIn givenBack tmp n
+    , memory "ldr" tmp (reg scratch) peak
+    , op2 "cmp" (reg held) (reg tmp)
+    , ins "b.ls 2f"
+    , memory "str" held (reg scratch) peak
+    , "2:\n"
+    , ins [i|ldp #{reg held}, #{reg tmp}, [sp], \#16|]
+    ]
+    where
+    (held, tmp) = case filter (/= s) [Reg 0, Reg 1, Reg 2] of
+        a : b : _ -> (a, b)
+        _         -> (Reg 0, Reg 1)
+
+-- | Where these are in lang3.h's l3_arena, in words.
+reused, givenBack, peak :: Int
+reused    = 36
+givenBack = 37
+peak      = 38
+
+-- | Core.c's FREED.
+largestFreed :: Int
+largestFreed = 32
 
 terminator :: Ctx -> Terminator Reg Label -> Builder
 terminator ctx = \case

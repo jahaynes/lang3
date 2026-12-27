@@ -6,9 +6,9 @@ module Rename ( Exports (..)
               , renameModule
               ) where
 
-import Core.Expression  (Expr (..), Term (..), builtinSymbols, hole, traverseScoped)
+import Core.Expression  (Expr (..), Term (..), builtinSymbols, hole, patternVars, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), Import (..), InstanceDefn (..), Module (..),
-                         ModuleName (..), TypeSig (..), declaredInstance, inPrelude, instanceFunName, instanceHead, preludeName,
+                         ModuleName (..), TypeSig (..), arenaAt, arenaNew, builtin, declaredInstance, inPrelude, instanceFunName, instanceHead, preludeName,
                          qualify, qualifyFunction, renderModuleName)
 import Core.Position    (Declared (..), Located (..), Pos (..), locate, locateDeclared, unlocated)
 import Core.Primitive   (primitives)
@@ -165,6 +165,7 @@ renameModule self imports exportList md = do
                       , getFunDefns  = map snd prims <> funs
                       , getPrimitives = []
                       , getClasses   = classes
+                      , getLinear    = map (qualify self) (getLinear md)
                       , getInstances = insts
                       , getPositions = M.mapKeys declared (getPositions md) })
 
@@ -362,16 +363,49 @@ renameType env = go
         TyApp f x    -> TyApp <$> go f <*> go x
         TyEff e      -> pure (TyEff e)
         TyNoSlot t   -> TyNoSlot <$> go t
+        TyMark m t   -> TyMark m <$> go t
 
 renamePred :: Env -> Pred ByteString -> Either (Located ByteString) (Pred ByteString)
 renamePred env (Pred c t) = Pred <$> resolve env Types c <*> renameType env t
 
 renameExpr :: Env -> Set ByteString -> Expr Pos ByteString -> Either (Located ByteString) (Expr Pos ByteString)
-renameExpr env = traverseScoped var (\pos -> locate (Just pos) . resolve env Constructors)
+renameExpr env bound e = checkArenas env bound e *> traverseScoped var (\pos -> locate (Just pos) . resolve env Constructors) bound e
     where
     var locals = \case
         Var pos v | v /= hole, v `S.notMember` locals -> Var pos <$> locate (Just pos) (resolve env Functions v)
         tm -> pure tm
+
+-- | What's after an @ is an arena. It's only a variable once it's parsed, so its
+-- errors would otherwise be about a function, or an Int, that nobody wrote.
+checkArenas :: Env -> Set ByteString -> Expr Pos ByteString -> Either (Located ByteString) ()
+checkArenas env = go S.empty
+    where
+    go arenas bound = \case
+
+        App _ (Term (Var _ f)) [Term (Var pos tmp), g] | f == builtin arenaAt -> do
+            locate (Just pos) (arena arenas bound tmp)
+            go arenas bound g
+
+        Let [(_, tmp, App _ (Term (Var _ f)) _)] body | f == builtin arenaNew ->
+            go (S.insert tmp arenas) (S.insert tmp bound) body
+
+        Term _         -> pure ()
+        App _ f xs     -> mapM_ (go arenas bound) (f : xs)
+        Lam _ vs b     -> under vs b
+        Let bs b       -> let vs = [ v | (_, v, _) <- bs ] in mapM_ (under vs) (b : [ x | (_, _, x) <- bs ])
+        DataCon _ _ xs -> mapM_ (go arenas bound) xs
+        Case _ s alts  -> go arenas bound s *> mapM_ (\(p, b) -> under (patternVars p) b) alts
+        BinOp _ _ a b  -> go arenas bound a *> go arenas bound b
+
+        where
+        under vs = go (arenas S.\\ S.fromList vs) (bound <> S.fromList vs)
+
+    arena arenas bound tmp
+        | tmp `S.member` arenas = pure ()
+        | tmp `S.member` bound  = other
+        | otherwise             = lookupBare env Functions tmp >>= maybe (failed [i|Not in scope: allocator @#{tmp}|]) (const other)
+        where
+        other = failed [i|#{tmp} isn't an allocator, so it can't go after @|]
 
 failed :: ByteString -> Either (Located ByteString) a
 failed = Left . unlocated

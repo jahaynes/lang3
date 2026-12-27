@@ -191,6 +191,7 @@ freeInType (TyArr ps _ r)  = foldMap freeInType ps `S.union` freeInType r
 freeInType (t1 `TyApp` t2) = freeInType t1 `S.union` freeInType t2
 freeInType TyEff{}         = S.empty
 freeInType (TyNoSlot t)      = freeInType t
+freeInType (TyMark _ t)      = freeInType t
 
 -- | While solving, an arrow's effect variable doesn't yet say anything.
 renderShape :: (Ord s, Show s) => Type s -> String

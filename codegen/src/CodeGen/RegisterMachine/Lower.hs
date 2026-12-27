@@ -49,6 +49,7 @@ instr t = \case
     A.LoadStatic d ix  -> [LoadStatic (v d) ix]
     A.LoadFunAddr d l  -> [LoadFunAddr (v d) l]
     A.Alloc d n        -> [Alloc (v d) n]
+    A.Free s n         -> [Free (v s) n]
     A.WriteHeap d o s  -> [WriteHeap (v d) o (v s)]
     A.ReadHeap d s o   -> [ReadHeap (v d) (v s) o]
     A.Host d f xs      ->

@@ -172,6 +172,8 @@ instruction statics shared facts = \case
 
     Alloc d n        -> let known = new d in (known { objects = S.insert d (objects known) }, Alloc d n)
 
+    Free s n         -> (facts, Free (use s) n)
+
     ReadHeap d s o   -> case at (value s) o of
         Just v  -> is d v
         Nothing -> let known = new d in (known { memory = M.insert (value s, o) (Reg d) (memory known) }, ReadHeap d (use s) o)
@@ -376,11 +378,14 @@ removeDead f = f { funBlocks = map sweep blocks }
     wanted = \case
         MovR d s | d == s                       -> False
         WriteHeap d _ _ | d `S.member` new      -> d `S.member` live
+        -- An object that's only made to be freed needn't be.
+        Free s _ | s `S.member` new             -> s `S.member` live
         x                                       -> hasEffect x || maybe True (`S.member` live) (defined x)
 
     hasEffect = \case
         Call{}              -> True
         Host{}              -> True
+        Free s _            -> s `S.notMember` new
         Bin _ sign op _ _   -> canFail sign op
         WriteHeap d _ _     -> d `S.notMember` new
         _                   -> False
@@ -402,6 +407,7 @@ withoutOverwritten = snd . foldr step (S.empty, [])
         ReadHeap d _ o -> (S.filter (\(d', o') -> o' /= o && d' /= d) replaced, x : rest)
         Call{}         -> (S.empty, x : rest)
         Host{}         -> (S.empty, x : rest)
+        Free{}         -> (S.empty, x : rest)
         _              -> (maybe id (\d -> S.filter ((/= d) . fst)) (defined x) replaced, x : rest)
 
 -- * Sinking
@@ -436,6 +442,9 @@ sink f
         _                                             -> uses x
     madeIn = M.fromList [ (d, blockLabel b) | b <- blocks, Alloc d _ <- blockBody b, d `S.member` new ]
 
+    -- Later, a different allocator could be in use: see 'Transform.Arenas'.
+    switches = or [ True | b <- blocks, Call _ (Direct (Fun "Core.Allocator.arenaEnter")) _ <- blockBody b ]
+
     moved = M.fromList [ (d, to) | b <- blocks, x <- blockBody b, Just d <- [defined x], d `S.notMember` shared, movable b x
                                  , Just to <- [destination (blockLabel b) d], isConstant x || avoidable to (blockLabel b) ]
 
@@ -447,7 +456,7 @@ sink f
         _             -> False
 
     movable b x = case x of
-        Alloc d _ -> d `S.member` new && and [ s `S.notMember` shared | WriteHeap d' _ s <- blockBody b, d' == d ]
+        Alloc d _ -> not switches && d `S.member` new && and [ s `S.notMember` shared | WriteHeap d' _ s <- blockBody b, d' == d ]
         _         -> isConstant x
 
     destination from d = do
@@ -510,6 +519,7 @@ defined = \case
     Call d _ _      -> Just d
     Alloc d _       -> Just d
     WriteHeap{}     -> Nothing
+    Free{}          -> Nothing
     ReadHeap d _ _  -> Just d
     Host d _ _      -> d
 
@@ -521,6 +531,7 @@ uses = \case
     Call _ f xs     -> calleeUses f <> xs
     WriteHeap d _ s -> [d, s]
     ReadHeap _ s _  -> [s]
+    Free s _        -> [s]
     Host _ _ xs     -> xs
     _               -> []
 

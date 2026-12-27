@@ -67,6 +67,7 @@ parseToken = keyword
           <|> positioned TThen     (string "then"     <* notFollowedBy isAlphaNum)
           <|> positioned TElse     (string "else"     <* notFollowedBy isAlphaNum)
           <|> positioned TCase     (string "case"     <* notFollowedBy isAlphaNum)
+          <|> positioned TView     (string "view"     <* notFollowedBy isAlphaNum)
           <|> positioned TOf       (string "of"       <* notFollowedBy isAlphaNum)
           <|> positioned TWild     (string "_"        <* notFollowedBy isAlphaNum)
 
@@ -89,6 +90,7 @@ parseToken = keyword
         "->" -> TArr
         "=>" -> TFatArr
         "-"  -> TMinus
+        "@"  -> TAt
         run  -> TSymbol run
 
     litWord :: Parser LexState Token
@@ -159,7 +161,7 @@ disambiguateNegation tokens = V.zipWith minus (V.cons TAmbiguous tokens) tokens
     beforeExpression = \case
         TSymbol _     -> True
         TQualSymbol _ -> True
-        t             -> t `elem` [TMinus, TEq, TArr, TDot, TLParen, TComma, TIn, TIf, TThen, TElse, TCase, TOf]
+        t             -> t `elem` [TMinus, TEq, TArr, TDot, TLParen, TComma, TIn, TIf, TThen, TElse, TCase, TView, TOf]
 
 pDropWhile :: (Char -> Bool) -> Parser LexState ()
 pDropWhile p = Parser $ \ls -> f ls (ls_pos ls)

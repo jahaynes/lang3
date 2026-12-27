@@ -4,6 +4,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , DCon (..)
                         , Effect (..)
                         , MType (..)
+                        , Mark (..)
                         , Polytype (..)
                         , Pred (..)
                         , Type (..)
@@ -15,6 +16,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , layoutType
                         , layoutTypeAt
                         , mapEffects
+                        , withoutMarks
                         , renderEffect
                         , renderName
                         , renderType
@@ -55,7 +57,30 @@ data Type s = TyVar s
               -- ^ A type that has no slot for an effect, where one that has is
               -- needed: the f of f{e} a, at List a. Given an effect, which can
               -- only be {}, it's just the type (see 'tyApp').
+            | TyMark !Mark !(Type s)
+              -- ^ What a signature promises about memory. Only 'TypeSystem.Reach'
+              -- and 'TypeSystem.Linear' see these: see 'withoutMarks'.
                 deriving (Eq, Ord)
+
+data Mark
+    = View
+      -- ^ a parameter that the result doesn't keep, except for the values of
+      -- its type variables: view List a is about the list's own cells
+    | ViewAll
+      -- ^ one that the result keeps nothing of: view a
+    | Sealed
+      -- ^ a data type's function, whose result has nothing that it holds
+    | Once
+      -- ^ on a type variable: what's of its type is used just once, so it can be linear
+        deriving (Eq, Ord, Show)
+
+withoutMarks :: Type s -> Type s
+withoutMarks = \case
+    TyArr ps e r -> TyArr (map withoutMarks ps) e (withoutMarks r)
+    TyApp f x    -> TyApp (withoutMarks f) (withoutMarks x)
+    TyNoSlot t   -> TyNoSlot (withoutMarks t)
+    TyMark _ t   -> withoutMarks t
+    t            -> t
 
 -- | What a call may do: named effects, and effect variables. A pure call
 -- has none. Type and effect variables share one namespace.
@@ -83,6 +108,7 @@ mapEffects f = go
         TyApp g x    -> TyApp (go g) (go x)
         TyEff e      -> TyEff (f e)
         TyNoSlot t   -> TyNoSlot (go t)
+        TyMark m t   -> TyMark m (go t)
         t            -> t
 
 eraseEffects :: Ord s => Type s -> Type s
@@ -112,6 +138,7 @@ instance TypeLike Type where
         TyApp f x    -> AppView f x
         TyEff e      -> EffView e
         TyNoSlot t   -> viewType t
+        TyMark _ t   -> viewType t
     arrow ps = TyArr ps mempty
 
 instance TypeLike MType where

@@ -308,6 +308,8 @@ instr ctx locals = \case
         Direct l   -> maybe (bad [i|call to #{show l}, which isn't a function|]) (\ix -> Right [W.Call ix]) (M.lookup l (funIndex ctx))
         Indirect r -> (\(t, tbl) -> [get r, W.i32WrapI64, W.CallIndirect t tbl]) <$> indirect ctx (length xs)
     Alloc d n         -> pure [W.I64Const (8 * max 1 n), W.Call allocIndex, set d]
+    -- Nothing is freed here yet: see lang3.mjs.
+    Free{}            -> pure []
     WriteHeap d o s   -> pure [get d, W.i32WrapI64, get s, W.Store64 (8 * o)]
     ReadHeap d s o    -> pure [get s, W.i32WrapI64, W.Load64 (8 * o), set d]
     Host d f xs       -> do
@@ -471,6 +473,7 @@ blockRegs (Block _ body exit) = concatMap instrRegs body <> termRegs exit
         LoadFunAddr d _   -> [d]
         Call d f xs       -> d : calleeRegs f <> xs
         Alloc d _         -> [d]
+        Free s _          -> [s]
         WriteHeap d _ s   -> [d, s]
         ReadHeap d s _    -> [d, s]
         Host d _ xs       -> maybe [] pure d <> xs

@@ -72,6 +72,8 @@ data Pattern s
     | PLitWord !Word
     | PVar !s
     | PDataCon !s ![Pattern s]
+    | POpen !s ![Pattern s]
+      -- ^ like PDataCon, and once the whole pattern matches, the node is freed
     | PWild
         deriving (Eq, Show)
 
@@ -79,6 +81,7 @@ patternVars :: Pattern s -> [s]
 patternVars = \case
     PVar v        -> [v]
     PDataCon _ ps -> concatMap patternVars ps
+    POpen _ ps    -> concatMap patternVars ps
     _             -> []
 
 traversePatternCons :: Applicative f => (s -> f s) -> Pattern s -> f (Pattern s)
@@ -86,6 +89,7 @@ traversePatternCons onCon = go
     where
     go = \case
         PDataCon c ps -> PDataCon <$> onCon c <*> traverse go ps
+        POpen c ps    -> POpen <$> onCon c <*> traverse go ps
         PVar v        -> pure (PVar v)
         PLitInt n     -> pure (PLitInt n)
         PLitWord n    -> pure (PLitWord n)

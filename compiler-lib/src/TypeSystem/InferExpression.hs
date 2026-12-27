@@ -201,6 +201,7 @@ inferPattern _ PWild = do
     tv <- freshTVar
     pure ([], tv, mempty)
 
+inferPattern env (POpen c ps) = inferPattern env (PDataCon c ps)
 inferPattern env (PDataCon c ps) = do
     subs <- mapM (inferPattern env) ps
     let (css, ts, bindingss) = unzip3 subs

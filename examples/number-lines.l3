@@ -5,7 +5,7 @@ import Core.Int qualified as I (toDecimal)
 -- before the next is read.
 
 -- This does no IO of its own, so its effects are whichever the lines have.
-notBlank : Stream r e Bytes -> Stream r e Bytes
+notBlank : Stream (once r) e Bytes -> Stream r e Bytes
 notBlank lines = lines |> S.filter (\s. s /= "")
 
 number : (Int, Bytes) ->IO Int

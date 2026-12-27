@@ -19,6 +19,7 @@ import Optimisation                           (Optimisations)
 import Pipeline                               (compileChecked)
 import Transform.Anf                          (NModule)
 import Transform.Monomorphise.Program         (monomorphiseProgram)
+import Transform.Opens                        (settleOpens)
 import TypeSystem.CheckProgram                (CheckedModule (..), checkProgram)
 import TypeSystem.Types                       (MType)
 
@@ -37,7 +38,7 @@ data Both =
 runBoth :: Optimisations -> [LoadedModule] -> Both
 runBoth optimisations mods = Both compiled
                     generated
-                    (runCore <$> (checked >>= monomorphiseProgram))
+                    (runCore <$> (checked >>= \cs -> settleOpens cs <$> monomorphiseProgram cs))
                     (runAnf <$> foreigns <*> compiled)
                     (runAbstractMachine <$> (generated >>= link))
                     (\t -> runRegisterMachine t <$> (generated >>= registerMachine t))

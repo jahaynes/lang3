@@ -72,6 +72,7 @@ substituteType         s (TyArr ps e r)  = TyArr (map (substituteType s) ps) (su
 substituteType         s (t1 `TyApp` t2) = substituteType s t1 `tyApp` substituteType s t2
 substituteType         s (TyEff e)       = TyEff (substituteEffect s e)
 substituteType         s (TyNoSlot t)      = TyNoSlot (substituteType s t)
+substituteType         s (TyMark m t)      = TyMark m (substituteType s t)
 
 -- | Leave each 'TyNoSlot' that's given an effect as it is, to see what effect
 -- that is.
@@ -116,12 +117,14 @@ varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
         TyApp f x    -> typeVars f <> typeVars x
         TyEff _      -> []
         TyNoSlot t   -> typeVars t
+        TyMark _ t   -> typeVars t
 
     effects = \case
         TyArr ps e r -> concatMap effects ps <> S.toList (effectVars e) <> effects r
         TyApp f x    -> effects f <> effects x
         TyEff e      -> S.toList (effectVars e)
         TyNoSlot t   -> effects t
+        TyMark _ t   -> effects t
         _            -> []
 
 canonicalNames :: (IsString s, Ord s) => [s] -> Map s s

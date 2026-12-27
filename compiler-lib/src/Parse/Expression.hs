@@ -13,7 +13,7 @@ module Parse.Expression ( parseBlock
                         ) where
 
 import Core.Expression
-import Core.Module     (boolConstructor, builtin, unitConstructor)
+import Core.Module     (arenaAt, arenaNew, boolConstructor, builtin, unitConstructor)
 import Core.Position   (Pos)
 import Parse.Parser
 import Parse.Token
@@ -39,9 +39,18 @@ parseBlock = parseLines1 parseLine >>= \(l, ls) -> block (l:ls)
         []                -> because "a block must end in an expression"
 
 parseLine :: Parser ParseState Line
-parseLine = letLine <|> (Bare <$> here <*> parseExpr)
+parseLine = letLine <|> allocatorLine <|> (Bare <$> here <*> parseExpr)
 
     where
+    -- @tmp, for the rest of the block.
+    allocatorLine = do
+        col      <- parseColumn
+        (p, tmp) <- parseAt
+        let new = App p (Term (Var p (builtin arenaNew))) [DataCon p (builtin unitConstructor) []]
+        (satisfying (any (> col) . getColumn) *> parseNonApply
+                *> because "`@` at the start of a line makes an allocator, so it has to be on a line of its own")
+            <|> pure (Binding (Let [(p, tmp, new)]))
+
     letLine = do
         p    <- here
         bind <- token TLet *> parseBinding
@@ -125,29 +134,66 @@ rightAssoc operand symbol = do
     (symbol <*> pure x <*> rightAssoc operand symbol) <|> pure x
 
 parseApply :: Parser ParseState (Expr Pos ByteString)
-parseApply = parseCase <|> parseApp <?> "an expression"
+parseApply = parseCase <|> parseOpen <|> parseApp <?> "an expression"
 
     where
     parseApp = do
         p       <- here
-        (f, xs) <- parseWhileColumns1 MoreRight parseNonApply
-        pure $ case (f, xs) of
-            (_, [])             -> f
-            (DataCon _ c [], _) -> DataCon p c xs
-            _                   -> App p f xs
+        (f, xs) <- parseWhileColumns1 MoreRight ((Left <$> parseAt) <|> (Right <$> parseNonApply))
+        case (f, xs) of
+            (Left _, _)                 -> because "`@` goes after the function it's for, or on a line of its own to make an allocator"
+            (Right g, Left (q, a) : ys) -> marked p q a g <$> traverse argument ys
+            (Right g, _)                -> call p g <$> traverse argument xs
+
+    call p f xs = case (f, xs) of
+        (_, [])             -> f
+        (DataCon _ c [], _) -> DataCon p c xs
+        _                   -> App p f xs
+
+    -- f @tmp x is (at tmp f) x: see 'TypeSystem.Reach'.
+    marked p q a f xs =
+        let f' = App q (Term (Var q (builtin arenaAt))) [Term (Var q a), f]
+        in if null xs then f' else App p f' xs
+
+    argument = \case
+        Right x -> pure x
+        Left _  -> because "`@` goes just after the function it's for, before its arguments"
+
+-- | @tmp, and where its name is.
+parseAt :: Parser ParseState (Pos, ByteString)
+parseAt = (,) <$> here <*> (token TAt *> parseLowerStart)
+
+-- | open e of ... It's an ordinary name anywhere else.
+parseOpen :: Parser ParseState (Expr Pos ByteString)
+parseOpen = do
+    pos       <- here
+    scrut     <- token (TLowerStart "open") *> parseExpr <* token TOf
+    (a, alts) <- parseAlternatives1 parseAlt
+    let opened = [ (opening p, e) | (p, e) <- a : alts ]
+    if any (isOpen . fst) opened
+        then pure (Case pos scrut opened)
+        else because "open has to have a pattern with a constructor, to say what it opens"
+    where
+    opening = \case
+        PDataCon c ps -> POpen c (map opening ps)
+        p             -> p
+
+    isOpen = \case
+        POpen _ _ -> True
+        _         -> False
+
+parseAlt :: Parser ParseState (Pattern ByteString, Expr Pos ByteString)
+parseAlt = do
+    p <- parsePattern
+    e <- token TArr *> parseBlock
+    pure (p, e)
 
 parseCase :: Parser ParseState (Expr Pos ByteString)
 parseCase = do
     pos       <- here
-    scrut     <- token TCase *> parseExpr <* token TOf
+    scrut     <- (token TCase <|> token TView) *> parseExpr <* token TOf
     (a, alts) <- parseAlternatives1 parseAlt
     pure $ Case pos scrut (a : alts)
-
-    where
-    parseAlt = do
-        p <- parsePattern
-        e <- token TArr *> parseBlock
-        pure (p, e)
 
 parsePattern :: Parser ParseState (Pattern ByteString)
 parsePattern = conApp <|> parseAtomicPattern <?> "a pattern"

@@ -304,7 +304,8 @@ ifaceOf mods name = do
 
 -- | Every module sees the prelude's instances.
 coreInstances :: [(ByteString, ByteString)]
-coreInstances = [ ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word")
+coreInstances = [ ("Copy", "()"), ("Copy", "Bool"), ("Copy", "Bytes"), ("Copy", "Int"), ("Copy", "Maybe"), ("Copy", "Ordering"), ("Copy", "Word")
+                , ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word")
                 , ("Foldable", "Maybe"), ("Functor", "Maybe")
                 , ("Monoid", "Bytes")
                 , ("Ord", "Bytes"), ("Ord", "Int"), ("Ord", "Word")
@@ -313,12 +314,13 @@ coreInstances = [ ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Orderi
 
 -- | The methods of the generic ones.
 coreGenerics :: [ByteString]
-coreGenerics = ["Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Traverse$Maybe$Core.Traverse.traverse"]
+coreGenerics = ["Copy$Maybe$Core.Copy.copy", "Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Traverse$Maybe$Core.Traverse.traverse"]
 
 coreArities :: [(ByteString, Int)]
 coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, arity c) | (c, t) <- coreInstances ]
     where
     method = \case
+        "Copy"     -> "copy"
         "Eq"       -> "=="
         "Foldable" -> "fold"
         "Functor"  -> "map"
@@ -329,6 +331,7 @@ coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> method c, arity c) | (
 
     arity :: ByteString -> Int
     arity = \case
+        "Copy"     -> 1
         "Foldable" -> 3
         "Monoid"   -> 0
         _          -> 2

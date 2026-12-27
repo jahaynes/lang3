@@ -112,10 +112,11 @@
         },
 
         "data": {
-            "begin": "^(?:([A-Z][A-Za-z0-9]*)|(\\(\\s*\\)))",
+            "begin": "^(?:(linear)\\s+)?(?:([A-Z][A-Za-z0-9]*)|(\\(\\s*\\)))",
             "beginCaptures": {
-                "1": { "name": "entity.name.type.lang3" },
-                "2": { "name": "entity.name.type.unit.lang3" }
+                "1": { "name": "keyword.other.linear.lang3" },
+                "2": { "name": "entity.name.type.lang3" },
+                "3": { "name": "entity.name.type.unit.lang3" }
             },
             "end": "^(?=\\S)(?!--)",
             "patterns": [
@@ -176,6 +177,11 @@
                     }
                 },
                 {
+                    "comment": "view List a, once a, or sealed (a -> b). once and sealed can also be type variables.",
+                    "name": "storage.modifier.memory.lang3",
+                    "match": "(?:view|once|sealed)(?=\\s+[A-Za-z(])"
+                },
+                {
                     "name": "variable.parameter.type.lang3",
                     "match": "[a-z][A-Za-z0-9]*"
                 }
@@ -219,7 +225,7 @@
         },
 
         "definition": {
-            "match": "^\\s*(?!(?:import|export|foreign|class|instance|let|in|if|then|else|case|of)(?![A-Za-z0-9]))([a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\))((?:\\s*\\(\\s*\\)|\\s+[a-z][A-Za-z0-9]*|\\s+_(?![A-Za-z0-9]))*)\\s*(=)(?!=)",
+            "match": "^\\s*(?!(?:import|export|foreign|class|instance|let|in|if|then|else|case|view|of)(?![A-Za-z0-9]))([a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\))((?:\\s*\\(\\s*\\)|\\s+[a-z][A-Za-z0-9]*|\\s+_(?![A-Za-z0-9]))*)\\s*(=)(?!=)",
             "captures": {
                 "1": { "name": "entity.name.function.lang3" },
                 "2": { "patterns": [{ "include": "#parameter" }] },
@@ -270,8 +276,17 @@
                 { "include": "#let" },
                 { "include": "#lambda" },
                 {
+                    "name": "entity.name.label.allocator.lang3",
+                    "match": "@[a-z][A-Za-z0-9]*"
+                },
+                {
                     "name": "keyword.control.lang3",
-                    "match": "(?:let|in|if|then|else|case|of)(?![A-Za-z0-9])"
+                    "match": "(?:let|in|if|then|else|case|view|of)(?![A-Za-z0-9])"
+                },
+                {
+                    "comment": "open is an ordinary name anywhere else.",
+                    "name": "keyword.control.lang3",
+                    "match": "open(?=\\s.*\\sof(?![A-Za-z0-9]))"
                 },
                 {
                     "name": "keyword.other.lang3",

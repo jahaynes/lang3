@@ -1,6 +1,7 @@
 module HostTest ( tests ) where
 
 import CodeGen                    (codegen)
+import CodeGen.Mode               (Mode (..))
 import CodeGen.Platform           (Platform (..), buildExecutable)
 import CodeGen.Platforms          (linuxX86_64, thisPlatform)
 import CodeGen.RegisterMachine    (registerMachine)
@@ -116,7 +117,7 @@ tests = testGroup "PortableHostInterface"
             , "Parser e a = Parser (Slice ->e Result a)"
             , "instance Functor (Parser e)"
             , "    map f p = case p of"
-            , "        Parser g -> Parser (\\s. case g s of"
+            , "        Parser g -> Parser (\\s. open g s of"
             , "            Failed -> Failed"
             , "            Parsed x rest -> Parsed (f x) rest)"
             , "any : Parser e Word"
@@ -193,7 +194,8 @@ tests = testGroup "PortableHostInterface"
     , testCase "a stream's bracket closes when it ends or is stopped" $
         printsTo [] (C8.unlines
             [ "import Collections.Stream qualified as S"
-            , "lines n = S.bracket (\\u. let v = putLine \"open\" in n) (\\h. putLine \"close\") (\\h. S.lines |> map (\\s. h <> s))"
+            , "lines : Bytes -> S.Stream (once r) {IO} Bytes"
+            , "lines n = S.bracket (\\u. let v = putLine \"open\" in n) (\\h. putLine \"close\") (\\h. S.lines |> S.map (\\s. h <> s))"
             , "main () ="
             , "    lines \"1\" |> S.take 1 |> S.fold (\\_ s. putLine s) ()"
             , "    lines \"2\" |> S.fold (\\_ s. putLine s) ()"
@@ -393,7 +395,7 @@ runBuilt optimisations cs src input =
         let files = [ dir </> [i|c#{n}.c|] | (n, _) <- zip [1 :: Int ..] cs ]
             out   = dir </> "out"
         zipWithM_ (\f c -> C8.writeFile f ("#include \"lang3.h\"\n" <> c)) files cs
-        native optimisations platform src >>= either (pure . Left) (buildExecutable platform files [] out) >>= \case
+        native optimisations platform src >>= either (pure . Left) (buildExecutable Release platform files [] out) >>= \case
             Left err -> pure (Left err)
             Right () -> do
                 (code, printed, errors) <- readProcessWithExitCode out [] (C8.unpack input)

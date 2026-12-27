@@ -31,6 +31,7 @@ instr reg = \case
     LoadFunAddr d l    -> [i|loadfun #{reg d} #{renderLabel l}|]
     Call f us ds       -> [i|call #{callee reg f} #{regs reg us} clobbers #{regs reg ds}|]
     Alloc d n          -> [i|alloc #{reg d} #{n}|]
+    Free s n           -> [i|free #{reg s} #{n}|]
     WriteHeap d o s    -> [i|write #{reg d}[#{o}] #{reg s}|]
     ReadHeap d s o     -> [i|read #{reg d} #{reg s}[#{o}]|]
     HostArg k s        -> [i|hostarg #{k} #{reg s}|]

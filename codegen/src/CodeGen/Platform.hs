@@ -2,6 +2,7 @@ module CodeGen.Platform ( Platform (..)
                         , buildExecutable
                         ) where
 
+import CodeGen.Mode                            (Mode (..))
 import CodeGen.PortableHostInterface          (HostFunction (..), hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Program, Reg, hostFunctions)
 import CodeGen.RegisterMachine.Target         (Target)
@@ -28,7 +29,9 @@ import           System.Process             (rawSystem, readProcessWithExitCode)
 data Platform =
     Platform { platformName         :: !String
              , platformTarget       :: !Target
-             , platformAssembly     :: !(Program Reg -> Either ByteString BL.ByteString)
+             , platformAssembly     :: !(Mode -> Program Reg -> Either ByteString BL.ByteString)
+             , platformCounts       :: !Bool
+               -- ^ whether a debug build counts allocations: see 'Mode'
              , platformRuntime      :: ![FilePath]
              , platformSymbolPrefix :: !ByteString
              , platformAssembler    :: ![String]
@@ -41,8 +44,8 @@ data Platform =
 -- these, and the platform's own. Given any, or libraries, libc is linked too.
 -- The temporary files are numbered so as not to overwrite these: one.l3's
 -- could well be in one.s.
-buildExecutable :: Platform -> [FilePath] -> [String] -> FilePath -> Program Reg -> IO (Either ByteString ())
-buildExecutable platform files libraries out prog = do
+buildExecutable :: Mode -> Platform -> [FilePath] -> [String] -> FilePath -> Program Reg -> IO (Either ByteString ())
+buildExecutable mode platform files libraries out prog = do
     lib <- runtimeDir
     let sources     = map (lib </>) (platformRuntime platform) <> files
         numbered    = zip [ [i|#{out}.#{n}.o|] | n <- [1 :: Int ..] ] sources
@@ -53,7 +56,7 @@ buildExecutable platform files libraries out prog = do
     objFile = out <> ".0.o"
 
     build lib numbered = do
-        asm <- except (platformAssembly platform prog)
+        asm <- except (platformAssembly platform mode prog)
         liftIO (BL.writeFile asmFile asm)
         tool (platformAssembler platform) ["-o", objFile, asmFile]
         objects <- traverse (object lib) numbered
@@ -69,7 +72,7 @@ buildExecutable platform files libraries out prog = do
     object lib (o, f)
         | linkable f              = pure f
         | takeExtension f == ".s" = o <$ tool (platformAssembler platform) ["-o", o, f]
-        | otherwise               = o <$ tool (platformCompiler platform) ["-I", lib, "-o", o, f]
+        | otherwise               = o <$ tool (platformCompiler platform) (["-DL3_DEBUG" | mode == Debug] <> ["-I", lib, "-o", o, f])
 
     linkable f = takeExtension f `elem` [".o", ".a"]
 

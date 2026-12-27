@@ -11,13 +11,16 @@ import Core.Position                  (Pos)
 import Link                           (link)
 import Loader                         (LoadedModule)
 import Optimisation                   (Optimisation (..), Optimisations)
+import Optimisation.IdleArenas        (withoutIdleArenas)
 import Optimisation.Inline            (inlineModules)
+import Optimisation.WithoutClosures   (withoutClosures)
 import Transform.Anf                  (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..), anf)
 import Transform.ClosureConvert       (closureConvert)
 import Transform.EtaSaturate          (etaSaturateWith)
 import Transform.Hoist                (hoist)
 import Transform.Monomorphise.Module  (monomorphise)
 import Transform.Monomorphise.Program (monomorphiseChecked)
+import Transform.Opens                (settleOpens)
 import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
 import TypeSystem.InferModule         (inferModule)
 import TypeSystem.Interface           (checkInstanceOrigins, nullaryFunctions)
@@ -46,12 +49,12 @@ compileModules :: Optimisations -> [CheckedModule] -> Either ByteString [(Module
 compileModules optimisations checked = do
     checkInstanceOrigins (map cmInterface checked)
     saturated <- traverse saturate checked
-    ms <- traverse lower (inlineWith optimisations saturated)
+    ms <- traverse (lower optimisations) (inlineWith optimisations saturated)
     NModule fs <- link (foreignsOf checked) ms
     pure [ (cmName c, if cmName c == mainModuleName then NModule (gs <> [start fs]) else m)
          | (c, m@(NModule gs)) <- zip checked ms ]
     where
-    saturate c = monomorphiseChecked c >>= etaSaturateWith (nullaryFunctions (cmImported c))
+    saturate c = (settleOpens checked <$> monomorphiseChecked c) >>= etaSaturateWith (nullaryFunctions (cmImported c))
 
 foreignsOf :: [CheckedModule] -> Set ByteString
 foreignsOf checked = S.fromList [ f | c <- checked, TypeSig f _ _ <- getForeigns (cmTyped c) ]
@@ -60,18 +63,21 @@ type Saturated = Module (Expr (MType ByteString) ByteString) ByteString
 
 inlineWith :: (Functor f, Foldable f) => Optimisations -> f Saturated -> f Saturated
 inlineWith optimisations
-    | Inlining `S.member` optimisations = inlineModules
+    | Inlining `S.member` optimisations = fmap withoutClosures . inlineModules
     | otherwise                         = id
 
-lower :: Saturated -> Either ByteString (NModule (MType ByteString) ByteString)
-lower md = closureConvert md >>= hoist >>= anf
+lower :: Optimisations -> Saturated -> Either ByteString (NModule (MType ByteString) ByteString)
+lower optimisations md = idle <$> (closureConvert md >>= hoist >>= anf)
+    where
+    idle | Inlining `S.member` optimisations = withoutIdleArenas
+         | otherwise                         = id
 
 compileTyped :: Optimisations
              -> Module (Expr (Type ByteString) ByteString) ByteString
              -> Either ByteString (NModule (MType ByteString) ByteString)
 compileTyped optimisations typed = do
     saturated <- monomorphise typed >>= etaSaturateWith mempty
-    withStart <$> lower (runIdentity (inlineWith optimisations (Identity saturated)))
+    withStart <$> lower optimisations (runIdentity (inlineWith optimisations (Identity saturated)))
 
 -- | Add the program's start, which calls the entry point, with () if it's a
 -- function, and terminates with its result, or with 0 if that's (). An entry

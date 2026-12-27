@@ -251,11 +251,24 @@ cached n =
         emit (WriteHeap cell 0 one)
         env <- freshReg
         emit (Mov env 0)
-        v' <- call (Direct (Fun (initialiser n))) [env]
+        v' <- permanently env (call (Direct (Fun (initialiser n))) [env])
         emit (WriteHeap cell 1 v')
         emit (WriteHeap cell 0 two)
         finish (Return v')
         pure [er]
+
+-- | A top-level value is kept, so it can't go in an arena, though it may be
+-- first used while there's one in use. Arena 0 is never freed.
+permanently :: R -> Compile R -> Compile R
+permanently zero evaluate = do
+    arenas <- asks (M.member (arena "arenaEnter") . envGlobals)
+    if not arenas then evaluate else do
+        old <- call (Direct (Fun (arena "arenaEnter"))) [zero, zero]
+        v   <- evaluate
+        _   <- call (Direct (Fun (arena "arenaLeave"))) [zero, old]
+        pure v
+    where
+    arena f = "Core.Allocator." <> f
 
 tailN :: NExpr Ty Name -> Compile ()
 tailN = \case
@@ -640,7 +653,7 @@ alternatives r ruledOut ((p, body) : rest) arm = do
     saved   <- getsS bindings
     failLbl <- freshLabel
     cons    <- asks envCons
-    match r ruledOut p failLbl (arm body)
+    match r ruledOut p failLbl (\opened -> mapM_ (emit . uncurry Free) opened >> arm body)
     unless (irrefutable cons ruledOut p) $ do
         enter failLbl
         restore saved
@@ -651,10 +664,12 @@ irrefutable cons ruledOut = \case
     PWild         -> True
     PVar{}        -> True
     PDataCon c ps -> maybe False (onlyOneLeft ruledOut) (M.lookup c cons) && all (irrefutable cons S.empty) ps
+    POpen c ps    -> irrefutable cons ruledOut (PDataCon c ps)
     _             -> False
 
 rulesOut :: Map Name Con -> Pattern Name -> Set Int
 rulesOut cons = \case
+    POpen c ps                                        -> rulesOut cons (PDataCon c ps)
     PDataCon c ps | all (irrefutable cons S.empty) ps -> foldMap (S.singleton . conTag) (M.lookup c cons)
     _                                                 -> S.empty
 
@@ -662,13 +677,20 @@ rulesOut cons = \case
 onlyOneLeft :: Set Int -> Con -> Bool
 onlyOneLeft ruledOut con = S.fromList [0 .. conCount con - 1] S.\\ ruledOut == S.singleton (conTag con)
 
-match :: R -> Set Int -> Pattern Name -> Label -> Compile () -> Compile ()
-match r ruledOut pat failLbl andThen =
-    case pat of
+-- | What follows is given the objects that the pattern opens, and their sizes.
+-- They're only freed once all of it has matched, and its variables are read.
+match :: R -> Set Int -> Pattern Name -> Label -> ([(R, Int)] -> Compile ()) -> Compile ()
+match r0 ruledOut0 pat0 failLbl = go r0 ruledOut0 pat0 []
+    where
+    go r ruledOut pat opened next = case pat of
 
         PWild -> andThen
 
         PVar v -> bind v r >> andThen
+
+        POpen c [] -> go r ruledOut (PDataCon c []) opened next
+
+        POpen c ps -> go r ruledOut (PDataCon c ps) opened (next . ((r, 1 + length ps) :))
 
         PLitInt n -> do
             l <- freshReg
@@ -694,7 +716,18 @@ match r ruledOut pat failLbl andThen =
                             emit (ReadHeap t r 0)
                             testEq t l (fields ps 1)
 
-    where
+        where
+        andThen = next opened
+
+        fields = fieldsFrom opened
+
+        fieldsFrom done [] _ = next done
+        fieldsFrom done (PWild : ps) off = fieldsFrom done ps (off + 1)
+        fieldsFrom done (p : ps) off = do
+            f <- freshReg
+            emit (ReadHeap f r off)
+            go f S.empty p done (\done' -> fieldsFrom done' ps (off + 1))
+
     testEq a b k = do
         c  <- freshReg
         emit (Bin c Signed Equals a b)
@@ -702,13 +735,6 @@ match r ruledOut pat failLbl andThen =
         finish (Branch c ok failLbl)
         enter ok
         k
-
-    fields [] _ = andThen
-    fields (PWild : ps) off = fields ps (off + 1)
-    fields (p : ps) off = do
-        f <- freshReg
-        emit (ReadHeap f r off)
-        match f S.empty p failLbl (fields ps (off + 1))
 
 constructor :: Name -> Int -> Compile Con
 constructor c arity =

@@ -28,7 +28,8 @@ linuxX86_64 :: Platform
 linuxX86_64 =
     Platform { platformName         = "linux-x86_64"
              , platformTarget       = x86_64
-             , platformAssembly     = X86_64.emitAssembly
+             , platformAssembly     = const X86_64.emitAssembly
+             , platformCounts       = False
              , platformRuntime      = ["Core.linux-x86_64.s"]
              , platformSymbolPrefix = ""
              , platformAssembler    = ["as"]
@@ -43,6 +44,7 @@ darwinArm64 =
     Platform { platformName         = "darwin-arm64"
              , platformTarget       = arm64
              , platformAssembly     = Arm64.emitAssembly
+             , platformCounts       = True
              , platformRuntime      = ["runtime.c", "Core.c"]
              , platformSymbolPrefix = "_"
              , platformAssembler    = cc <> ["-c"]

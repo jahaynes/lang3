@@ -8,6 +8,8 @@ module Core.Module ( ClassDefn (..)
                    , ModuleName (..)
                    , TypeSig (..)
                    , aboutModule
+                   , arenaAt
+                   , arenaNew
                    , boolConstructor
                    , builtin
                    , declaredInstance
@@ -29,11 +31,12 @@ module Core.Module ( ClassDefn (..)
                    , unitConstructor
                    , unqualifyOwn
                    , wholeModule
+                   , withoutMarksIn
                    ) where
 
 import Core.Position    (Declared (..), Positions)
 import Transform.Names  (instanceFunName, isSymbolChar, startPoint)
-import TypeSystem.Types (DataDefn, Pred, Type, splitTyCon)
+import TypeSystem.Types (DCon (..), DataDefn (..), Pred, Type, splitTyCon, withoutMarks)
 
 import           Control.Monad           (foldM)
 import           Data.Bifunctor          (first)
@@ -54,6 +57,8 @@ data Module a s =
            , getFunDefns  :: ![Fun a s]
            , getClasses   :: ![ClassDefn s]
            , getInstances :: ![InstanceDefn s]
+           , getLinear    :: ![s]
+             -- ^ the data types declared linear
            , getContexts  :: !(Map s [Pred s])
              -- ^ each typed function's context, in its own type variables
            , getPrimitives :: ![TypeSig s]
@@ -63,11 +68,11 @@ data Module a s =
            } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Module a s) where
-    Module dds fos tss fds cls ins ctx prs pos <> Module dds' fos' tss' fds' cls' ins' ctx' prs' pos' =
-        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs') (pos' <> pos)
+    Module dds fos tss fds cls ins lin ctx prs pos <> Module dds' fos' tss' fds' cls' ins' lin' ctx' prs' pos' =
+        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (lin <> lin') (ctx <> ctx') (prs <> prs') (pos' <> pos)
 
 instance Ord s => Monoid (Module a s) where
-    mempty = Module [] [] [] [] [] [] mempty [] mempty
+    mempty = Module [] [] [] [] [] [] [] mempty [] mempty
 
 -- | A class: its superclasses, its name, its type variable, and its
 -- methods' types.
@@ -90,6 +95,17 @@ declaredInstance (InstanceDefn _ c t _) = Instance c (instanceHead t)
 
 mapBodies :: (a -> b) -> Module a s -> Module b s
 mapBodies f md = md { getFunDefns = [ Fun n (f e) | Fun n e <- getFunDefns md ] }
+
+-- | As inference sees it, without what signatures say about memory.
+withoutMarksIn :: Module a s -> Module a s
+withoutMarksIn md =
+    md { getDataDefns = [ DataDefn t vs [ DCon c (map withoutMarks fs) | DCon c fs <- dcs ] | DataDefn t vs dcs <- getDataDefns md ]
+       , getForeigns  = map signature (getForeigns md)
+       , getTypeSigs  = map signature (getTypeSigs md)
+       , getClasses   = [ ClassDefn ctx c v [ (m, withoutMarks t) | (m, t) <- ms ] | ClassDefn ctx c v ms <- getClasses md ]
+       , getInstances = [ InstanceDefn ctx c (withoutMarks t) ms | InstanceDefn ctx c t ms <- getInstances md ] }
+    where
+    signature (TypeSig n ctx t) = TypeSig n ctx (withoutMarks t)
 
 data Header s =
     Header { headerImports :: ![Import s]
@@ -157,6 +173,11 @@ entryPoint = "Main.main"
 
 unitConstructor :: IsString s => s
 unitConstructor = "()"
+
+-- | What syntax for arenas is made of, in Core.Allocator.
+arenaNew, arenaAt :: IsString s => s
+arenaNew = "arenaNew"
+arenaAt  = "arenaAt"
 
 boolConstructor :: IsString s => Bool -> s
 boolConstructor b = if b then "True" else "False"

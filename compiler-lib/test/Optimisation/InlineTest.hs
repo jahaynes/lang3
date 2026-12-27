@@ -64,7 +64,7 @@ tests = testGroup "Inline"
         fs <- program inlined (chain <> "main = f40 1")
         assertBool "too big" (length (concatMap complex fs) < 5000)
 
-    , testCase "a stream's loop builds nothing as it goes round, and calls nothing it's given" $
+    , testCase "a stream's loop builds only a More as it goes round, and calls nothing it's given" $
         mapM_ (\body -> do
                   fs <- program inlined (C8.unlines
                       [ "import Collections.List"
@@ -75,12 +75,23 @@ tests = testGroup "Inline"
                   let names = S.fromList [ n | NFun n _ _ _ _ <- fs ]
                       loops = [ f | f <- fs, not (null (turns f)) ]
                   assertBool ("no loop in " <> C8.unpack body) (not (null loops))
-                  [ (body, c) | f <- loops, path <- turns f, c <- path ] @?= []
+                  -- The loop opens it again, which frees it.
+                  [ (body, c) | f <- loops, path <- turns f, c <- path, not (isMore c) ] @?= []
                   [ g | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= [])
             -- Only compiled. take still builds its count on each turn.
-            [ "S.begin xs |> map (\\x. x + 1) |> S.filter (\\x. x / 2 * 2 == x) |> map (\\x. x * 2) |> S.fold (\\a x. a + x) 0"
-            , "S.iterate (\\x. x + 1) 1 |> map (\\x. x * 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.fold (\\a x. a + x) 0"
+            [ "S.begin xs |> S.map (\\x. x + 1) |> S.filter (\\x. x / 2 * 2 == x) |> S.map (\\x. x * 2) |> S.fold (\\a x. a + x) 0"
+            , "S.iterate (\\x. x + 1) 1 |> S.map (\\x. x * 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.fold (\\a x. a + x) 0"
             ]
+
+    , testCase "an allocator that's only for arithmetic is never made, and any other is" $ do
+        let made body = do
+                fs <- program inlined ("import Core.Int qualified as I\nf : (Int, Int) -> Int\nf a b =\n    @tmp\n    " <> body <> "\ng : Int -> Int\ng x = if x > 5 then x * 3 else x - 1\nmain = f 1 2 + f 3 4")
+                pure (S.toList (S.fromList [ C8.drop 15 g | NFun n _ _ _ e <- fs, "Main." `C8.isPrefixOf` n, CApp _ (ATerm (Var _ g)) _ <- complexIn e, "Core.Allocator." `C8.isPrefixOf` g ]))
+        made "g @tmp a + b" >>= (@?= [])
+        made "let c = g @tmp a\n    g @tmp (c + b)" >>= (@?= [])
+        made "if a == b then g @tmp a else b" >>= (@?= [])
+        made "toInt (toWord (g @tmp a))" >>= (@?= [])
+        made "if I.toDecimal @tmp a == \"1\" then g @tmp a else b" >>= (@?= ["arenaEnter", "arenaFree", "arenaLeave", "arenaNew"])
 
     , testCase "a stream that stops early calls nothing it's given" $
         mapM_ (\body -> do
@@ -88,7 +99,7 @@ tests = testGroup "Inline"
                       ["import Collections.Stream qualified as S", "f : Int -> Int", "f n = " <> body, "main = f 3"])
                   let names = S.fromList [ n | NFun n _ _ _ _ <- fs ]
                   [ (body, g) | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= [])
-            [ "S.iterate (\\x. x + 1) 1 |> map (\\x. x + 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.take n |> S.fold (\\a x. a + x) 0"
+            [ "S.iterate (\\x. x + 1) 1 |> S.map (\\x. x + 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.take n |> S.fold (\\a x. a + x) 0"
             ]
 
     , testCase "a module's code doesn't depend on what imports it" $ do
@@ -98,6 +109,10 @@ tests = testGroup "Inline"
     ]
     where
     int = ATerm . LitInt
+
+    isMore = \case
+        CDataCon _ c _ -> c == "Collections.Stream.More"
+        _              -> False
 
     calls names = \case
         ATerm (Var _ g) -> g `S.member` names

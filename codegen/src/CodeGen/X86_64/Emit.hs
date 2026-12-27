@@ -90,6 +90,8 @@ instr = \case
         , ins "ja l3_out_of_memory"
         , op2 "mov" "qword ptr [rip + l3_hp]" (reg scratch)
         ]
+    -- Nothing is freed here yet: see Core.linux-x86_64.s.
+    Free{}               -> pure mempty
     WriteHeap d o s      -> pure (op2 "mov" (field d o) (reg s))
     ReadHeap d s o       -> pure (op2 "mov" (reg d) (field s o))
     HostArg k s          -> pure (op2 "mov" [i|qword ptr [rsp + #{8 * k}]|] (reg s))

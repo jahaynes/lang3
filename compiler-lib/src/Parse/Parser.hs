@@ -10,9 +10,11 @@ module Parse.Parser ( (<|>)
                     , because
                     , failure
                     , here
+                    , getColumn
                     , many
                     , noMatch
                     , parseAlternatives1
+                    , parseColumn
                     , parseLines1
                     , parseWhileColumns1
                     , renderFailure

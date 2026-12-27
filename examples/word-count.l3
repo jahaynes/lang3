@@ -1,0 +1,47 @@
+import Algorithms.Sort.Merge qualified as M (sort)
+import Collections.List (List(..)) qualified as L
+import Collections.Map (Map) qualified as M
+import Collections.Stream qualified as S
+import Core.Bytes qualified as B
+import Core.Int qualified as I
+
+-- How often each word is in the input, most often first. It needs memory for each
+-- different word, and for the longest line, however long the input is.
+
+Count = Count Int Bytes
+
+instance Eq Count
+    (==) a b = view a of
+        Count m s -> view b of
+            Count n t -> m == n && s == t
+
+instance Ord Count
+    (<=) a b = view a of
+        Count m s -> view b of
+            Count n t -> if m == n then s <= t else m > n
+
+-- Where the word that has the byte at k ends.
+wordEnd : (view Bytes, Int) -> Int
+wordEnd s k = if k == B.length s then k else if B.byteAt s k == 32w then k else wordEnd s (k + 1)
+
+-- Counts the words from the byte at k on. A word that's new is copied, as it's
+-- freed before the next.
+countWords : (Map Bytes Int, view Bytes, Int) -> Map Bytes Int
+countWords m s k =
+    if k >= B.length s then m else
+        @word
+        let end = wordEnd s k
+        let w = B.copyRange @word s k end
+        let next =
+                if end == k then m
+                else if M.contains w m then M.adjust (\n. n + 1) w m
+                else M.insert (copy w) 1 m
+        countWords next s (end + 1)
+
+main () =
+    let counts = S.lines |> S.fold (\m l. countWords m l 0) empty
+    @out
+    let sorted = M.sort @out (M.foldr @out (\w n cs. Cons (Count n w) cs) Nil counts)
+    iter (\c. view c of
+        Count n w -> putLine @out ((<>) @out (I.toDecimal @out n) ((<>) @out " " w))) sorted
+    M.drop counts

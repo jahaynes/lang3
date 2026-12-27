@@ -157,6 +157,30 @@ fill:
 1:
     ret
 
+# Nothing is freed here yet: every arena is the one heap. See Core.c.
+.weak l3_host_Core_Allocator_arenaNew
+l3_host_Core_Allocator_arenaNew:
+.weak l3_host_Core_Allocator_arenaEnter
+l3_host_Core_Allocator_arenaEnter:
+.weak l3_host_Core_Allocator_bytesHeld
+l3_host_Core_Allocator_bytesHeld:
+    xor eax, eax
+    ret
+
+# These aren't counted here either.
+.weak l3_host_Core_Allocator_bytesThrough
+l3_host_Core_Allocator_bytesThrough:
+.weak l3_host_Core_Allocator_bytesPeak
+l3_host_Core_Allocator_bytesPeak:
+    mov rax, -1
+    ret
+
+.weak l3_host_Core_Allocator_arenaLeave
+l3_host_Core_Allocator_arenaLeave:
+.weak l3_host_Core_Allocator_arenaFree
+l3_host_Core_Allocator_arenaFree:
+    ret
+
 .section .rodata
 .balign 8
 end_of_input:

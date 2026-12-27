@@ -190,6 +190,16 @@ function coreHost(heap, runtime) {
                 return n
             },
         },
+        // Nothing is freed here yet: every arena is the one heap.
+        "Core.Allocator": {
+            arenaNew: () => 0n,
+            arenaEnter: () => 0n,
+            arenaLeave: () => undefined,
+            arenaFree: () => undefined,
+            bytesHeld: () => 0n,
+            bytesThrough: () => -1n,
+            bytesPeak: () => -1n,
+        },
         "Core.Error": {
             fail: p => { throw new L3Error(heap.text(p)) },
         },

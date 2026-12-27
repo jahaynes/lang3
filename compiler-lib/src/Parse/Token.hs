@@ -52,7 +52,10 @@ data Token = TImport
            | TNegate
            | TAmbiguous
 
+           | TAt
+
            | TCase
+           | TView
            | TOf
            | TWild
                deriving (Eq, Read, Show)
@@ -99,6 +102,8 @@ renderToken = \case
         TMinus         -> "-"
         TNegate        -> "-"
         TAmbiguous     -> "-"
+        TAt            -> "@"
         TCase          -> "case"
+        TView          -> "view"
         TOf            -> "of"
         TWild          -> "_"

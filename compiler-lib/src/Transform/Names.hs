@@ -4,6 +4,7 @@ module Transform.Names ( anfTemp
                        , inlined
                        , ignoredParam
                        , instanceFunName
+                       , arenaTemp
                        , isSymbolChar
                        , isSymbolic
                        , lifted
@@ -56,10 +57,15 @@ specialisationName origName args =
                         in mangle f ++ "(" ++ intercalate "_" (map mangle xs) ++ ")"
         TyEff _      -> "{}"
         TyNoSlot t   -> mangle t
+        TyMark _ t   -> mangle t
         TyArr ps _ r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
 
     spine (TyApp f x) acc = spine f (x : acc)
     spine t           acc = (t, acc)
+
+-- | What's evaluated before an arena is freed, or while one is in use.
+arenaTemp :: IsString s => Int -> s
+arenaTemp = numbered "arena$"
 
 etaParam :: IsString s => Int -> s
 etaParam = numbered "eta$"

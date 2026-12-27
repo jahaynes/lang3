@@ -5,7 +5,7 @@ module TypeSystem.InferModule ( Imported (..)
                               ) where
 
 import Core.Expression             (Expr (..), Term (..), hole)
-import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), declaredInstance, entryPoint)
+import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), declaredInstance, entryPoint, withoutMarksIn)
 import Core.Position               (Declared (..), Located (..), Pos, Positions, locate, locateDeclared, renderLocated, renderPos,
                                     unlocated)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
@@ -77,7 +77,7 @@ inferModuleWith :: (IsString s, Ord s, Show s)
                 => Imported s
                 -> Module (Expr Pos s) s
                 -> Either (Located s) (Module (Expr (Type s) s) s)
-inferModuleWith imported unmarked = inlinePrimitives <$> do
+inferModuleWith imported written = inlinePrimitives <$> do
 
     checkDuplicates positions $ [ (t, DataType t) | DataDefn t _ _ <- getDataDefns unmarked ]
                              <> [ (c, Class c) | ClassDefn _ c _ _ <- getClasses unmarked ]
@@ -177,6 +177,7 @@ inferModuleWith imported unmarked = inlinePrimitives <$> do
     typedMd <$ checkRecursion ce env typedMd
 
     where
+    unmarked  = withoutMarksIn written
     positions = getPositions unmarked
     at        = locateDeclared positions
 

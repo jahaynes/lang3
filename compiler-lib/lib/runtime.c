@@ -8,9 +8,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-enum { REGION = 1024 * 1024 * 1024 };
-
-char *l3_hp, *l3_heap_end;
+char     *l3_hp, *l3_heap_end;
+l3_arena *l3_arena_in_use;
 
 /* In the program: runs it on this stack, and passes its result to l3_halt. */
 _Noreturn void l3_start(char *stack_top);
@@ -56,19 +55,35 @@ int64_t l3_strcmp(const l3_bytes *a, const l3_bytes *b)
     return (a->length > b->length) - (a->length < b->length);
 }
 
-static char *region(void)
+char *l3_region(void)
 {
-    void *p = mmap(NULL, REGION, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    /* Twice as much always has an aligned one in it. */
+    size_t size = L3_REGION;
+    char  *p    = mmap(NULL, 2 * size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED)
         l3_out_of_memory();
-    return p;
+    char *start = (char *)(((uintptr_t)p + size - 1) & ~(uintptr_t)(size - 1));
+    if (start > p)
+        munmap(p, (size_t)(start - p));
+    if (p + size > start)
+        munmap(start + size, (size_t)(p + size - start));
+    return start;
+}
+
+l3_arena *l3_new_arena(void)
+{
+    l3_arena *a = (l3_arena *)l3_region();
+    a->hp  = (char *)(a + 1);
+    a->end = (char *)a + L3_REGION;
+    return a;
 }
 
 int main(void)
 {
-    l3_hp       = region();
-    l3_heap_end = l3_hp + REGION;
-    char *stack = region();
+    l3_arena_in_use = l3_new_arena();
+    l3_hp           = l3_arena_in_use->hp;
+    l3_heap_end     = l3_arena_in_use->end;
+    char *stack = l3_region();
     mprotect(stack, (size_t)getpagesize(), PROT_NONE);
-    l3_start(stack + REGION);
+    l3_start(stack + L3_REGION);
 }
