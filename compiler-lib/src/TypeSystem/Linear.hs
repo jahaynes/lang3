@@ -199,7 +199,8 @@ viewed = \case
     TyMark _ t       -> viewed t
     _                -> False
 
--- | An expression's type, with the marks of whatever function it is.
+-- | An expression's type, with the marks of whatever function it is. A Case's or a
+-- Let's has none, so what those give has to be checked against this: see 'sameMarks'.
 markedType :: Env -> Expr Node Name -> Ty
 markedType env e = case e of
     Term (Var n v)
@@ -250,7 +251,7 @@ expr env want expected e = do
             let ps      = maybe [] fst (arrowOf (markedType env f))
                 partial = length xs < maybe (length xs) (length . fst) (arrowOf (typeAt f))
             forgotten n
-            tf <- expr env Keep Nothing (marked f)
+            tf <- expr env Keep (Just (markedType env (marked f))) (marked f)
             ts <- zipWithM (argument n partial) (map Just ps <> repeat Nothing) xs
             still (nodePos n) (tf <> S.unions ts)
             let kept = tf <> S.unions [ t | (t, True) <- zip (zipWith contents xs ts) (if partial then repeat True else keeping (marked f)) ]
@@ -283,13 +284,13 @@ expr env want expected e = do
                           when (linear env (nodeType n)) $ complain (nodePos n) [iii|#{renderName v} is linear, so it can't refer to itself|]
                           (,) v <$> ordinary env (plain (typeAt x)) held) bs
                 let env' = env { locals = M.fromList ls <> locals env }
-                mapM_ (\(_, _, x) -> expr env' Keep Nothing x) bs
+                mapM_ (\(_, _, x) -> expr env' Keep (Just (plain (typeAt x))) x) bs
                 expr env' want expected body
             | otherwise -> scoped bs env
             where
             scoped [] env' = expr env' want expected body
             scoped ((n, v, x) : rest) env' = do
-                t <- expr env' Keep Nothing x
+                t <- expr env' Keep (Just (markedType env' x)) x
                 l <- if linear env (typeAt x) then linearLocal env' Owned (plain (typeAt x)) v t t
                                               else ordinary env' (markedType env' x) t
                 result <- scoped rest env' { locals = M.insert v l (locals env') }

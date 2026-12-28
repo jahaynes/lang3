@@ -450,6 +450,63 @@ f l n = view l of
     Looker g -> g n
 ```
 
+A function that comes out of an `if`, a `case` or a block is only known by its type without marks, so
+one that views can't, unless where it's going says that it views.
+
+```
+-- works
+app : (view Node -> Int, Node) -> Int
+app g n =
+    let k = g n
+    free n
+    k
+f : (Bool, Node) -> Int
+f b n = app (if b then look else look) n
+```
+```
+-- refused: doesn't treat its linear arguments as it needs to
+f : (Bool, Node) -> Int
+f b n = (if b then look else look) n
+```
+```
+-- refused: doesn't treat its linear arguments as it needs to
+f : (Maybe Int, Node) -> Int
+f m n =
+    let g = view m of
+            Nothing -> look
+            Just _ -> look
+    g n
+```
+```
+-- refused: doesn't treat its linear arguments as it needs to
+f : Node -> Int
+f n =
+    let g =
+            let k = 1
+            look
+    g n
+```
+
+Nor can one that relies on being given one that views. This one would read n after it's freed.
+
+```
+-- refused: doesn't treat its linear arguments as it needs to
+eat : Node -> Int
+eat n =
+    free n
+    1
+both : (view Node -> Int, Node) -> Int
+both g n =
+    let u = g n
+    let k = look n
+    free n
+    k + u
+f : (Bool, Node) -> Int
+f b n =
+    let h = if b then both else both
+    h eat n
+```
+
 It can't be given to something that takes just any `a`, as the `view` would be lost there. That's
 so for a parameter and for what's in a data type.
 
