@@ -507,6 +507,32 @@ f b n =
     h eat n
 ```
 
+It's the same for one that a pattern names. The first of these would never free n, and the second would
+read it after it's freed.
+
+```
+-- refused: doesn't treat its linear arguments as it needs to
+f : Node -> Int
+f n = view look of
+    g -> g n
+```
+```
+-- refused: doesn't treat its linear arguments as it needs to
+eat : Node -> Int
+eat n =
+    free n
+    1
+both : (view Node -> Int, Node) -> Int
+both g n =
+    let u = g n
+    let k = look n
+    free n
+    k + u
+f : Node -> Int
+f n = view both of
+    h -> h eat n
+```
+
 It can't be given to something that takes just any `a`, as the `view` would be lost there. That's
 so for a parameter and for what's in a data type.
 

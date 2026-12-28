@@ -315,7 +315,7 @@ expr env want expected e = do
                 t       = plain (typeAt s)
                 isLin   = linear env t
             when (opening && not isLin) $ complain (nodePos n) [iii|only something linear can be opened, and this is of type #{renderType t}|]
-            ts <- expr env (if isLin && not opening then Look else Keep) Nothing s
+            ts <- expr env (if isLin && not opening then Look else Keep) (Just t) s
             start <- get
             ways  <- mapM (\(p, b) -> do
                          modify' (\c -> c { gone = gone start })
