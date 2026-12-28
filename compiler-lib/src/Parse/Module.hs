@@ -224,14 +224,13 @@ parseType = (parseMark <*> applied >>= \t -> parseArrow [t] <|> pure t) <|> (par
     where
     applied = parseWhileColumns1 MoreRight parseTypeAtom >>= \(a, as) -> foldl TyApp <$> single a <*> traverse single as
 
--- | view T, sealed T, or once a. A type variable can't be named sealed, or
--- have arguments and be named once.
+-- | view T, sealed T, or once a. 'TypeSystem.Marks' checks where they are.
 parseMark :: Parser ParseState (Type ByteString -> Type ByteString)
 parseMark = notAtLineStart ((viewed <$ token TView) <|> (TyMark Sealed <$ token (TLowerStart "sealed")) <|> (TyMark Once <$ token (TLowerStart "once")))
     where
-    viewed = \case
-        t@(TyVar _) -> TyMark ViewAll t
-        t           -> TyMark View t
+    viewed t = case withoutMarks t of
+        TyVar _ -> TyMark ViewAll t
+        _       -> TyMark View t
 
 -- | An arrow from some parameters, and its result. A single effect can go
 -- without braces if it touches the arrow: a ->IO b, but a -> List b.

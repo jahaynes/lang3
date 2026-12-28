@@ -1,6 +1,7 @@
 module ArenaTest ( tests ) where
 
 import CodeGen                    (codegen, codegenUnits)
+import CodeGen.Arena              (end, freed, givenBack, headerWords, hp, next, peak, regionBytes, reused, sizeInWords)
 import CodeGen.Mode               (Mode (..), arenasByHand, countsUsed)
 import CodeGen.Platform           (Platform (..), buildExecutable)
 import CodeGen.Platforms          (linuxX86_64, thisPlatform)
@@ -15,6 +16,7 @@ import           Control.Monad           (forM_, zipWithM_)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Maybe              (fromMaybe)
+import           Data.String.Interpolate (i)
 import           System.Directory        (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import           System.Exit             (ExitCode (..))
 import           System.FilePath         ((</>))
@@ -23,6 +25,13 @@ import           System.Process          (readProcessWithExitCode)
 
 import Test.Tasty       (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertFailure, testCase, (@?=))
+
+-- | How many fields to give objects, for each kind of size: see 'CodeGen.Arena'.
+sizes :: [Int]
+sizes = [1, 30, 31, 32, 38, 39, 40, 63, 64, 200, 511, 512, 1023]
+
+numbered :: ByteString -> Int -> ByteString
+numbered v n = v <> C8.pack (show n)
 
 -- | These use the standard library, and a runtime that writes over an arena when it's freed,
 -- so anything that's still needed from one gives the wrong answer.
@@ -222,6 +231,37 @@ tests = testGroup "Arenas"
                             , "    if a == 11 then putLine (I.toDecimal (second ())) else ()" ])
                         "" output
 
+        , testCase "which is nothing for objects of any size that open frees" $
+            counts (C8.unlines $
+                "same : Int -> Int" : "same n = if n == 0 then 0 else 1 + same (n - 1)"
+                : concat [ [ [i|linear L#{n} = L#{n} #{C8.unwords (replicate n "Int")}|]
+                           , [i|make#{n} : Int -> L#{n}|]
+                           , [i|make#{n} k = L#{n} #{C8.unwords (replicate n "k")}|]
+                           -- Its first and last fields.
+                           , [i|turn#{n} : (Int, Int) -> Int|]
+                           , [i|turn#{n} k acc = if k == 0 then acc else open make#{n} (same k) of|]
+                           , [i|    L#{n} #{C8.unwords (map (numbered "x") [1 .. n])} -> turn#{n} (k - 1) (acc + x1 + x#{n})|] ]
+                         | n <- sizes ]
+                <> [ "held : () ->IO Int", "held () =", "    @a" ]
+                <> [ [i|    let t#{n} = turn#{n} @a 100 0|] | n <- sizes ]
+                <> [ [i|    if #{C8.intercalate " + " (map (numbered "t") sizes)} == #{10100 * length sizes} then A.bytesHeld @a () else 0 - 1|]
+                   , "main () = putLine (I.toDecimal (held ()))" ])
+                "" "0\n"
+
+        , testCase "and those are given out again, with room for all of them" $
+            [ (n, sizeInWords n) | n <- [1, 32, 33, 40, 41, 64, 65, 1023, 1024, 1025] ]
+                @?= [(1, 1), (32, 32), (33, 40), (40, 40), (41, 48), (64, 64), (65, 80), (1023, 1024), (1024, 1024), (1025, 1025)]
+
+        , testCase "whose header is where lang3.h says" $
+            printsAs Release mempty [C8.unlines $
+                    "#include \"lang3.h\"" : "#include <stddef.h>"
+                    : [ [i|_Static_assert(#{c} == #{n}, "#{c}");|]
+                      | (c, n) <- [ ("offsetof(l3_arena, freed)", 0), ("L3_LISTS", freed), ("offsetof(l3_arena, hp)", 8 * hp), ("offsetof(l3_arena, end)", 8 * end)
+                                  , ("offsetof(l3_arena, next)", 8 * next), ("offsetof(l3_arena, reused)", 8 * reused), ("offsetof(l3_arena, given_back)", 8 * givenBack)
+                                  , ("offsetof(l3_arena, peak)", 8 * peak), ("sizeof(l3_arena)", 8 * headerWords), ("L3_REGION", regionBytes) ] :: [(ByteString, Int)] ]
+                    <> ["int64_t l3_host_Main_one(int64_t unit) { return 1; }"]]
+                "foreign one : () -> Int\nmain () = putLine (I.toDecimal (one ()))" "" "1\n"
+
         , testCase "by writing numbers, which is only what they're written in" $
             measures "main () =\n    @a\n    let start = A.bytesHeld @a ()\n    let s = I.toDecimal @a (0 - 123456)\n    let held = A.bytesHeld @a () - start\n    putLine (s <> \" \" <> I.toDecimal held)" "" "-123456 16\n"
 
@@ -268,6 +308,10 @@ tests = testGroup "Arenas"
                      (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "200000\nyes\n"
         ]
 
+    , testCase "assertEmpty can't pass on WebAssembly, as nothing's freed" $
+        wasmGives "main () =\n    A.assertEmpty ()\n    putLine \"empty\""
+                  (ExitFailure 1, "", "assertEmpty: this can't be checked here, as nothing is freed yet on WebAssembly or in the interpreters\n")
+
     , testCase "WebAssembly gives the same, though nothing's freed" $
         wasm (build <> sorted <> "main () = putLine (if inOrder (M.sort (build 2000 Nil)) then \"yes\" else \"no\")") "yes\n"
     ]
@@ -285,7 +329,7 @@ load mode optimisations src = do
     where
     build prog cs out = buildExecutable mode poisoning cs [] out prog
     -- A debug build does this by itself.
-    poisoning = platform { platformAssembler = platformAssembler platform <> concat [ platformDefine platform "L3_POISON" | mode == Release ]
+    poisoning = platform { platformAssembler = platformAssembler platform <> concat [ platformDefine platform "L3_POISON" 1 | mode == Release ]
                          , platformCompiler  = platformCompiler platform <> ["-DL3_POISON" | mode == Release] }
 
 platform :: Platform
@@ -326,13 +370,16 @@ fails src message = forM_ [allOptimisations, mempty] $ \optimisations ->
         readProcessWithExitCode out [] "" >>= (@?= (ExitFailure 1, "", C8.unpack message)))
 
 wasm :: ByteString -> ByteString -> Assertion
-wasm src output = do
+wasm src output = wasmGives src (ExitSuccess, C8.unpack output, "")
+
+wasmGives :: ByteString -> (ExitCode, String, String) -> Assertion
+wasmGives src expected = do
     mods <- loadSource [] (imports <> src)
     prog <- either (assertFailure . C8.unpack) pure (mods >>= checkProgram >>= codegenUnits allOptimisations)
     inScratch $ \dir -> do
         let out = dir </> "out"
         buildWasm out prog >>= either (assertFailure . C8.unpack) (const (pure ()))
-        readProcessWithExitCode "node" [out </> "main.mjs"] "" >>= (@?= (ExitSuccess, C8.unpack output, ""))
+        readProcessWithExitCode "node" [out </> "main.mjs"] "" >>= (@?= expected)
 
 inScratch :: (FilePath -> IO a) -> IO a
 inScratch = bracket scratchDirectory removeDirectoryRecursive

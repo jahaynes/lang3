@@ -2,6 +2,8 @@ module CodeGen.X86_64.Runtime ( runtime
                               , runtimeMessages
                               ) where
 
+import CodeGen.Arena (end, headerWords, hp, regionBytes)
+
 import Data.ByteString         (ByteString)
 import Data.ByteString.Builder (Builder)
 import Data.String.Interpolate (i)
@@ -26,9 +28,9 @@ _start:
 main:
     call l3_new_arena
     mov qword ptr [rip + l3_arena_in_use], rax
-    mov rcx, qword ptr [rax + 264]
+    mov rcx, qword ptr [rax + #{8 * hp}]
     mov qword ptr [rip + l3_hp], rcx
-    mov rcx, qword ptr [rax + 272]
+    mov rcx, qword ptr [rax + #{8 * end}]
     mov qword ptr [rip + l3_heap_end], rcx
     mov eax, 9
     xor edi, edi
@@ -79,7 +81,7 @@ l3_region:
     mov rax, r9
     ret
 
-\# Its hp is after what lang3.h's l3_arena has, and its end is the region's. The
+\# Its hp is after its header, and its end is the region's. The
 \# system call is madvise, with MADV_NOHUGEPAGE: otherwise the first thing in an
 \# arena could take 2MB.
 l3_new_arena:
@@ -91,10 +93,10 @@ l3_new_arena:
     mov eax, 28
     syscall
     mov rax, r8
-    lea rcx, [rax + 312]
-    mov qword ptr [rax + 264], rcx
+    lea rcx, [rax + #{8 * headerWords}]
+    mov qword ptr [rax + #{8 * hp}], rcx
     lea rcx, [rax + #{regionBytes}]
-    mov qword ptr [rax + 272], rcx
+    mov qword ptr [rax + #{8 * end}], rcx
     ret
 
 l3_halt:
@@ -205,6 +207,5 @@ l3_strcmp:
     ret
 |]
     where
-    regionBytes = 1024 * 1024 * 1024 :: Int
     smallPages  = 2 * 1024 * 1024 :: Int
     stackBytes  = 1024 * 1024 * 1024 :: Int

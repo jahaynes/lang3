@@ -1,19 +1,20 @@
 module TypeSystem.Linear ( checkLinear ) where
 
 import Core.Expression
-import Core.FreeVars      (freeVars)
-import Core.Module        (Fun (..), InstanceDefn (..), Module (..), declaredInstance, instanceHead)
-import Core.Position      (Located (..), Pos)
-import TypeSystem.Classes (renderPred)
-import TypeSystem.Common  (Subst (..), substituteType, typeVarsInOrder)
-import TypeSystem.Holds   (Holds, holdsOf, isLinear)
-import TypeSystem.Reach   (InstanceOf (..), Node (..), Parts (direct, opaque), Reached (..), Scheme (..), Signatures (..), arrowOf, at,
-                           firstPos, keptBy, matching, methodOf, new, partsOf, plain, typeAt)
+import Core.FreeVars          (freeVars)
+import Core.Module            (Fun (..), InstanceDefn (..), Module (..), declaredInstance, instanceHead)
+import Core.Position          (Located (..), Pos)
+import TypeSystem.Classes     (renderPred)
+import TypeSystem.Common      (Subst (..), substituteType, typeVarsInOrder)
+import TypeSystem.Holds       (Holds, holdsOf, isLinear)
+import TypeSystem.Reach       (Node (..), Reached (..), at, firstPos, new, typeAt)
+import TypeSystem.Reach.Calls (keptBy)
+import TypeSystem.Reach.Parts (Parts (direct, opaque), partsOf)
+import TypeSystem.Signatures  (InstanceOf (..), Name, Scheme (..), Signatures (..), Ty, arrowOf, isVar, matching, methodOf, plain)
 import TypeSystem.Types
 
 import           Control.Monad                    (forM_, unless, when, zipWithM)
 import           Control.Monad.Trans.State.Strict (State, execState, get, gets, modify')
-import           Data.ByteString                  (ByteString)
 import qualified Data.ByteString.Char8 as C8
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
@@ -34,11 +35,7 @@ import           Data.String.Interpolate          (iii)
 --
 -- What has something linear in it is linear too: see 'TypeSystem.Holds'. A type
 -- variable could stand for something linear if it's marked once, and then the
--- function treats what's of its type as linear, and a List of that. See
--- notes/allocation.md.
-
-type Name = ByteString
-type Ty = Type Name
+-- function treats what's of its type as linear, and a List of that.
 
 data Holding
     = Owned     -- ^ linear, to be used up
@@ -68,6 +65,9 @@ data Env =
         , trying :: !Bool
           -- ^ whether this is to see if it can be used with something linear. Then
           -- what it gives can view that still, as whoever uses it knows from its type.
+        , mayKeepOwn :: ![Bool]
+          -- ^ which of the parameters of the top-level function that this is, if it's
+          -- one, its result can still view, as its type says so to whoever calls it
         }
 
 data Checking =
@@ -99,7 +99,10 @@ checkLinear given typed reached
 
     kinds = holdsIn known
 
-    check fun@(Fun f _) = errorsOf False known kinds (M.findWithDefault mempty f headOnce <> M.findWithDefault mempty f promised) fun
+    -- Whatever uses an instance's method goes by the class's type for it.
+    check fun@(Fun f _) = errorsOf False (f `S.notMember` ofInstances) known kinds (M.findWithDefault mempty f headOnce <> M.findWithDefault mempty f promised) fun
+
+    ofInstances = S.fromList [ f | InstanceDefn _ _ _ ms <- instances, (_, f) <- ms ]
 
     -- Whatever uses a method doesn't know which instance's it is, so they all have to
     -- only view what the class says that they do.
@@ -144,16 +147,17 @@ markedIn ins = \case
     TyVar v -> v `S.member` inOnce ins
     _       -> False
 
-errorsOf :: Bool -> Signatures -> Holds Name -> Set Name -> Fun (Expr Node Name) Name -> [Located Name]
-errorsOf try known kinds extra (Fun f e)
+errorsOf :: Bool -> Bool -> Signatures -> Holds Name -> Set Name -> Fun (Expr Node Name) Name -> [Located Name]
+errorsOf try byItsType known kinds extra (Fun f e)
     | f == "Core.Allocator.leave" = []
     | otherwise = reverse (errors (execState check (Checking 0 mempty mempty [])))
     where
     t   = maybe (typeAt e) (\(Scheme _ s) -> plain s) (M.lookup f (sgFunctions known))
-    env = Env mempty 0 known (M.findWithDefault mempty f (sgOnce known) <> extra) kinds try
+    env = Env mempty 0 known (M.findWithDefault mempty f (sgOnce known) <> extra) kinds try []
+    told = if byItsType then keptBy known (M.lookup f (sgFunctions known)) t t else []
 
     check = case e of
-        Lam {} -> () <$ expr env Keep (Just t) e
+        Lam {} -> () <$ expr env { mayKeepOwn = told } Keep (Just t) e
         _ | linear env t, not (shareable mempty e) ->
               complain (firstPos e) "a top-level value can be used any number of times, so it can't be linear, unless it's a constructor with no fields"
           | otherwise -> () <$ expr env Keep (Just t) e
@@ -187,9 +191,6 @@ functional :: Env -> Ty -> Bool
 functional env t = opaque parts || any isVar (S.toList (direct parts))
     where
     parts = partsOf (sigs env) t
-    isVar = \case
-        TyVar _ -> True
-        _       -> False
 
 viewed :: Ty -> Bool
 viewed = \case
@@ -260,13 +261,13 @@ expr env want expected e = do
                 (ps, r) = case arrowOf t of
                               Just (ps', r') | length ps' == length vs -> (ps', Just r')
                               _ -> maybe ([], Nothing) (fmap Just) (arrowOf (plain (nodeType n)))
-                inner   = env { level = level env + 1 }
+                inner   = env { level = level env + 1, mayKeepOwn = [] }
             ls <- zipWithM (\v p -> (,) v <$> if linear env p then linearLocal inner (if viewed p then Viewed else Owned) p v mempty mempty
                                                               else ordinary inner p mempty) vs ps
             result <- expr inner { locals = M.fromList ls <> locals env } Keep r b
             mapM_ (usedUp (nodePos n)) ls
             let own = S.fromList [ ident l | (_, l) <- ls ]
-            forM_ (take 1 [ v | (v, l) <- ls, not (trying env), holding l == Viewed, ident l `S.member` result ]) $ \v ->
+            forM_ (take 1 [ v | ((v, l), told) <- zip ls (mayKeepOwn env <> repeat False), not (trying env || told), holding l == Viewed, ident l `S.member` result ]) $ \v ->
                 complain (nodePos n) [iii|#{renderName v} is only viewed here, but what this gives could still need it|]
             still (nodePos n) result
             pure ((captured (freeVars e)) S.\\ own)
@@ -470,7 +471,7 @@ viewing known funs = go known { sgViewed = sgViewed known <> M.map said (sgFunct
         can fun vs | fits fun vs = vs
                    | otherwise   = foldl (\ok v -> if fits fun (S.insert v ok) then S.insert v ok else ok) mempty vs
 
-        fits fun vs = S.null vs || null (errorsOf True now kinds vs fun)
+        fits fun vs = S.null vs || null (errorsOf True False now kinds vs fun)
 
 onlyViewed :: Name -> Ty -> Bool
 onlyViewed x = \case
@@ -535,8 +536,10 @@ bindings pos how t0 from inside p0 env = go t0 p0
 
     fields t c ps = concat <$> zipWithM go (fieldTypes (sigs env) t c) ps
 
+-- | The types of a constructor's fields, with the marks of those that are functions:
+-- what's put there has been checked to keep them.
 fieldTypes :: Signatures -> Ty -> Name -> [Ty]
-fieldTypes known t c = map (withoutMarks . plain . substituteType (matching whole t)) fields
+fieldTypes known t c = map (plain . substituteType (matching whole t)) fields
     where
     Scheme _ ct     = fromMaybe (Scheme [] (TyCon c)) (M.lookup c (sgFunctions known))
     (fields, whole) = fromMaybe ([], ct) (arrowOf (plain ct))

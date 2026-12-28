@@ -58,8 +58,9 @@ data Type s = TyVar s
               -- needed: the f of f{e} a, at List a. Given an effect, which can
               -- only be {}, it's just the type (see 'tyApp').
             | TyMark !Mark !(Type s)
-              -- ^ What a signature promises about memory. Only 'TypeSystem.Reach'
-              -- and 'TypeSystem.Linear' see these: see 'withoutMarks'.
+              -- ^ What a signature promises about memory. Only 'TypeSystem.Marks',
+              -- 'TypeSystem.Reach' and 'TypeSystem.Linear' see these: see
+              -- 'withoutMarks'.
                 deriving (Eq, Ord)
 
 data Mark

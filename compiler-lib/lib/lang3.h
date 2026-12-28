@@ -32,15 +32,16 @@ extern char *l3_hp, *l3_heap_end;
 enum { L3_REGION = 1024 * 1024 * 1024 };
 
 /* A region starts at a multiple of its size, so an address says which one it's
-   in. A heap's starts with this. */
-enum { L3_FREED = 32 };
+   in. A heap's starts with this, which has to be as CodeGen/Arena.hs says. */
+enum { L3_LISTS = 53 };
 
 typedef struct l3_arena {
-    char            *freed[L3_FREED + 1]; /* the freed objects of each size, in words */
+    /* The freed objects of each size: 1 to 32 words, and then four sizes for each time
+       it doubles, up to 1,024. The first list isn't used. */
+    char            *freed[L3_LISTS];
     char            *hp, *end;            /* out of date while it's in use */
     struct l3_arena *next;
-    /* Only counted in a debug build, for bytesThrough and bytesPeak. The compiler
-       and Core.linux-x86_64.s know where these are. */
+    /* Only counted in a debug build, for bytesThrough and bytesPeak. */
     int64_t          reused, given_back;  /* bytes, ever */
     int64_t          peak;                /* the most held at any free, with this header */
 } l3_arena;

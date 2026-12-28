@@ -48,7 +48,7 @@ implementations = M.fromList
     , ("Core.Allocator.arenaEnter", const (pure (VInt 0)))
     , ("Core.Allocator.arenaLeave", const (pure unit))
     , ("Core.Allocator.arenaFree", const (pure unit))
-    , ("Core.Allocator.bytesHeld", const (pure (VInt 0)))
+    , ("Core.Allocator.bytesHeld", const (pure (VInt (-1))))
     , ("Core.Allocator.bytesThrough", const (pure (VInt (-1))))
     , ("Core.Allocator.bytesPeak", const (pure (VInt (-1))))
     , ("Core.IO.putLine", \case

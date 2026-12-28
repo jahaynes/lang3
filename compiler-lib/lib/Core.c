@@ -117,9 +117,12 @@ WEAK int64_t l3_host_Core_Allocator_bytesHeld(int64_t unit)
 {
     (void)unit;
     int64_t used = l3_hp - (char *)(l3_arena_in_use + 1);
-    for (int64_t words = 1; words <= L3_FREED; words++)
-        for (char *p = l3_arena_in_use->freed[words]; p; p = *(char **)p)
+    for (int64_t list = 1, words = 1, step = 1; list < L3_LISTS; list++, words += step) {
+        for (char *p = l3_arena_in_use->freed[list]; p; p = *(char **)p)
             used -= 8 * words;
+        if (list >= 32 && list % 4 == 0)
+            step = words / 4;
+    }
     return used;
 }
 

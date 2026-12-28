@@ -32,7 +32,7 @@ linuxX86_64 =
              , platformRuntime      = ["Core.linux-x86_64.s"]
              , platformSymbolPrefix = ""
              , platformAssembler    = ["as"]
-             , platformDefine       = \s -> ["--defsym", s <> "=1"]
+             , platformDefine       = \s n -> ["--defsym", s <> "=" <> show n]
              , platformCompiler     = ["cc", "-c", "-O2"]
              , platformLinker       = ["ld"]
              , platformLibcLinker   = ["cc", "-no-pie"]
@@ -47,7 +47,7 @@ darwinArm64 =
              , platformRuntime      = ["runtime.c", "Core.c"]
              , platformSymbolPrefix = "_"
              , platformAssembler    = cc <> ["-c"]
-             , platformDefine       = const []
+             , platformDefine       = \_ _ -> []
              , platformCompiler     = cc <> ["-c", "-O2"]
              , platformLinker       = cc
              , platformLibcLinker   = cc

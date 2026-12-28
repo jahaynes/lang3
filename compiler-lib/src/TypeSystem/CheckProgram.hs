@@ -11,7 +11,9 @@ import Transform.Arenas       (withoutArenas)
 import TypeSystem.InferModule (inferModuleWith)
 import TypeSystem.Interface   (Interface, imported, interfaceOf)
 import TypeSystem.Linear      (checkLinear)
-import TypeSystem.Reach       (Signatures, checkReach, signaturesOf)
+import TypeSystem.Marks       (checkMarks)
+import TypeSystem.Reach       (checkReach)
+import TypeSystem.Signatures  (Signatures, signaturesOf)
 import TypeSystem.Types       (Type)
 
 import           Data.Bifunctor  (first)
@@ -30,6 +32,7 @@ checkProgram = inImportOrder "checked" (\m -> (lmName m, lmImports m)) $
     \(LoadedModule name imports exports md) named -> do
         let deps  = map (fst . snd) named
             named' = first (unqualifyOwn name . renderLocated)
+        named' (checkMarks md)
         inferred <- named' (inferModuleWith (imported deps) md)
         let known = foldMap (snd . snd) named :: Signatures
             sigs  = signaturesOf known md inferred <> known

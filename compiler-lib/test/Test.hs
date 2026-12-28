@@ -20,6 +20,7 @@ import qualified TypeSystem.EffectsTest
 import qualified TypeSystem.InferTest
 import qualified TypeSystem.LinearTest
 import qualified TypeSystem.ReachTest
+import qualified TypeSystem.RulesTest
 
 import Test.Tasty (defaultMain, testGroup)
 
@@ -31,6 +32,7 @@ main = defaultMain $ testGroup "compiler-lib"
     , TypeSystem.InferTest.tests
     , TypeSystem.LinearTest.tests
     , TypeSystem.ReachTest.tests
+    , TypeSystem.RulesTest.tests
     , TypeSystem.EffectsTest.tests
     , TypeSystem.CheckProgramTest.tests
     , Transform.MonomorphiseTest.tests

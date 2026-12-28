@@ -2,7 +2,8 @@ module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
-import CodeGen.Assembly                       (Placed (..), argArea, comparison, freesObjects, givenBack, hostArgArea, ins, inverse, largestFreed, mangle, peak, placed, reused, stringData, trapMessages)
+import CodeGen.Arena                          (freedList, givenBack, hp, peak, regionBytes, reused, sizeInWords)
+import CodeGen.Assembly                       (Placed (..), argArea, comparison, freesObjects, hostArgArea, ins, inverse, mangle, placed, stringData, trapMessages)
 import CodeGen.Mode                            (Mode (..))
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
@@ -105,23 +106,22 @@ instr ctx = \case
     LoadFunAddr d l      -> pure (lea d (sym l))
     Call f _ _           -> pure (ins [i|call #{target f}|])
     -- An arena starts with its freed objects, a list for each size, and at a
-    -- multiple of its own size: see lang3.h.
-    Free s n | n > largestFreed -> pure mempty
-             | otherwise        -> pure $ mconcat
+    -- multiple of its own size: see 'CodeGen.Arena'.
+    Free s n             -> pure $ flip foldMap (freedList n) $ \list -> mconcat
         [ op2 "mov" (reg scratch) (reg s)
-        , op2 "and" (reg scratch) "-0x40000000"
-        , if counts ctx then countFree s n else mempty
-        , copyWord (field s 0) (field scratch n)
-        , op2 "mov" (field scratch n) (reg s)
+        , op2 "and" (reg scratch) (intDec (negate regionBytes))
+        , if counts ctx then countFree s (sizeInWords n) else mempty
+        , copyWord (field s 0) (field scratch list)
+        , op2 "mov" (field scratch list) (reg s)
         , if counts ctx then op2 "movabs" (reg scratch) "0xA5A5A5A5A5A5A5A5" <> foldMap (\o -> op2 "mov" (field s o) (reg scratch)) [1 .. n - 1] else mempty
         ]
-    Alloc d n | frees ctx, n > 1, n <= largestFreed -> (\new -> mconcat
+    Alloc d n | frees ctx, n > 1, Just list <- freedList n -> (\new -> mconcat
         [ op2 "mov" (reg scratch) "qword ptr [rip + l3_arena_in_use]"
-        , op2 "mov" (reg d) (field scratch n)
+        , op2 "mov" (reg d) (field scratch list)
         , op2 "test" (reg d) (reg d)
         , ins "jz 2f"
-        , copyWord (field scratch n) (field d 0)
-        , if counts ctx then op2 "add" (field scratch reused) (intDec (8 * n)) else mempty
+        , copyWord (field scratch list) (field d 0)
+        , if counts ctx then op2 "add" (field scratch reused) (intDec (8 * sizeInWords n)) else mempty
         , ins "jmp 3f"
         , "2:\n"
         , new
@@ -129,7 +129,7 @@ instr ctx = \case
         ]) <$> instr ctx { frees = False } (Alloc d n)
     Alloc d n            -> pure $ mconcat
         [ op2 "mov" (reg d) "qword ptr [rip + l3_hp]"
-        , op2 "lea" (reg scratch) [i|[#{reg d} + #{8 * max 1 n}]|]
+        , op2 "lea" (reg scratch) [i|[#{reg d} + #{8 * sizeInWords (max 1 n)}]|]
         , op2 "cmp" (reg scratch) "qword ptr [rip + l3_heap_end]"
         , ins "ja l3_out_of_memory"
         , op2 "mov" "qword ptr [rip + l3_hp]" (reg scratch)
@@ -153,7 +153,7 @@ copyWord to from = op2 "movq" "xmm0" from <> op2 "movq" to "xmm0"
 countFree :: Reg -> Int -> Builder
 countFree s n = mconcat
     [ ins [i|push #{reg held}|]
-    , op2 "mov" (reg held) (field scratch 33)
+    , op2 "mov" (reg held) (field scratch hp)
     , op2 "cmp" (reg scratch) "qword ptr [rip + l3_arena_in_use]"
     , ins "jne 1f"
     , op2 "mov" (reg held) "qword ptr [rip + l3_hp]"

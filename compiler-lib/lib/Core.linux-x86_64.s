@@ -165,15 +165,8 @@ fill:
 1:
     ret
 
-# Where these are in lang3.h's l3_arena, and how big it is.
-.equ arena_freed, 33
-.equ arena_hp, 264
-.equ arena_end, 272
-.equ arena_next, 280
-.equ arena_reused, 288
-.equ arena_given_back, 296
-.equ arena_peak, 304
-.equ arena_size, 312
+# The compiler says where things are in an arena, arena_hp and so on: see
+# CodeGen/Arena.hs.
 
 # An arena that's freed keeps this much of its memory for the next one.
 .equ kept, 1024 * 1024
@@ -259,17 +252,26 @@ l3_host_Core_Allocator_bytesHeld:
     mov rax, qword ptr [rip + l3_hp]
     sub rax, rdx
     sub rax, arena_size
-    mov ecx, 1
+    mov ecx, 1                  # the list, the bytes of what's in it, and how many more in the next
+    mov edi, 8
+    mov r8d, 8
 1:
     mov rsi, qword ptr [rdx + 8 * rcx]
     jmp 3f
 2:
-    lea rdi, [8 * rcx]
     sub rax, rdi
     mov rsi, qword ptr [rsi]
 3:
     test rsi, rsi
     jnz 2b
+    cmp ecx, 32
+    jb 4f
+    test cl, 3
+    jnz 4f
+    mov r8, rdi
+    shr r8, 2
+4:
+    add rdi, r8
     inc ecx
     cmp ecx, arena_freed
     jb 1b

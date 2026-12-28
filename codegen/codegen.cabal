@@ -29,6 +29,7 @@ library
                       CodeGen.AbstractMachine.InstructionSet
                       CodeGen.AbstractMachine.Link
                       CodeGen.AbstractMachine.Pretty
+                      CodeGen.Arena
                       CodeGen.Arm64.Emit
                       CodeGen.Arm64.Target
                       CodeGen.Assembly

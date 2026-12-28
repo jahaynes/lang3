@@ -2,8 +2,9 @@ module CodeGen.Arm64.Emit ( emitAssembly
                           ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
+import CodeGen.Arena                          (freedList, givenBack, hp, peak, regionBytes, reused, sizeInWords)
 import CodeGen.Arm64.Target                   (regName, scratch, scratch')
-import CodeGen.Assembly                       (Placed (..), argArea, comparison, freesObjects, givenBack, hostArgArea, ins, inverse, largestFreed, mangle, peak, placed, reused, stringData, trapMessages)
+import CodeGen.Assembly                       (Placed (..), argArea, comparison, freesObjects, hostArgArea, ins, inverse, mangle, placed, stringData, trapMessages)
 import CodeGen.Mode                            (Mode (..))
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
@@ -109,24 +110,23 @@ instr ctx out = \case
     LoadFunAddr d l      -> pure (loadAddr d (sym l))
     Call f _ _           -> pure (call f)
     -- An arena starts with its freed objects, a list for each size, and at a
-    -- multiple of its own size: see Core.c.
-    Free s n | n > largestFreed -> pure mempty
-             | otherwise        -> pure $ mconcat
-        [ op3 "and" (reg scratch) (reg s) "#0xffffffffc0000000"
-        , if counts ctx then countFree s n else mempty
-        , memory "ldr" scratch' (reg scratch) n
+    -- multiple of its own size: see 'CodeGen.Arena'.
+    Free s n             -> pure $ flip foldMap (freedList n) $ \list -> mconcat
+        [ op3 "and" (reg scratch) (reg s) [i|\#-#{regionBytes}|]
+        , if counts ctx then countFree s (sizeInWords n) else mempty
+        , memory "ldr" scratch' (reg scratch) list
         , memory "str" scratch' (reg s) 0
-        , memory "str" s (reg scratch) n
+        , memory "str" s (reg scratch) list
         , if counts ctx then loadInt scratch' (fromIntegral (0xA5A5A5A5A5A5A5A5 :: Word64)) <> foldMap (memory "str" scratch' (reg s)) [1 .. n - 1] else mempty
         ]
-    Alloc d n | frees ctx, n > 1, n <= largestFreed -> (\new -> mconcat
+    Alloc d n | frees ctx, n > 1, Just list <- freedList n -> (\new -> mconcat
         [ op2 "adrp" (reg scratch) "_l3_arena_in_use@PAGE"
         , op2 "ldr" (reg scratch) [i|[#{reg scratch}, _l3_arena_in_use@PAGEOFF]|]
-        , memory "ldr" d (reg scratch) n
+        , memory "ldr" d (reg scratch) list
         , op2 "cbz" (reg d) "2f"
         , memory "ldr" scratch' (reg d) 0
-        , memory "str" scratch' (reg scratch) n
-        , if counts ctx then countIn reused scratch' n else mempty
+        , memory "str" scratch' (reg scratch) list
+        , if counts ctx then countIn reused scratch' (sizeInWords n) else mempty
         , ins "b 3f"
         , "2:\n"
         , new
@@ -135,7 +135,7 @@ instr ctx out = \case
     Alloc d n            -> pure $ mconcat
         [ op2 "adrp" (reg scratch) "_l3_hp@PAGE"
         , op2 "ldr" (reg d) [i|[#{reg scratch}, _l3_hp@PAGEOFF]|]
-        , loadInt scratch' (8 * max 1 n)
+        , loadInt scratch' (8 * sizeInWords (max 1 n))
         , op3 "add" (reg scratch') (reg d) (reg scratch')
         , op2 "str" (reg scratch') [i|[#{reg scratch}, _l3_hp@PAGEOFF]|]
         , op2 "adrp" (reg scratch) "_l3_heap_end@PAGE"
@@ -158,7 +158,7 @@ instr ctx out = \case
 countIn :: Int -> Reg -> Int -> Builder
 countIn field tmp n = mconcat
     [ memory "ldr" tmp (reg scratch) field
-    , op3 "add" (reg tmp) (reg tmp) [i|\##{8 * n}|]
+    , foldMap (\k -> op3 "add" (reg tmp) (reg tmp) [i|\##{k}|]) (filter (> 0) [8 * n .&. 0xfff, 8 * n .&. 0xfff000])
     , memory "str" tmp (reg scratch) field
     ]
 
@@ -168,7 +168,7 @@ countIn field tmp n = mconcat
 countFree :: Reg -> Int -> Builder
 countFree s n = mconcat
     [ ins [i|stp #{reg held}, #{reg tmp}, [sp, \#-16]!|]
-    , memory "ldr" held (reg scratch) 33
+    , memory "ldr" held (reg scratch) hp
     , op2 "adrp" (reg scratch') "_l3_arena_in_use@PAGE"
     , op2 "ldr" (reg scratch') [i|[#{reg scratch'}, _l3_arena_in_use@PAGEOFF]|]
     , op2 "cmp" (reg scratch') (reg scratch)

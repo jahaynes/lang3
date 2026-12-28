@@ -196,7 +196,7 @@ function coreHost(heap, runtime) {
             arenaEnter: () => 0n,
             arenaLeave: () => undefined,
             arenaFree: () => undefined,
-            bytesHeld: () => 0n,
+            bytesHeld: () => -1n,
             bytesThrough: () => -1n,
             bytesPeak: () => -1n,
         },
