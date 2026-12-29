@@ -1,12 +1,11 @@
 module TypeSystem.Reach.Calls ( callWith
-                              , keptBy
                               , parameter
                               ) where
 
 import TypeSystem.Common      (Subst (..), substituteType, typeVarsInOrder)
 import TypeSystem.Reach.Parts (Parts (..), everything, mayKeep, mentioned, partsOf, unkept)
 import TypeSystem.Reach.Value
-import TypeSystem.Signatures  (Name, Scheme (..), Signatures (..), Ty, arrowOf, isVar, matching, plain)
+import TypeSystem.Signatures  (Name, Signatures (..), Ty, arrowOf, isVar, matching, plain)
 import TypeSystem.Types
 
 import           Data.List       (partition)
@@ -55,16 +54,6 @@ callWith sigs caller f t xs = case calls f of
             (Just o, _)
                 | was == ty    -> only (S.singleton o)
                 | otherwise    -> S.map (\h -> h { heldType = ty }) . only (S.singleton o)
-
--- | Whether what a call gives could need anything of each of its arguments: a
--- view List a's elements could be, if an a could. That's for a function at a type,
--- given how it was declared, if it's a top level, and otherwise its marks.
-keptBy :: Signatures -> Maybe Scheme -> Ty -> Ty -> [Bool]
-keptBy sigs known t marks = [ root `S.member` roots | (root, _) <- args ] <> repeat True
-    where
-    f     = maybe (Typed marks) (\(Scheme ctx d) -> Global ctx d t) known
-    args  = zip (map (Param 0) [0 ..]) (maybe [] fst (arrowOf =<< signature f))
-    roots = S.map heldRoot (holds (callWith sigs (Caller 0) (Value mempty (Just f)) t [ parameter sigs root p | (root, p) <- args ]))
 
 -- | A parameter, or a function that's only known by its type.
 parameter :: Signatures -> Root -> Ty -> Value

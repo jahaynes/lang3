@@ -96,12 +96,6 @@ runAbstractMachine maxCalls prog = enter start (entryAddr prog)
         Alloc d n        ->
             let (m', addr) = alloc m n
             in pure (set m' d addr)
-        -- So that any use of it after this fails, and freeing it again.
-        Free s n         -> do
-            addr <- reg m s
-            if all (`IM.member` heap m) [addr .. addr + n - 1]
-                then pure m { heap = foldr IM.delete (heap m) [addr .. addr + n - 1] }
-                else failWith [i|free of unallocated address #{addr}|]
         WriteHeap d o s  -> do
             addr <- (+ o) <$> reg m d
             v    <- reg m s

@@ -134,7 +134,7 @@ rightAssoc operand symbol = do
     (symbol <*> pure x <*> rightAssoc operand symbol) <|> pure x
 
 parseApply :: Parser ParseState (Expr Pos ByteString)
-parseApply = parseCase <|> parseOpen <|> parseApp <?> "an expression"
+parseApply = parseCase <|> parseApp <?> "an expression"
 
     where
     parseApp = do
@@ -163,25 +163,6 @@ parseApply = parseCase <|> parseOpen <|> parseApp <?> "an expression"
 parseAt :: Parser ParseState (Pos, ByteString)
 parseAt = (,) <$> here <*> (token TAt *> parseLowerStart)
 
--- | open e of ... It's an ordinary name anywhere else.
-parseOpen :: Parser ParseState (Expr Pos ByteString)
-parseOpen = do
-    pos       <- here
-    scrut     <- token (TLowerStart "open") *> parseExpr <* token TOf
-    (a, alts) <- parseAlternatives1 parseAlt
-    let opened = [ (opening p, e) | (p, e) <- a : alts ]
-    if any (isOpen . fst) opened
-        then pure (Case pos scrut opened)
-        else because "open has to have a pattern with a constructor, to say what it opens"
-    where
-    opening = \case
-        PDataCon c ps -> POpen c (map opening ps)
-        p             -> p
-
-    isOpen = \case
-        POpen _ _ -> True
-        _         -> False
-
 parseAlt :: Parser ParseState (Pattern ByteString, Expr Pos ByteString)
 parseAlt = do
     p <- parsePattern
@@ -191,7 +172,7 @@ parseAlt = do
 parseCase :: Parser ParseState (Expr Pos ByteString)
 parseCase = do
     pos       <- here
-    scrut     <- (token TCase <|> token TView) *> parseExpr <* token TOf
+    scrut     <- token TCase *> parseExpr <* token TOf
     (a, alts) <- parseAlternatives1 parseAlt
     pure $ Case pos scrut (a : alts)
 

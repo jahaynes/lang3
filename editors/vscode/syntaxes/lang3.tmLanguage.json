@@ -112,11 +112,10 @@
         },
 
         "data": {
-            "begin": "^(?:(linear)\\s+)?(?:([A-Z][A-Za-z0-9]*)|(\\(\\s*\\)))",
+            "begin": "^(?:([A-Z][A-Za-z0-9]*)|(\\(\\s*\\)))",
             "beginCaptures": {
-                "1": { "name": "keyword.other.linear.lang3" },
-                "2": { "name": "entity.name.type.lang3" },
-                "3": { "name": "entity.name.type.unit.lang3" }
+                "1": { "name": "entity.name.type.lang3" },
+                "2": { "name": "entity.name.type.unit.lang3" }
             },
             "end": "^(?=\\S)(?!--)",
             "patterns": [
@@ -177,9 +176,9 @@
                     }
                 },
                 {
-                    "comment": "view List a, once a, or sealed (a -> b). once and sealed can also be type variables.",
+                    "comment": "view List a, or sealed (a -> b). sealed can also be a type variable.",
                     "name": "storage.modifier.memory.lang3",
-                    "match": "(?:view|once|sealed)(?=\\s+[A-Za-z(])"
+                    "match": "(?:view|sealed)(?=\\s+[A-Za-z(])"
                 },
                 {
                     "name": "variable.parameter.type.lang3",
@@ -281,12 +280,7 @@
                 },
                 {
                     "name": "keyword.control.lang3",
-                    "match": "(?:let|in|if|then|else|case|view|of)(?![A-Za-z0-9])"
-                },
-                {
-                    "comment": "open is an ordinary name anywhere else.",
-                    "name": "keyword.control.lang3",
-                    "match": "open(?=\\s.*\\sof(?![A-Za-z0-9]))"
+                    "match": "(?:let|in|if|then|else|case|of)(?![A-Za-z0-9])"
                 },
                 {
                     "name": "keyword.other.lang3",

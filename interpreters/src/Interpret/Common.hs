@@ -149,7 +149,6 @@ match pat v =
         (PVar x,         _)        -> Just [(x, v)]
         (PLitInt n,      VInt m)   | n == m -> Just []
         (PLitWord n,     VWord m)  | n == m -> Just []
-        (POpen c ps,     _)        -> match (PDataCon c ps) v
         (PDataCon c ps,  VData d xs)
             | c == d && length ps == length xs ->
                 concat <$> sequence (zipWith match ps xs)

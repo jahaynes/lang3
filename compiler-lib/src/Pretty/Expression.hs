@@ -111,7 +111,6 @@ patternBS toBS = go
         PLitWord n    -> C8.pack (show n <> "w")
         PVar v        -> toBS v
         PDataCon c ps -> C8.unwords (toBS c : map sub ps)
-        POpen c ps    -> C8.unwords (toBS c : map sub ps)
         PWild         -> "_"
 
     sub p | needsParens p = "(" <> go p <> ")"
@@ -119,7 +118,6 @@ patternBS toBS = go
 
     needsParens = \case
         PDataCon _ (_:_) -> True
-        POpen _ (_:_)    -> True
         PLitInt n        -> n < 0
         _                -> False
 

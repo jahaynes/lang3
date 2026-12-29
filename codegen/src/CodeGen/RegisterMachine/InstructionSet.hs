@@ -44,7 +44,6 @@ data Instr r l
     | LoadFunAddr !r !l
     | Call !(Callee r l) ![r] ![r]
     | Alloc !r !Int
-    | Free !r !Int
     | WriteHeap !r !Int !r
     | ReadHeap !r !r !Int
     | HostArg !Int !r
@@ -102,7 +101,6 @@ instrDefs = \case
     LoadFunAddr d _  -> [d]
     Call _ _ ds      -> ds
     Alloc d _        -> [d]
-    Free{}           -> []
     WriteHeap{}      -> []
     ReadHeap d _ _   -> [d]
     HostArg{}        -> []
@@ -123,7 +121,6 @@ instrUses = \case
     LoadFunAddr{}    -> []
     Call f us _      -> calleeRegs f <> us
     Alloc{}          -> []
-    Free s _         -> [s]
     WriteHeap d _ s  -> [d, s]
     ReadHeap _ s _   -> [s]
     HostArg _ s      -> [s]
@@ -170,7 +167,6 @@ mapInstr f = \case
     LoadFunAddr d l    -> LoadFunAddr (f d) l
     Call c us ds       -> Call (mapCallee f c) (map f us) (map f ds)
     Alloc d n          -> Alloc (f d) n
-    Free s n           -> Free (f s) n
     WriteHeap d o s    -> WriteHeap (f d) o (f s)
     ReadHeap d s o     -> ReadHeap (f d) (f s) o
     HostArg k s        -> HostArg k (f s)

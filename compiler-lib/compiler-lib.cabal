@@ -60,7 +60,6 @@ library
                       Transform.Monomorphise.Program
                       Transform.Monomorphise.Specialise
                       Transform.Names
-                      Transform.Opens
                       TypeSystem.CallGraph
                       TypeSystem.CheckProgram
                       TypeSystem.Class
@@ -68,12 +67,10 @@ library
                       TypeSystem.Common
                       TypeSystem.ConstraintSolver
                       TypeSystem.Effects
-                      TypeSystem.Holds
                       TypeSystem.InferExpression
                       TypeSystem.InferModule
                       TypeSystem.Interface
                       TypeSystem.Kinds
-                      TypeSystem.Linear
                       TypeSystem.Marks
                       TypeSystem.Reach
                       TypeSystem.Reach.Calls
@@ -117,7 +114,6 @@ test-suite compiler-lib-test
                       TypeSystem.CheckProgramTest
                       TypeSystem.EffectsTest
                       TypeSystem.InferTest
-                      TypeSystem.LinearTest
                       TypeSystem.ReachTest
                       TypeSystem.RulesTest
     build-depends:

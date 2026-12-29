@@ -139,7 +139,6 @@ renamePattern rs = go
     go = \case
         PVar v        -> PVar (M.findWithDefault v v rs)
         PDataCon c ps -> PDataCon c (map go ps)
-        POpen c ps    -> POpen c (map go ps)
         p             -> p
 
 asLet :: (Monad m, Ord s, IsString s)

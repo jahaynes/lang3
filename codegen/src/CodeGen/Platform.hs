@@ -30,7 +30,7 @@ import           System.Process             (rawSystem, readProcessWithExitCode)
 data Platform =
     Platform { platformName         :: !String
              , platformTarget       :: !Target
-             , platformAssembly     :: !(Mode -> Program Reg -> Either ByteString BL.ByteString)
+             , platformAssembly     :: !(Program Reg -> Either ByteString BL.ByteString)
              , platformRuntime      :: ![FilePath]
              , platformSymbolPrefix :: !ByteString
              , platformAssembler    :: ![String]
@@ -57,7 +57,7 @@ buildExecutable mode platform files libraries out prog = do
     objFile = out <> ".0.o"
 
     build lib numbered = do
-        asm <- except (platformAssembly platform mode prog)
+        asm <- except (platformAssembly platform prog)
         liftIO (BL.writeFile asmFile asm)
         tool (platformAssembler platform) ["-o", objFile, asmFile]
         objects <- traverse (object lib) numbered

@@ -10,7 +10,6 @@ import Transform.Arenas
 import TypeSystem.CheckProgram
 import TypeSystem.InferModule (inferModuleWith)
 import TypeSystem.Interface
-import TypeSystem.Linear
 import TypeSystem.Marks
 import TypeSystem.Reach
 import TypeSystem.Signatures
@@ -40,10 +39,9 @@ one lib (LoadedModule name imports exports md) = do
     inferred <- named' (inferModuleWith (imported deps) md)
     let sigs = signaturesOf known md inferred <> known
     reached <- named' (checkReach sigs md inferred)
-    (once, sigs') <- named' (checkLinear sigs inferred reached)
-    let typed = withoutArenas once inferred
+    let typed = withoutArenas reached inferred
     iface <- interfaceOf name exports deps typed
-    pure (iface, sigs', CheckedModule name imports deps iface typed)
+    pure (iface, sigs, CheckedModule name imports deps iface typed)
 
 quick :: Lib -> ByteString -> Either ByteString [CheckedModule]
 quick (Lib lib) src = do

@@ -1,7 +1,6 @@
 module CodeGen.Assembly ( Placed (..)
                         , argArea
                         , comparison
-                        , freesObjects
                         , hostArgArea
                         , ins
                         , inverse
@@ -47,10 +46,6 @@ stringData name s =
 
 trapMessages :: Program r -> [ByteString]
 trapMessages prog = nub [ msg | f <- toList (programFunctions prog), Block _ _ (Trap msg) <- funBlocks f ]
-
--- | Whether the program frees any objects, for others to be put there.
-freesObjects :: Program r -> Bool
-freesObjects prog = or [ True | f <- toList (programFunctions prog), b <- funBlocks f, Free{} <- blockBody b ]
 
 -- | How many arguments go through the argument area, at most.
 argArea :: Program r -> Int

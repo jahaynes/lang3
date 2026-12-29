@@ -57,8 +57,6 @@ data Module a s =
            , getFunDefns  :: ![Fun a s]
            , getClasses   :: ![ClassDefn s]
            , getInstances :: ![InstanceDefn s]
-           , getLinear    :: ![s]
-             -- ^ the data types declared linear
            , getContexts  :: !(Map s [Pred s])
              -- ^ each typed function's context, in its own type variables
            , getPrimitives :: ![TypeSig s]
@@ -68,11 +66,11 @@ data Module a s =
            } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Module a s) where
-    Module dds fos tss fds cls ins lin ctx prs pos <> Module dds' fos' tss' fds' cls' ins' lin' ctx' prs' pos' =
-        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (lin <> lin') (ctx <> ctx') (prs <> prs') (pos' <> pos)
+    Module dds fos tss fds cls ins ctx prs pos <> Module dds' fos' tss' fds' cls' ins' ctx' prs' pos' =
+        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs') (pos' <> pos)
 
 instance Ord s => Monoid (Module a s) where
-    mempty = Module [] [] [] [] [] [] [] mempty [] mempty
+    mempty = Module [] [] [] [] [] [] mempty [] mempty
 
 -- | A class: its superclasses, its name, its type variable, and its
 -- methods' types.

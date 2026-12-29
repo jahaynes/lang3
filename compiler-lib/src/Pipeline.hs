@@ -20,7 +20,6 @@ import Transform.EtaSaturate          (etaSaturateWith)
 import Transform.Hoist                (hoist)
 import Transform.Monomorphise.Module  (monomorphise)
 import Transform.Monomorphise.Program (monomorphiseChecked)
-import Transform.Opens                (settleOpens)
 import TypeSystem.CheckProgram        (CheckedModule (..), checkProgram)
 import TypeSystem.InferModule         (inferModule)
 import TypeSystem.Interface           (checkInstanceOrigins, nullaryFunctions)
@@ -54,7 +53,7 @@ compileModules optimisations checked = do
     pure [ (cmName c, if cmName c == mainModuleName then NModule (gs <> [start fs]) else m)
          | (c, m@(NModule gs)) <- zip checked ms ]
     where
-    saturate c = (settleOpens checked <$> monomorphiseChecked c) >>= etaSaturateWith (nullaryFunctions (cmImported c))
+    saturate c = monomorphiseChecked c >>= etaSaturateWith (nullaryFunctions (cmImported c))
 
 foreignsOf :: [CheckedModule] -> Set ByteString
 foreignsOf checked = S.fromList [ f | c <- checked, TypeSig f _ _ <- getForeigns (cmTyped c) ]

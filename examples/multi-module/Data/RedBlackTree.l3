@@ -10,9 +10,6 @@ instance Foldable RedBlackTree
     fold f z t = case t of
         E -> z
         T _ l x r -> fold f (f (fold f z l) x) r
-    look f z t = case t of
-        E -> z
-        T _ l x r -> look f (f (look f z l) x) r
 
 insert : Ord a => (a, RedBlackTree a) -> RedBlackTree a
 insert x t = blacken (ins x t)

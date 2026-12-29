@@ -171,8 +171,8 @@ fill:
 # An arena that's freed keeps this much of its memory for the next one.
 .equ kept, 1024 * 1024
 
-# Everything is allocated between l3_hp and l3_heap_end, or where an object was
-# freed in l3_arena_in_use, so using an arena is having those be its own.
+# Everything is allocated between l3_hp and l3_heap_end, so using an
+# arena is having those be its own.
 .weak l3_host_Core_Allocator_arenaNew
 l3_host_Core_Allocator_arenaNew:
     mov r8, qword ptr [rip + unused]
@@ -180,13 +180,6 @@ l3_host_Core_Allocator_arenaNew:
     jz l3_new_arena
     mov rax, qword ptr [r8 + arena_next]
     mov qword ptr [rip + unused], rax
-    mov rdi, r8
-    mov ecx, arena_freed
-    xor eax, eax
-    rep stosq
-    mov qword ptr [r8 + arena_reused], rax
-    mov qword ptr [r8 + arena_given_back], rax
-    mov qword ptr [r8 + arena_peak], rax
     lea rax, [r8 + arena_size]
     mov qword ptr [r8 + arena_hp], rax
     mov rax, r8
@@ -244,67 +237,12 @@ l3_host_Core_Allocator_arenaFree:
     mov qword ptr [rip + unused], r8
     ret
 
-# How many bytes the arena in use has given out, without those that have been
-# freed since.
+# How many bytes the arena in use has given out.
 .weak l3_host_Core_Allocator_bytesHeld
 l3_host_Core_Allocator_bytesHeld:
-    mov rdx, qword ptr [rip + l3_arena_in_use]
     mov rax, qword ptr [rip + l3_hp]
-    sub rax, rdx
+    sub rax, qword ptr [rip + l3_arena_in_use]
     sub rax, arena_size
-    mov ecx, 1                  # the list, the bytes of what's in it, and how many more in the next
-    mov edi, 8
-    mov r8d, 8
-1:
-    mov rsi, qword ptr [rdx + 8 * rcx]
-    jmp 3f
-2:
-    sub rax, rdi
-    mov rsi, qword ptr [rsi]
-3:
-    test rsi, rsi
-    jnz 2b
-    cmp ecx, 32
-    jb 4f
-    test cl, 3
-    jnz 4f
-    mov r8, rdi
-    shr r8, 2
-4:
-    add rdi, r8
-    inc ecx
-    cmp ecx, arena_freed
-    jb 1b
-    ret
-
-# How many it has given out since it was made, whether or not they were freed.
-# Only a debug build counts them.
-.weak l3_host_Core_Allocator_bytesThrough
-l3_host_Core_Allocator_bytesThrough:
-.if L3_DEBUG
-    mov rdx, qword ptr [rip + l3_arena_in_use]
-    mov rax, qword ptr [rip + l3_hp]
-    sub rax, rdx
-    sub rax, arena_size
-    add rax, qword ptr [rdx + arena_reused]
-.else
-    mov rax, -1
-.endif
-    ret
-
-# The most it has held at once. That's only ever just before a free, or now.
-.weak l3_host_Core_Allocator_bytesPeak
-l3_host_Core_Allocator_bytesPeak:
-.if L3_DEBUG
-    call l3_host_Core_Allocator_bytesHeld
-    mov rdx, qword ptr [rip + l3_arena_in_use]
-    mov rdx, qword ptr [rdx + arena_peak]
-    sub rdx, arena_size
-    cmp rax, rdx
-    cmovl rax, rdx
-.else
-    mov rax, -1
-.endif
     ret
 
 .section .rodata

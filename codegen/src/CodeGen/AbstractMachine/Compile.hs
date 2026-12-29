@@ -653,7 +653,7 @@ alternatives r ruledOut ((p, body) : rest) arm = do
     saved   <- getsS bindings
     failLbl <- freshLabel
     cons    <- asks envCons
-    match r ruledOut p failLbl (\opened -> mapM_ (emit . uncurry Free) opened >> arm body)
+    match r ruledOut p failLbl (arm body)
     unless (irrefutable cons ruledOut p) $ do
         enter failLbl
         restore saved
@@ -664,12 +664,10 @@ irrefutable cons ruledOut = \case
     PWild         -> True
     PVar{}        -> True
     PDataCon c ps -> maybe False (onlyOneLeft ruledOut) (M.lookup c cons) && all (irrefutable cons S.empty) ps
-    POpen c ps    -> irrefutable cons ruledOut (PDataCon c ps)
     _             -> False
 
 rulesOut :: Map Name Con -> Pattern Name -> Set Int
 rulesOut cons = \case
-    POpen c ps                                        -> rulesOut cons (PDataCon c ps)
     PDataCon c ps | all (irrefutable cons S.empty) ps -> foldMap (S.singleton . conTag) (M.lookup c cons)
     _                                                 -> S.empty
 
@@ -677,30 +675,24 @@ rulesOut cons = \case
 onlyOneLeft :: Set Int -> Con -> Bool
 onlyOneLeft ruledOut con = S.fromList [0 .. conCount con - 1] S.\\ ruledOut == S.singleton (conTag con)
 
--- | What follows is given the objects that the pattern opens, and their sizes.
--- They're only freed once all of it has matched, and its variables are read.
-match :: R -> Set Int -> Pattern Name -> Label -> ([(R, Int)] -> Compile ()) -> Compile ()
-match r0 ruledOut0 pat0 failLbl = go r0 ruledOut0 pat0 []
+match :: R -> Set Int -> Pattern Name -> Label -> Compile () -> Compile ()
+match r0 ruledOut0 pat0 failLbl = go r0 ruledOut0 pat0
     where
-    go r ruledOut pat opened next = case pat of
+    go r ruledOut pat next = case pat of
 
-        PWild -> andThen
+        PWild -> next
 
-        PVar v -> bind v r >> andThen
-
-        POpen c [] -> go r ruledOut (PDataCon c []) opened next
-
-        POpen c ps -> go r ruledOut (PDataCon c ps) opened (next . ((r, 1 + length ps) :))
+        PVar v -> bind v r >> next
 
         PLitInt n -> do
             l <- freshReg
             emit (Mov l n)
-            testEq r l andThen
+            testEq r l next
 
         PLitWord n -> do
             l <- freshReg
             emit (Mov l (fromIntegral n))
-            testEq r l andThen
+            testEq r l next
 
         PDataCon c ps -> do
             con <- constructor c (length ps)
@@ -710,23 +702,19 @@ match r0 ruledOut0 pat0 failLbl = go r0 ruledOut0 pat0 []
                     l <- freshReg
                     emit (Mov l (conTag con))
                     case conRep con of
-                        Immediate -> testEq r l andThen
+                        Immediate -> testEq r l next
                         _ -> do
                             t <- freshReg
                             emit (ReadHeap t r 0)
                             testEq t l (fields ps 1)
 
         where
-        andThen = next opened
-
-        fields = fieldsFrom opened
-
-        fieldsFrom done [] _ = next done
-        fieldsFrom done (PWild : ps) off = fieldsFrom done ps (off + 1)
-        fieldsFrom done (p : ps) off = do
+        fields [] _ = next
+        fields (PWild : ps) off = fields ps (off + 1)
+        fields (p : ps) off = do
             f <- freshReg
             emit (ReadHeap f r off)
-            go f S.empty p done (\done' -> fieldsFrom done' ps (off + 1))
+            go f S.empty p (fields ps (off + 1))
 
     testEq a b k = do
         c  <- freshReg

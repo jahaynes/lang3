@@ -10,7 +10,6 @@ import Loader                 (LoadedModule (..))
 import Transform.Arenas       (withoutArenas)
 import TypeSystem.InferModule (inferModuleWith)
 import TypeSystem.Interface   (Interface, imported, interfaceOf)
-import TypeSystem.Linear      (checkLinear)
 import TypeSystem.Marks       (checkMarks)
 import TypeSystem.Reach       (checkReach)
 import TypeSystem.Signatures  (Signatures, signaturesOf)
@@ -37,10 +36,9 @@ checkProgram = inImportOrder "checked" (\m -> (lmName m, lmImports m)) $
         let known = foldMap (snd . snd) named :: Signatures
             sigs  = signaturesOf known md inferred <> known
         reached  <- named' (checkReach sigs md inferred)
-        (once, sigs') <- named' (checkLinear sigs inferred reached)
-        let typed = withoutArenas once inferred
+        let typed = withoutArenas reached inferred
         iface <- interfaceOf name exports deps typed
-        pure ((iface, sigs'), CheckedModule name imports deps iface typed)
+        pure ((iface, sigs), CheckedModule name imports deps iface typed)
 
 inferProgram :: [LoadedModule] -> Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString)
 inferProgram = fmap (foldMap cmTyped) . checkProgram

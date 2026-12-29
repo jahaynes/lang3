@@ -1,11 +1,11 @@
 import Collections.List (List(..))
-import Collections.Stream (Stream) qualified as S
+import Collections.Stream qualified as S
 
 -- The two ways to use a function with effects on each element.
 --
--- S.map never runs it. It's for a Stream, which keeps it for later, and whose type
--- says what it's keeping. traverse runs it now, on what has nowhere to keep it,
--- like a List.
+-- map never runs it. It can only be used on what can keep it for later, like a
+-- Stream, whose type says what it's keeping. traverse runs it now, on what has
+-- nowhere to keep it, like a List.
 
 names : List Bytes
 names = Cons "Ada" (Cons "Grace" (Cons "Alan" Nil))
@@ -15,8 +15,9 @@ greet name =
     putLine ("Hello, " <> name)
     "Goodbye, " <> name
 
-greetings : Stream (once r) {IO} Bytes -> Stream r {IO} Bytes
-greetings xs = S.map greet xs
+-- What's generic in f can keep effects in it, but doesn't run any.
+greetings : Functor f => f{IO} Bytes -> f{IO} Bytes
+greetings xs = map greet xs
 
 -- Everyone is greeted, and then they all leave.
 all : () ->IO ()

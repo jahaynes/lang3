@@ -1,40 +1,22 @@
 module CodeGen.Mode ( Mode (..)
                     , arenasByHand
-                    , countsUsed
                     ) where
 
 import Core.Expression         (Expr (..), Term (..), patternVars)
-import Core.FreeVars           (freeVars)
-import Core.Module             (Fun (..), Module (..), arenaAt, arenaNew, moduleLabel, unqualifyOwn)
-import Core.Position           (Declared (..), Located (..), Pos, renderLocated)
+import Core.Module             (Fun (..), Module (..), arenaAt, arenaNew, moduleLabel)
+import Core.Position           (Located (..), Pos, renderLocated)
 import Loader                  (LoadedModule (..))
-import TypeSystem.CheckProgram (CheckedModule (..))
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString.Char8 as C8
-import qualified Data.Map.Strict as M
 import           Data.Set                (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate (i)
 
--- | A debug build lets a program work arenas by hand: see arenasByHand. It
--- also counts what each arena gives out and gets back, for bytesThrough and
--- bytesPeak. That takes time at each free, so a release build doesn't, and they
--- give -1.
+-- | A debug build lets a program work arenas by hand (see arenasByHand), and
+-- writes over an arena that's freed.
 data Mode = Release | Debug
     deriving (Bounded, Enum, Eq, Show)
-
--- | The functions that need those counts.
-counted :: [ByteString]
-counted = ["Core.Allocator.bytesThrough", "Core.Allocator.bytesPeak"]
-
--- | A message for each use of them in a program, given why they don't work.
-countsUsed :: ByteString -> [CheckedModule] -> [ByteString]
-countsUsed why checked =
-    [ let at = M.lookup (Function f) (getPositions (cmTyped c))
-          message = [i|#{f} uses #{C8.takeWhileEnd (/= '.') g}, which gives -1 #{why}|]
-      in [i|In #{moduleLabel (cmName c)}: #{unqualifyOwn (cmName c) (renderLocated (Located at message))}|]
-    | c <- checked, Fun f e <- getFunDefns (cmTyped c), g <- counted, g `S.member` freeVars e ]
 
 -- | An error for each use of what the syntax for arenas is made of, other than by
 -- that syntax. To the checks they're only functions of an Int, so what's in an

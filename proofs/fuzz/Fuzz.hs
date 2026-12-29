@@ -130,7 +130,7 @@ ty env d = weighted $
     , (2, (\t -> C "Th" [t]) <$> ty env (d - 1)), (1, (\t -> C "Tl" [t]) <$> ty env (d - 1)), (2, (\t u -> C "Pr" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
     , (1, (\t u -> C "Fn" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (1, (\t u -> C "Vw" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
     , (1, (\t u -> C "Se" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (3, fun env (d - 1)), (2, (\t -> C "Sl" [t]) <$> ty env (d - 1))
-    -- Nothing would check this, so it has to be refused: see M3 in notes/memory-rules.md.
+    -- Nothing would check this, so it has to be refused: see M2 in notes/memory-rules.md.
     , (1, (\c f -> C c [Z f]) <$> pick ["List", "Bx", "Th"] <*> fun env (d - 1)) ]
 
 fun :: Env -> Int -> G T
@@ -249,29 +249,29 @@ block env d t = weighted $
             xs <- mapM (const (nm "y")) fs
             b <- block env { vars = zip xs fs <> vars env } (d - 1) t
             pure ((unwords (c : xs) <> " ->") : ind b)
-        pure (("view " <> v <> " of") : ind (concat alts))) ]
+        pure (("case " <> v <> " of") : ind (concat alts))) ]
 
 preamble :: String
 preamble = unlines
     [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (length)"
     , "Bx a = Bx a", "Pr a b = Pr a b", "Tb a = Tb a Bytes", "Th a = Th (() -> a)", "Fn a b = Fn (a -> b)", "Vw a b = Vw (view a -> b)"
-    , "Se a r = Se (sealed (((r, view a) -> r, r) -> r))", "Tl a = Tl a (List Bytes)", "Sl a = Sl (sealed (Int -> a))", "unsl : Sl a -> a", "unsl s = view s of", "    Sl g -> g 1"
+    , "Se a r = Se (sealed (((r, view a) -> r, r) -> r))", "Tl a = Tl a (List Bytes)", "Sl a = Sl (sealed (Int -> a))", "unsl : Sl a -> a", "unsl s = case s of", "    Sl g -> g 1"
     , "bang : Bytes -> Bytes", "bang s = s <> \"!\"", "dup2 : (view Bytes, view Bytes) -> Bytes", "dup2 a b = copy a <> copy b", "copyb : view Bytes -> Bytes", "copyb s = copy s"
-    , "shal : view Bx a -> Bx a", "shal b = view b of", "    Bx x -> Bx x", "unbx : view Bx a -> a", "unbx b = view b of", "    Bx x -> x"
-    , "untb : view Tb a -> a", "untb b = view b of", "    Tb x _ -> x", "sndtb : Tb a -> Bytes", "sndtb b = view b of", "    Tb _ x -> x"
-    , "fstpr : view Pr a b -> a", "fstpr b = view b of", "    Pr x _ -> x", "sndpr : Pr a b -> b", "sndpr b = view b of", "    Pr _ x -> x"
-    , "unth : Th a -> a", "unth b = view b of", "    Th g -> g ()", "appfn : (Fn a b, a) -> b", "appfn f x = view f of", "    Fn g -> g x"
-    , "appvw : (Vw a b, view a) -> b", "appvw f x = view f of", "    Vw g -> g x"
-    , "runse : (Se a r, (r, view a) -> r, r) -> r", "runse s f z = view s of", "    Se g -> g f z"
+    , "shal : view Bx a -> Bx a", "shal b = case b of", "    Bx x -> Bx x", "unbx : view Bx a -> a", "unbx b = case b of", "    Bx x -> x"
+    , "untb : view Tb a -> a", "untb b = case b of", "    Tb x _ -> x", "sndtb : Tb a -> Bytes", "sndtb b = case b of", "    Tb _ x -> x"
+    , "fstpr : view Pr a b -> a", "fstpr b = case b of", "    Pr x _ -> x", "sndpr : Pr a b -> b", "sndpr b = case b of", "    Pr _ x -> x"
+    , "unth : Th a -> a", "unth b = case b of", "    Th g -> g ()", "appfn : (Fn a b, a) -> b", "appfn f x = case f of", "    Fn g -> g x"
+    , "appvw : (Vw a b, view a) -> b", "appvw f x = case f of", "    Vw g -> g x"
+    , "runse : (Se a r, (r, view a) -> r, r) -> r", "runse s f z = case s of", "    Se g -> g f z"
     , "class K a", "    mix : (a, Bytes) -> a", "    out : a -> Bytes", "    withf : (a, a -> Int) -> a", ""
     , "instance K Bytes", "    mix x y = y", "    out x = x", "    withf x f = x", ""
     , "instance K (Bx a)", "    mix x y = x", "    out x = \"bx\"", "    withf x f = x", ""
-    , "Tk = Tk (() -> Bytes)", "unk : Tk -> Bytes", "unk t = view t of", "    Tk g -> g ()", "Fk = Fk (Int -> Int)", "unfk : (Fk, Int) -> Int", "unfk t n = view t of", "    Fk g -> g n", "instance K Tk", "    mix x y = Tk (\\_. y)", "    out x = unk x", "    withf x f = Tk (\\_. if f x == 0 then unk x else \"n\")", ""
+    , "Tk = Tk (() -> Bytes)", "unk : Tk -> Bytes", "unk t = case t of", "    Tk g -> g ()", "Fk = Fk (Int -> Int)", "unfk : (Fk, Int) -> Int", "unfk t n = case t of", "    Fk g -> g n", "instance K Tk", "    mix x y = Tk (\\_. y)", "    out x = unk x", "    withf x f = Tk (\\_. if f x == 0 then unk x else \"n\")", ""
     , "instance K Fk", "    mix x y = Fk (\\n. n + B.length y)", "    out x = \"fn\"", "    withf x f = Fk (\\n. n + f x)", ""
-    , "tList : (a -> Int, List a) -> Int", "tList f xs = L.foldl (\\n x. n + f x) 0 xs", "tBx : (a -> Int, Bx a) -> Int", "tBx f b = view b of", "    Bx x -> f x"
-    , "tPr : (a -> Int, b -> Int, Pr a b) -> Int", "tPr f g b = view b of", "    Pr x y -> f x + g y", "tTb : (a -> Int, Tb a) -> Int", "tTb f b = view b of", "    Tb x y -> f x + B.length y"
-    , "tTl : (a -> Int, Tl a) -> Int", "tTl f b = view b of", "    Tl x y -> f x + tList (\\s. B.length s) y"
-    , "tTh : (a -> Int, Th a) -> Int", "tTh f b = view b of", "    Th g -> f (g ())", "" ]
+    , "tList : (a -> Int, List a) -> Int", "tList f xs = L.foldl (\\n x. n + f x) 0 xs", "tBx : (a -> Int, Bx a) -> Int", "tBx f b = case b of", "    Bx x -> f x"
+    , "tPr : (a -> Int, b -> Int, Pr a b) -> Int", "tPr f g b = case b of", "    Pr x y -> f x + g y", "tTb : (a -> Int, Tb a) -> Int", "tTb f b = case b of", "    Tb x y -> f x + B.length y"
+    , "tTl : (a -> Int, Tl a) -> Int", "tTl f b = case b of", "    Tl x y -> f x + tList (\\s. B.length s) y"
+    , "tTh : (a -> Int, Th a) -> Int", "tTh f b = case b of", "    Th g -> f (g ())", "" ]
 
 -- An Int that needs all of a value.
 touch :: Env -> T -> String -> G String
@@ -350,7 +350,7 @@ opener gs name = do
         "List" -> (\e -> ["Cons g _ -> g 1", "Nil -> " <> e]) <$> expr env { vars = [] } 1 r
         "Bx" -> pure ["Bx g -> g 1"]
         _ -> pure ["Tb g _ -> g 1"]
-    pure (Glob name [] [] [(False, t)] r, (name <> " : " <> init (drop 1 (sh (F [(False, t)] r)))) : (name <> " o = view o of") : ind alts)
+    pure (Glob name [] [] [(False, t)] r, (name <> " : " <> init (drop 1 (sh (F [(False, t)] r)))) : (name <> " o = case o of") : ind alts)
 
 decl' :: [Glob] -> String -> G (Glob, [String])
 decl' gs name = do

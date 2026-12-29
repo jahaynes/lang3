@@ -24,7 +24,7 @@ tests = testGroup "Reach"
 
         , testCase "part of a list" $
             refused "may still need what's in @tmp"
-                "f : Int -> List Int\nf n =\n    @tmp\n    view L.reverse @tmp (Cons n (Cons n Nil)) of\n        Nil -> Nil\n        Cons _ t -> t\nmain = 0"
+                "f : Int -> List Int\nf n =\n    @tmp\n    case L.reverse @tmp (Cons n (Cons n Nil)) of\n        Nil -> Nil\n        Cons _ t -> t\nmain = 0"
 
         , testCase "a function that holds one" $
             refused "may still need what's in @tmp"
@@ -64,7 +64,7 @@ tests = testGroup "Reach"
 
         , testCase "what a class's method gets out of something" $
             refused "may still need what's in @tmp"
-                "W = W (List Int)\nclass G a\n    get : a -> List Int\n\ninstance G W\n    get w = view w of\n        W xs -> xs\n\ng : G a => a -> List Int\ng x = get x\nf : Int -> List Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    g (W xs)\nmain = 0"
+                "W = W (List Int)\nclass G a\n    get : a -> List Int\n\ninstance G W\n    get w = case w of\n        W xs -> xs\n\ng : G a => a -> List Int\ng x = get x\nf : Int -> List Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    g (W xs)\nmain = 0"
 
         , testCase "a list in every element of a new one" $
             refused "may still need what's in @tmp"
@@ -84,11 +84,11 @@ tests = testGroup "Reach"
 
         , testCase "a stream with a stage that holds one" $
             refused "may still need what's in @tmp"
-                "f : Int -> Stream r {} Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    S.begin (Cons 1 Nil) |> S.map (\\k. k + L.length xs)\nmain = 0"
+                "f : Int -> Stream r {} Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    S.begin (Cons 1 Nil) |> map (\\k. k + L.length xs)\nmain = 0"
 
         , testCase "what's taken out of a data type's function" $
             refused "may still need what's in @tmp"
-                "F = F (Int -> List Int)\nf : Int -> List Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    view F (\\k. xs) of\n        F h -> h 0\nmain = 0"
+                "F = F (Int -> List Int)\nf : Int -> List Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    case F (\\k. xs) of\n        F h -> h 0\nmain = 0"
 
         , testCase "what a fold's step holds" $
             refused "may still need what's in @tmp"
@@ -128,10 +128,10 @@ tests = testGroup "Reach"
             accepted "f : (Int, Int) -> Int\nf n acc =\n    if n == 0 then acc else\n        @tmp\n        let xs = L.reverse @tmp (Cons n (Cons acc Nil))\n        let s = L.foldl (\\a b. a + b) 0 xs\n        f (n - 1) s\nmain = if f 3000000 0 == 4500001500000 then 0 else 1"
 
         , testCase "a map's keys that are numbers" $
-            accepted "f : List Int -> List Int\nf xs =\n    @tmp\n    let m = L.foldl (\\m x. M.insert @tmp x x m) empty xs\n    let ks = M.keys m\n    leave m\n    ks\nmain = L.length (f (Cons 3 (Cons 2 Nil))) - 2"
+            accepted "f : List Int -> List Int\nf xs =\n    @tmp\n    let m = L.foldl (\\m x. M.insert @tmp x x m) empty xs\n    M.keys m\nmain = L.length (f (Cons 3 (Cons 2 Nil))) - 2"
 
         , testCase "a stream that is copied at its end" $
-            accepted "main =\n    let xs = S.from 1 |> S.map (\\x. x * 2) |> S.filter (\\x. x > 4) |> S.take 10 |> S.end\n    L.foldl (\\a b. a + b) 0 xs - 150"
+            accepted "main =\n    let xs = S.iterate (\\x. x + 1) 1 |> map (\\x. x * 2) |> S.filter (\\x. x > 4) |> S.take 10 |> S.end\n    L.foldl (\\a b. a + b) 0 xs - 150"
 
         , testCase "a comparison" $
             accepted "f : Int -> Bool\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    xs == xs\nmain = if f 1 then 0 else 1"
@@ -182,7 +182,7 @@ tests = testGroup "Reach"
 
         , testCase "by a class's method" $
             refused "can only view"
-                "W = W (List Int)\nclass G a\n    get : a -> List Int\n\ninstance G W\n    get w = view w of\n        W xs -> xs\n\ng : G a => view a -> List Int\ng x = get x\nmain = 0"
+                "W = W (List Int)\nclass G a\n    get : a -> List Int\n\ninstance G W\n    get w = case w of\n        W xs -> xs\n\ng : G a => view a -> List Int\ng x = get x\nmain = 0"
 
         , testCase "by a step, whichever fold it's for" $
             refused "can only view"
@@ -217,7 +217,7 @@ tests = testGroup "Reach"
 
         , testCase "a fold inside something else" $
             refused "relies on being given one that only views"
-                "g : (Maybe (((List Bytes, Bytes) -> List Bytes, List Bytes, Stream (List Bytes) {} Bytes) -> List Bytes), Stream (List Bytes) {} Bytes) -> List Bytes\ng m s = view m of\n    Just h -> h (\\acc x. Cons x acc) Nil s\n    Nothing -> Nil\nf s = g (Just S.fold) s\nmain = 0"
+                "g : (Maybe (((List Bytes, Bytes) -> List Bytes, List Bytes, Stream (List Bytes) {} Bytes) -> List Bytes), Stream (List Bytes) {} Bytes) -> List Bytes\ng m s = case m of\n    Just h -> h (\\acc x. Cons x acc) Nil s\n    Nothing -> Nil\nf s = g (Just S.fold) s\nmain = 0"
         ]
 
     , testGroup "marks and arenas"
@@ -279,11 +279,11 @@ tests = testGroup "Reach"
 
         , testCase "what a pattern's function views" $
             refused "can only view x"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nSrc a = Src (((List Bytes, view a) -> List Bytes) -> List Bytes)\none : Src Bytes\none = Src (\\step.\n    @tmp\n    step Nil (bang @tmp \"hello\"))\nbad : Src Bytes -> List Bytes\nbad s = view s of\n    Src go -> go (\\acc x. Cons x acc)\nmain () = L.length (bad one)"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nSrc a = Src (((List Bytes, view a) -> List Bytes) -> List Bytes)\none : Src Bytes\none = Src (\\step.\n    @tmp\n    step Nil (bang @tmp \"hello\"))\nbad : Src Bytes -> List Bytes\nbad s = case s of\n    Src go -> go (\\acc x. Cons x acc)\nmain () = L.length (bad one)"
 
         , testCase "a function that keeps what's in what it's to view" $
             refused "can only view its argument 2"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nkeep : (List Bytes, view List Bytes) -> List Bytes\nkeep acc xs = L.foldl (\\a x. Cons x a) acc xs\nmain () =\n    let s = S.begin (Cons \"a\" (Cons \"b\" Nil)) |> S.map (\\x. Cons (bang x) Nil)\n    L.length (S.fold keep Nil s)"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nkeep : (List Bytes, view List Bytes) -> List Bytes\nkeep acc xs = L.foldl (\\a x. Cons x a) acc xs\nmain () =\n    let s = S.begin (Cons \"a\" (Cons \"b\" Nil)) |> map (\\x. Cons (bang x) Nil)\n    L.length (S.fold keep Nil s)"
 
         , testCase "what a class makes of something else" $
             refused "may still need what's in @tmp"
@@ -291,19 +291,19 @@ tests = testGroup "Reach"
 
         , testCase "nor of a class of type constructors" $
             refused "may still need what's in @tmp"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nF a = F Bytes a\nclass G f\n    seen : f Int -> Bytes\ninstance G F\n    seen x = view x of\n        F s _ -> s\nh : G f => (() -> f Int) -> Bytes\nh mk =\n    @tmp\n    seen (mk @tmp ())\nmain = 0"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nF a = F Bytes a\nclass G f\n    seen : f Int -> Bytes\ninstance G F\n    seen x = case x of\n        F s _ -> s\nh : G f => (() -> f Int) -> Bytes\nh mk =\n    @tmp\n    seen (mk @tmp ())\nmain = 0"
 
         , testCase "two types that turn out to be one" $
             refused "may still need what's in @tmp"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nT a = T a Bytes\nfstT : view T a -> a\nfstT t = view t of\n    T x _ -> x\nf : ((view T Bytes) -> Bytes, Int) -> Bytes\nf g n =\n    @tmp\n    g (T (bang @tmp \"hello\") \"a\")\nmain = 0"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nT a = T a Bytes\nfstT : view T a -> a\nfstT t = case t of\n    T x _ -> x\nf : ((view T Bytes) -> Bytes, Int) -> Bytes\nf g n =\n    @tmp\n    g (T (bang @tmp \"hello\") \"a\")\nmain = 0"
 
         , testCase "a promise that a callback needs" $
             refused "relies on being given one that only views"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nBox a = Box a\nunBox : view Box a -> a\nunBox b = view b of\n    Box x -> x\nneed : ((() -> a), (view a -> b), (b -> Int)) -> Int\nneed mk cb k =\n    let r =\n            @tmp\n            cb (mk @tmp ())\n    k r\nexp : ((() -> Box Bytes, (view Box Bytes -> Bytes), Bytes -> Int) -> Int) -> Int\nexp h = h (\\u. Box (bang \"hello\")) unBox (\\s. if s == \"hello!\" then 1 else 0)\nmain () = exp need"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nBox a = Box a\nunBox : view Box a -> a\nunBox b = case b of\n    Box x -> x\nneed : ((() -> a), (view a -> b), (b -> Int)) -> Int\nneed mk cb k =\n    let r =\n            @tmp\n            cb (mk @tmp ())\n    k r\nexp : ((() -> Box Bytes, (view Box Bytes -> Bytes), Bytes -> Int) -> Int) -> Int\nexp h = h (\\u. Box (bang \"hello\")) unBox (\\s. if s == \"hello!\" then 1 else 0)\nmain () = exp need"
 
         , testCase "what a function in data gives back" $
             refused "may still need what's in @tmp"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nFn a b = Fn (a -> b)\napp : (Fn a b, a) -> b\napp f x = view f of\n    Fn g -> g x\nf : Int -> Bytes\nf n =\n    @tmp\n    app (Fn (\\x. x)) (bang @tmp \"hello\")\nmain = 0"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nFn a b = Fn (a -> b)\napp : (Fn a b, a) -> b\napp f x = case f of\n    Fn g -> g x\nf : Int -> Bytes\nf n =\n    @tmp\n    app (Fn (\\x. x)) (bang @tmp \"hello\")\nmain = 0"
 
         , testCase "a function that only has an arena" $
             refused "may still need what's in @b"
@@ -319,7 +319,7 @@ tests = testGroup "Reach"
 
         , testCase "part of what's of a type variable's type, which could have itself in it" $
             refused "may still need what's in @tmp"
-                "Shape a = Shape Int\nD = D (Shape D)\nf : (a -> Shape a, () -> a) -> Shape a\nf g mk =\n    @tmp\n    g (mk @tmp ())\nshape : D -> Shape D\nshape d = view d of\n    D s -> s\nnum : Shape D -> Int\nnum s = view s of\n    Shape b -> b\nmake : () -> D\nmake () = D (Shape 5)\nmain = 0"
+                "Shape a = Shape Int\nD = D (Shape D)\nf : (a -> Shape a, () -> a) -> Shape a\nf g mk =\n    @tmp\n    g (mk @tmp ())\nshape : D -> Shape D\nshape d = case d of\n    D s -> s\nnum : Shape D -> Int\nnum s = case s of\n    Shape b -> b\nmake : () -> D\nmake () = D (Shape 5)\nmain = 0"
         ]
     ]
 

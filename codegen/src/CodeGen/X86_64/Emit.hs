@@ -2,9 +2,7 @@ module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
-import CodeGen.Arena                          (freedList, givenBack, hp, peak, regionBytes, reused, sizeInWords)
-import CodeGen.Assembly                       (Placed (..), argArea, comparison, freesObjects, hostArgArea, ins, inverse, mangle, placed, stringData, trapMessages)
-import CodeGen.Mode                            (Mode (..))
+import CodeGen.Assembly                       (Placed (..), argArea, comparison, hostArgArea, ins, inverse, mangle, placed, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
 import CodeGen.X86_64.Runtime                 (runtime, runtimeMessages)
@@ -21,15 +19,10 @@ import           Data.String.Interpolate (i)
 
 data Ctx =
     Ctx { trapIndex :: !(M.Map ByteString Int)
-        , frees     :: !Bool
-          -- ^ whether the program frees any objects, for others to be put there
-        , counts    :: !Bool
-          -- ^ whether to count what an arena gives out and gets back, and to
-          -- write over an object that's freed
         }
 
-emitAssembly :: Mode -> Program Reg -> Either ByteString BL.ByteString
-emitAssembly mode prog = do
+emitAssembly :: Program Reg -> Either ByteString BL.ByteString
+emitAssembly prog = do
     funs <- traverse (function ctx) (M.elems (programFunctions prog))
     pure . toLazyByteString $ mconcat
         [ ".intel_syntax noprefix\n"
@@ -49,7 +42,7 @@ emitAssembly mode prog = do
         ]
     where
     traps = trapMessages prog
-    ctx   = Ctx (M.fromList (zip traps [0 ..])) (freesObjects prog) (mode == Debug)
+    ctx   = Ctx (M.fromList (zip traps [0 ..]))
 
 -- | Starts on a cache line, as a small loop can take nearly twice as long
 -- depending on where it falls in one.
@@ -77,7 +70,7 @@ blockCode ctx p@(Placed (Block _ body exit) next _) = case (comparison fitsImm32
         pure (before' <> op2 "cmp" (reg a) (either intDec reg b) <> branch next yes no t f)
     _ -> (<> terminator ctx next exit) <$> instrs body
     where
-    instrs = fmap mconcat . traverse (instr ctx)
+    instrs = fmap mconcat . traverse instr
 
 -- | Go to the first label if the condition holds, or the second if its inverse
 -- does.
@@ -91,8 +84,8 @@ jump next l
     | next == Just l = mempty
     | otherwise      = ins [i|jmp #{sym l}|]
 
-instr :: Ctx -> Instr Reg Label -> Either ByteString Builder
-instr ctx = \case
+instr :: Instr Reg Label -> Either ByteString Builder
+instr = \case
     Mov d n
         | fitsImm32 n    -> pure (op2 "mov" (reg d) (intDec n))
         | otherwise      -> pure (op2 "movabs" (reg d) (intDec n))
@@ -105,31 +98,9 @@ instr ctx = \case
     LoadStatic d ix      -> pure (lea d [i|l3_static_#{ix}|])
     LoadFunAddr d l      -> pure (lea d (sym l))
     Call f _ _           -> pure (ins [i|call #{target f}|])
-    -- An arena starts with its freed objects, a list for each size, and at a
-    -- multiple of its own size: see 'CodeGen.Arena'.
-    Free s n             -> pure $ flip foldMap (freedList n) $ \list -> mconcat
-        [ op2 "mov" (reg scratch) (reg s)
-        , op2 "and" (reg scratch) (intDec (negate regionBytes))
-        , if counts ctx then countFree s (sizeInWords n) else mempty
-        , copyWord (field s 0) (field scratch list)
-        , op2 "mov" (field scratch list) (reg s)
-        , if counts ctx then op2 "movabs" (reg scratch) "0xA5A5A5A5A5A5A5A5" <> foldMap (\o -> op2 "mov" (field s o) (reg scratch)) [1 .. n - 1] else mempty
-        ]
-    Alloc d n | frees ctx, n > 1, Just list <- freedList n -> (\new -> mconcat
-        [ op2 "mov" (reg scratch) "qword ptr [rip + l3_arena_in_use]"
-        , op2 "mov" (reg d) (field scratch list)
-        , op2 "test" (reg d) (reg d)
-        , ins "jz 2f"
-        , copyWord (field scratch list) (field d 0)
-        , if counts ctx then op2 "add" (field scratch reused) (intDec (8 * sizeInWords n)) else mempty
-        , ins "jmp 3f"
-        , "2:\n"
-        , new
-        , "3:\n"
-        ]) <$> instr ctx { frees = False } (Alloc d n)
     Alloc d n            -> pure $ mconcat
         [ op2 "mov" (reg d) "qword ptr [rip + l3_hp]"
-        , op2 "lea" (reg scratch) [i|[#{reg d} + #{8 * sizeInWords (max 1 n)}]|]
+        , op2 "lea" (reg scratch) [i|[#{reg d} + #{8 * max 1 n}]|]
         , op2 "cmp" (reg scratch) "qword ptr [rip + l3_heap_end]"
         , ins "ja l3_out_of_memory"
         , op2 "mov" "qword ptr [rip + l3_hp]" (reg scratch)
@@ -142,34 +113,6 @@ instr ctx = \case
     ArgIn d k            -> pure (op2 "mov" (reg d) (arg k))
     Spill k s            -> pure (op2 "mov" (slot k) (reg s))
     Reload d k           -> pure (op2 "mov" (reg d) (slot k))
-
--- | Nothing else uses xmm0, as there's only one scratch register.
-copyWord :: Builder -> Builder -> Builder
-copyWord to from = op2 "movq" "xmm0" from <> op2 "movq" to "xmm0"
-
--- | Before an object goes back to the arena that's in scratch, that has as much
--- as it will until something else is made: see bytesPeak in Core.c. What it has
--- given out for the first time ends at l3_hp, if it's in use.
-countFree :: Reg -> Int -> Builder
-countFree s n = mconcat
-    [ ins [i|push #{reg held}|]
-    , op2 "mov" (reg held) (field scratch hp)
-    , op2 "cmp" (reg scratch) "qword ptr [rip + l3_arena_in_use]"
-    , ins "jne 1f"
-    , op2 "mov" (reg held) "qword ptr [rip + l3_hp]"
-    , "1:\n"
-    , op2 "sub" (reg held) (reg scratch)
-    , op2 "add" (reg held) (field scratch reused)
-    , op2 "sub" (reg held) (field scratch givenBack)
-    , op2 "add" (field scratch givenBack) (intDec (8 * n))
-    , op2 "cmp" (reg held) (field scratch peak)
-    , ins "jbe 2f"
-    , op2 "mov" (field scratch peak) (reg held)
-    , "2:\n"
-    , ins [i|pop #{reg held}|]
-    ]
-    where
-    held = if s == rax then rdx else rax
 
 terminator :: Ctx -> Maybe Label -> Terminator Reg Label -> Builder
 terminator ctx next = \case

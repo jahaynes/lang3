@@ -1,10 +1,6 @@
 module TypeSystem.Reach ( Node (..)
                         , Reached (..)
-                        , at
                         , checkReach
-                        , firstPos
-                        , new
-                        , typeAt
                         ) where
 
 import Core.Expression
@@ -103,7 +99,6 @@ relevant sigs t e = hasMarks t || any interesting (S.toList (freeVars e)) || con
     -- What's matched can have a function that needs promises kept.
     matches = \case
         PDataCon c ps -> promises c || any matches ps
-        POpen c ps    -> promises c || any matches ps
         _             -> False
 
 at, new :: Name
@@ -316,7 +311,6 @@ value env expected = \case
 
     matched t v = \case
         PVar x        -> [(x, v)]
-        POpen c ps    -> matched t v (PDataCon c ps)
         PDataCon c ps ->
             let Scheme _ ct     = constructor c
                 (fields, whole) = fromMaybe ([], ct) (arrowOf (plain ct))

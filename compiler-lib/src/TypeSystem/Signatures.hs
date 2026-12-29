@@ -1,5 +1,4 @@
-module TypeSystem.Signatures ( InstanceOf (..)
-                             , Name
+module TypeSystem.Signatures ( Name
                              , Scheme (..)
                              , Signatures (..)
                              , Ty
@@ -7,13 +6,12 @@ module TypeSystem.Signatures ( InstanceOf (..)
                              , hasMarks
                              , isVar
                              , matching
-                             , methodOf
                              , plain
                              , signaturesOf
                              ) where
 
 import Core.Expression
-import Core.Module       (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), instanceHead)
+import Core.Module       (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..))
 import TypeSystem.Common (Subst (..), matchInstantiation, substituteType, typeVarsInOrder)
 import TypeSystem.Types
 
@@ -22,12 +20,11 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import           Data.Maybe      (listToMaybe)
-import           Data.Set        (Set)
 import qualified Data.Set as S
 
--- What a program's types say about memory: which are linear, and what each
--- function's signature promises with view, sealed and once. 'TypeSystem.Reach'
--- and 'TypeSystem.Linear' check that those promises are kept.
+-- What a program's types say about memory: what each function's signature
+-- promises with view and sealed. 'TypeSystem.Reach' checks that those promises
+-- are kept.
 
 type Name = ByteString
 
@@ -44,43 +41,21 @@ data Signatures =
                , sgMethods   :: !(Map Name (Name, Name, Ty))
                  -- ^ each method's class, its variable, and its type as it's
                  -- written
-               , sgLinear    :: !(Set Name)
-               , sgOnce      :: !(Map Name (Set Name))
-                 -- ^ the type variables of a function's that can be linear
-               , sgViewed    :: !(Map Name (Set Name))
-                 -- ^ those that can as well, as it only views them, once
-                 -- 'TypeSystem.Linear' has found which do
-               , sgInstances :: !(Map (Name, Name) InstanceOf)
-                 -- ^ by class and type constructor
-               }
-
--- | An instance's context, the types its head's type constructor is given, and
--- the type variables there that are marked once, which can be linear.
-data InstanceOf =
-    InstanceOf { inContext :: ![Pred Name]
-               , inHead    :: ![Ty]
-               , inOnce    :: !(Set Name)
                }
 
 instance Semigroup Signatures where
-    Signatures f t c m l o v i <> Signatures f' t' c' m' l' o' v' i' =
-        Signatures (f <> f') (t <> t') (c <> c') (m <> m') (l <> l') (o <> o') (v <> v') (i <> i')
+    Signatures f t c m <> Signatures f' t' c' m' = Signatures (f <> f') (t <> t') (c <> c') (m <> m')
 
 instance Monoid Signatures where
-    mempty = Signatures mempty mempty mempty mempty mempty mempty mempty mempty
+    mempty = Signatures mempty mempty mempty mempty
 
 -- | Those a module defines, given it as it was written, and as it was inferred.
 signaturesOf :: Signatures -> Module a Name -> Module (Expr Ty Name) Name -> Signatures
 signaturesOf imported written typed =
-    Signatures { sgFunctions = M.map (\(Scheme ctx t) -> Scheme ctx (withoutOnce t)) functions
+    Signatures { sgFunctions = functions
                , sgTypes     = M.fromList [ (t, (vs, map snd dcs)) | (t, vs, dcs) <- datas ]
                , sgClasses   = M.fromList [ (c, ([ s | Pred s _ <- ctx ], v, map snd ms)) | ClassDefn ctx c v ms <- getClasses typed ]
                , sgMethods   = own
-               , sgLinear    = S.fromList (getLinear written)
-               , sgOnce      = M.filter (not . S.null) (M.map (\(Scheme _ t) -> onceIn t) functions)
-               , sgViewed    = mempty
-               , sgInstances = M.fromList [ ((c, instanceHead t), InstanceOf ctx (maybe [] snd (splitTyCon (plain t))) (onceIn t'))
-                                          | (InstanceDefn ctx c t _, InstanceDefn _ _ t' _) <- zip (getInstances typed) (getInstances written) ]
                }
     where
     functions = M.fromList $
@@ -90,7 +65,7 @@ signaturesOf imported written typed =
                                                           , ((m, t), (_, t')) <- zip ms ms' ]
         <> [ (c, Scheme [] (tyArr fs (foldl TyApp (TyCon t) (map TyVar vs)))) | (t, vs, dcs) <- datas, (c, fs) <- dcs ]
 
-    datas = [ (t, vs, [ (c, map withoutOnce (zipWith overlay fs fs')) | (DCon c fs, DCon _ fs') <- zip dcs dcs' ])
+    datas = [ (t, vs, [ (c, zipWith overlay fs fs') | (DCon c fs, DCon _ fs') <- zip dcs dcs' ])
             | (DataDefn t vs dcs, DataDefn _ _ dcs') <- zip (getDataDefns written) (getDataDefns typed) ]
 
     marked f t = maybe t (`overlay` t) (M.lookup f promised)
@@ -119,25 +94,6 @@ overlay written t = case (written, t) of
     (TyArr ps _ r, TyArr ps' e r') | length ps == length ps' -> TyArr (zipWith overlay ps ps') e (overlay r r')
     (TyApp f x, TyApp f' x')       -> TyApp (overlay f f') (overlay x x')
     _                              -> t
-
--- | The type variables marked once.
-onceIn :: Ty -> Set Name
-onceIn = \case
-    TyMark Once (TyVar v) -> S.singleton v
-    TyMark _ t            -> onceIn t
-    TyArr ps _ r          -> foldMap onceIn (r : ps)
-    TyApp f x             -> onceIn f <> onceIn x
-    TyNoSlot t            -> onceIn t
-    _                     -> mempty
-
-withoutOnce :: Ty -> Ty
-withoutOnce = \case
-    TyMark Once t -> withoutOnce t
-    TyMark m t    -> TyMark m (withoutOnce t)
-    TyArr ps e r  -> TyArr (map withoutOnce ps) e (withoutOnce r)
-    TyApp f x     -> TyApp (withoutOnce f) (withoutOnce x)
-    TyNoSlot t    -> TyNoSlot (withoutOnce t)
-    t             -> t
 
 hasMarks :: Ty -> Bool
 hasMarks = \case

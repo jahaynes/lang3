@@ -1,6 +1,6 @@
 {-# LANGUAGE LambdaCase, OverloadedStrings #-}
 -- | Runs the compiler's ANF with every object's arena tracked. Any use of a freed
--- object (matching on it, calling it, reading its bytes, freeing it) is a fault.
+-- object (matching on it, calling it, reading its bytes) is a fault.
 module Oracle (Outcome (..), run) where
 
 import Core.Expression
@@ -25,25 +25,24 @@ data Outcome = Fine [ByteString] | Fault String | Stopped String | Timeout deriv
 data Stop = SFault String | SFail String | SFuel deriving Show
 instance Exception Stop
 
-data Loc = Static | Loc !Int !Int   -- arena, its own number
+data Loc = Static | Loc !Int   -- its arena
 data V = VI !Int | VW !Word | VB Loc ByteString | VD ByteString Loc [V] | VF Loc (NFun0) (M.Map ByteString V) | VH ByteString
 data NFun0 = NFun0 ByteString [ByteString] (NE)
 
 run :: Int -> NModule t ByteString -> IO Outcome
 run fuel0 (NModule fs0) = do
     fuel <- newIORef fuel0; cur <- newIORef (0 :: Int); next <- newIORef (1 :: Int)
-    deadA <- newIORef IS.empty; deadN <- newIORef IS.empty; out <- newIORef []
+    deadA <- newIORef IS.empty; out <- newIORef []
     let
       funs = M.fromList [ (n, (fvs, NFun0 n ps (strip b))) | NFun n _ fvs ps b <- fs0 ]
       tick = do { k <- readIORef fuel; when (k <= 0) (throwIO SFuel); writeIORef fuel (k - 1) }
-      new = do { a <- readIORef cur; k <- readIORef next; writeIORef next (k + 1); alive "allocating" a; pure (Loc a k) }
+      new = do { a <- readIORef cur; alive "allocating" a; pure (Loc a) }
       alive what a = do { d <- readIORef deadA; when (a `IS.member` d) (throwIO (SFault (what <> " in a freed arena"))) }
       touch what = \case
           Static -> pure ()
-          Loc a k -> do
-              da <- readIORef deadA; dn <- readIORef deadN
+          Loc a -> do
+              da <- readIORef deadA
               when (a `IS.member` da) $ throwIO (SFault (what <> ": its arena was freed"))
-              when (k `IS.member` dn) $ throwIO (SFault (what <> ": it was opened"))
       call tops (NFun0 n ps b) env args
           | length ps /= length args = throwIO (SFail ("arity " <> C8.unpack n))
           | otherwise = tick >> go tops (M.union (M.fromList (zip ps args)) env) b
@@ -78,23 +77,20 @@ run fuel0 (NModule fs0) = do
               pick _ [] = throwIO (SFail "no match")
               pick v ((p, e) : rest) = match p v >>= \case
                   Nothing -> pick v rest
-                  Just (bs, freed) -> do
-                      forM_ freed $ \case { Loc _ k -> modifyIORef' deadN (IS.insert k); Static -> pure () }
-                      go tops (M.union (M.fromList bs) env) e
+                  Just bs -> go tops (M.union (M.fromList bs) env) e
       match p v = case p of
-          PWild -> pure (Just ([], []))
-          PVar x -> pure (Just ([(x, v)], []))
-          PLitInt n | VI m <- v -> pure (if n == m then Just ([], []) else Nothing)
-          PLitWord n | VW m <- v -> pure (if n == m then Just ([], []) else Nothing)
-          PDataCon c ps -> con False c ps v
-          POpen c ps -> con True c ps v
+          PWild -> pure (Just [])
+          PVar x -> pure (Just [(x, v)])
+          PLitInt n | VI m <- v -> pure (if n == m then Just [] else Nothing)
+          PLitWord n | VW m <- v -> pure (if n == m then Just [] else Nothing)
+          PDataCon c ps -> con c ps v
           _ -> pure Nothing
-      con frees c ps = \case
+      con c ps = \case
           VD d l xs -> do
               touch "matching" l
               if c /= d || length ps /= length xs then pure Nothing else do
                   rs <- zipWithM match ps xs
-                  pure ((\qs -> (concatMap fst qs, [ l | frees ] <> concatMap snd qs)) <$> sequence rs)
+                  pure (concat <$> sequence rs)
           _ -> throwIO (SFail "matched a non-constructor")
       bool b = pure (VD (boolConstructor b) Static [])
       binop op a b = case (a, b) of

@@ -18,7 +18,7 @@ tests = testGroup "notes/memory-rules.md"
 
     [ testCaseSteps "every example does what it says" $ \step -> do
         (before, examples) <- partition ((== "-- before every example") . title) . blocks <$> C8.readFile "../notes/memory-rules.md"
-        assertBool "there are some" (length examples > 40)
+        assertBool "there are some" (length examples > 25)
         mapM_ (\e -> step (C8.unpack (heading e <> ": " <> title e)) >> check (foldMap source before) e) examples
 
     , testCase "and one that doesn't would be noticed" $

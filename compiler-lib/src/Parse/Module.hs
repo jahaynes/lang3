@@ -27,7 +27,6 @@ import qualified Data.Vector as V
 import           Data.Vector     ((!?))
 
 data ModuleElement s = ModuleDataDefn (DataDefn s)
-                     | ModuleLinear (DataDefn s)
                      | ModuleForeign (TypeSig s)
                      | ModulePrimitive (TypeSig s)
                      | ModuleTypeSig (TypeSig s)
@@ -41,7 +40,6 @@ parseDefns = foldMap (uncurry element) . V.toList <$> many ((,) <$> here <*> par
     where
     element pos = \case
         ModuleDataDefn dd@(DataDefn t _ _) -> (at (DataType t)) { getDataDefns = [dd] }
-        ModuleLinear dd@(DataDefn t _ _)   -> (at (DataType t)) { getDataDefns = [dd], getLinear = [t] }
         ModuleForeign ts@(TypeSig f _ _)   -> (at (Function f)) { getForeigns = [ts] }
         ModulePrimitive ts@(TypeSig f _ _) -> (at (Function f) <> at (Signature f)) { getPrimitives = [ts] }
         ModuleTypeSig ts@(TypeSig f _ _)   -> (at (Signature f)) { getTypeSigs = [ts] }
@@ -118,7 +116,6 @@ parseDefn = atLineStart definition <?> "a definition at the start of a line"
              <|> (uncurry ModuleInstance <$> parseInstanceDefn)
              <|> (ModuleForeign <$> parseForeign)
              <|> (ModulePrimitive <$> parsePrimitive)
-             <|> (ModuleLinear <$> parseLinearDefn)
              <|> (ModuleDataDefn <$> parseDataDefn)
              <|> (ModuleTypeSig <$> parseTypeSig)
              <|> (ModuleFunDefn <$> parseFunDefn)
@@ -144,15 +141,8 @@ parseInstanceDefn = do
          , [ (p, Fun f e) | (_, f, (p, e)) <- named ] )
 
     where
-    -- Stream (once r)
-    marksIn t | any wrong (parts t) = because "the only mark that an instance's head can have is once, on one of its type variables"
+    marksIn t | t /= withoutMarks t = because "an instance's head can't have marks"
               | otherwise           = pure t
-
-    parts t = maybe [TyMark View t | t /= withoutMarks t] snd (splitTyCon t)
-
-    wrong = \case
-        TyMark Once (TyVar _) -> False
-        t                     -> t /= withoutMarks t
 
 indented :: Parser ParseState a -> Parser ParseState [a]
 indented p = (uncurry (:) <$> parseWhileColumns1 NotLeft p) <|> pure []
@@ -174,20 +164,13 @@ parseFunDefn = do
     expr <- parseBlock
     pure $ Fun name (parameters pos params expr)
 
-parseDataDefn :: Parser ParseState (DataDefn ByteString)
-parseDataDefn = parseDataDefnOf (atLineStart parseDefinedName)
-
--- | linear T a = ... It isn't a keyword anywhere else.
-parseLinearDefn :: Parser ParseState (DataDefn ByteString)
-parseLinearDefn = atLineStart (token (TLowerStart "linear")) *> parseDataDefnOf (notAtLineStart parseUpperStart)
-
 -- | () = (), in the prelude
 parseDefinedName :: Parser ParseState ByteString
 parseDefinedName = parseUpperStart <|> ("()" <$ parseUnit)
 
-parseDataDefnOf :: Parser ParseState ByteString -> Parser ParseState (DataDefn ByteString)
-parseDataDefnOf named = do
-    name   <- named
+parseDataDefn :: Parser ParseState (DataDefn ByteString)
+parseDataDefn = do
+    name   <- atLineStart parseDefinedName
     tyVars <- notAtLineStarts parseLowerStart
     _      <- notAtLineStart (token TEq)
     dc1    <- notAtLineStart parseDataConstructor
@@ -224,9 +207,9 @@ parseType = (parseMark <*> applied >>= \t -> parseArrow [t] <|> pure t) <|> (par
     where
     applied = parseWhileColumns1 MoreRight parseTypeAtom >>= \(a, as) -> foldl TyApp <$> single a <*> traverse single as
 
--- | view T, sealed T, or once a. 'TypeSystem.Marks' checks where they are.
+-- | view T, or sealed T. 'TypeSystem.Marks' checks where they are.
 parseMark :: Parser ParseState (Type ByteString -> Type ByteString)
-parseMark = notAtLineStart ((viewed <$ token TView) <|> (TyMark Sealed <$ token (TLowerStart "sealed")) <|> (TyMark Once <$ token (TLowerStart "once")))
+parseMark = notAtLineStart ((viewed <$ token TView) <|> (TyMark Sealed <$ token (TLowerStart "sealed")))
     where
     viewed t = case withoutMarks t of
         TyVar _ -> TyMark ViewAll t

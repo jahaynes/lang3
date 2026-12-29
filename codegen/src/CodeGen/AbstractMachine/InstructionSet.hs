@@ -38,7 +38,6 @@ data Instr l
     | LoadFunAddr !R !l
     | Call !R !(Callee l) ![R]
     | Alloc !R !Int
-    | Free !R !Int  -- ^ an object of this many words, that nothing else refers to
     | WriteHeap !R !Int !R
     | ReadHeap !R !R !Int
     | Host !(Maybe R) !HostFunction ![R]

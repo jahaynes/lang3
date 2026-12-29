@@ -20,7 +20,6 @@ import Optimisation                           (Optimisations)
 import Pipeline                               (compileChecked)
 import Transform.Anf                          (NModule)
 import Transform.Monomorphise.Program         (monomorphiseProgram)
-import Transform.Opens                        (settleOpens)
 import TypeSystem.CheckProgram                (CheckedModule (..), checkProgram)
 import TypeSystem.Types                       (MType)
 
@@ -43,7 +42,7 @@ runBoth = runBothWithin maxBound
 runBothWithin :: Int -> Optimisations -> [LoadedModule] -> Both
 runBothWithin maxCalls optimisations mods = Both compiled
                     generated
-                    (runCore <$> (checked >>= \cs -> settleOpens cs <$> monomorphiseProgram cs))
+                    (runCore <$> (checked >>= monomorphiseProgram))
                     (runAnf <$> foreigns <*> compiled)
                     (runAbstractMachine maxCalls <$> (generated >>= link))
                     (\t -> runRegisterMachine maxCalls t <$> (generated >>= registerMachine t))

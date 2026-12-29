@@ -75,12 +75,11 @@ tests = testGroup "Inline"
                   let names = S.fromList [ n | NFun n _ _ _ _ <- fs ]
                       loops = [ f | f <- fs, not (null (turns f)) ]
                   assertBool ("no loop in " <> C8.unpack body) (not (null loops))
-                  -- The loop opens it again, which frees it.
                   [ (body, c) | f <- loops, path <- turns f, c <- path, not (isMore c) ] @?= []
                   [ g | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= [])
             -- Only compiled. take still builds its count on each turn.
-            [ "S.begin xs |> S.map (\\x. x + 1) |> S.filter (\\x. x / 2 * 2 == x) |> S.map (\\x. x * 2) |> S.fold (\\a x. a + x) 0"
-            , "S.from 1 |> S.map (\\x. x * 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.fold (\\a x. a + x) 0"
+            [ "S.begin xs |> map (\\x. x + 1) |> S.filter (\\x. x / 2 * 2 == x) |> map (\\x. x * 2) |> S.fold (\\a x. a + x) 0"
+            , "S.iterate (\\x. x + 1) 1 |> map (\\x. x * 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.fold (\\a x. a + x) 0"
             ]
 
     , testCase "an allocator that's only for arithmetic is never made, and any other is" $ do
@@ -99,7 +98,7 @@ tests = testGroup "Inline"
                       ["import Collections.Stream qualified as S", "f : Int -> Int", "f n = " <> body, "main = f 3"])
                   let names = S.fromList [ n | NFun n _ _ _ _ <- fs ]
                   [ (body, g) | f <- fs, CApp _ g _ <- complex f, not (calls names g) ] @?= [])
-            [ "S.from 1 |> S.map (\\x. x + 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.take n |> S.fold (\\a x. a + x) 0"
+            [ "S.iterate (\\x. x + 1) 1 |> map (\\x. x + 3) |> S.filter (\\x. x / 2 * 2 == x) |> S.take n |> S.fold (\\a x. a + x) 0"
             ]
 
     , testCase "a module's code doesn't depend on what imports it" $ do
