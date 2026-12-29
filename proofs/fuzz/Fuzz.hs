@@ -130,7 +130,7 @@ ty env d = weighted $
     , (2, (\t -> C "Th" [t]) <$> ty env (d - 1)), (1, (\t -> C "Tl" [t]) <$> ty env (d - 1)), (2, (\t u -> C "Pr" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
     , (1, (\t u -> C "Fn" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (1, (\t u -> C "Vw" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
     , (1, (\t u -> C "Se" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (3, fun env (d - 1)), (2, (\t -> C "Sl" [t]) <$> ty env (d - 1))
-    -- Nothing would check this, so it has to be refused: see M2 in notes/memory-rules.md.
+    -- Nothing would check this, so it has to be refused: see M2 in RulesTest.
     , (1, (\c f -> C c [Z f]) <$> pick ["List", "Bx", "Th"] <*> fun env (d - 1)) ]
 
 fun :: Env -> Int -> G T

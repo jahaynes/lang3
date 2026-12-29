@@ -1,7 +1,7 @@
 # Memory problems
 
-What's wrong or missing in arenas, most important first. As of 2026-12-29, on Linux x86-64. The rules
-themselves are in `memory-rules.md`.
+What's wrong or missing in arenas, most important first. As of 2026-12-29, on Linux x86-64. Examples of
+the rules are in `RulesTest`.
 
 ## 1. Only an arena frees anything
 
@@ -36,6 +36,6 @@ The interpreters don't free arenas either. That matters less, as they're for tes
 
 ## 3. Not checked
 
-- **arm64 and wasm**: see `memory-status.md` for what was last run.
-- **The proof** in `proofs/` is of a model of the rules, and not of the Haskell. Nothing keeps the two in
-  step but the fuzzer in `proofs/fuzz/`, which isn't part of `stack test`.
+- **arm64**: the tests haven't been run there since linear types went. See `next.md`.
+- **The rules aren't proved.** The proof in `proofs/core/` is of the design that's to replace them. What
+  tests the checker is `stack test`, and the fuzzer in `proofs/fuzz/`, which isn't part of it.
