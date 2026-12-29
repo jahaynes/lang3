@@ -1,7 +1,7 @@
 # Where the memory work is
 
 As of 2026-12-29. Start here to pick it up again. The rules are in `memory-rules.md`, and what's
-wrong is in `memory-problems.md`.
+wrong is in `memory-problems.md`. What to do next is in `next.md`.
 
 Linear types are gone, on the branch `strip-linear` of lang3 and of the standard library. The two go
 together. `pause-linearity` has both as they were before, with linear types, their proofs and their fuzzer.
