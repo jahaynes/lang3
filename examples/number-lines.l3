@@ -2,10 +2,10 @@ import Collections.Stream (Stream) qualified as S
 import Core.Int qualified as I (toDecimal)
 
 -- Numbers the first ten lines of the input that aren't blank. Each is written
--- before the next is read.
+-- and freed before the next is read.
 
 -- This does no IO of its own, so its effects are whichever the lines have.
-notBlank : Stream r e Bytes -> Stream r e Bytes
+notBlank : Stream b r e Bytes -> Stream b r e Bytes
 notBlank lines = lines |> S.filter (\s. s /= "")
 
 number : (Int, Bytes) ->IO Int

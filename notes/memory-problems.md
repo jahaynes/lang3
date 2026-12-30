@@ -12,16 +12,23 @@ is freed on its own. What's replaced stays until its arena is freed:
 | | Bytes that stay |
 |---|---|
 | Each insert into a `Map` that has 100 things in it | about 330 |
-| Each element of a stream, when it's folded | 24 for a number that's mapped, and all of a line of input |
+| Each line from `S.lines`, when it's folded | a copy of what the last stage gives, which is nothing for an Int or `()` |
+| Each element of any other stream | what its stages make |
+| Each element that `S.take` counts | 24 to 40 |
 | Each `Map.contains`, or `Set.contains` | 16 |
 
-So a loop that keeps one map, or reads its input as one long stream, needs more memory the longer it
+So a loop that keeps one map, or keeps something of each line, needs more memory the longer it
 runs. Until there's more, `copy` what's kept into a new arena now and then. That only works where the
 program's shape allows it, as an arena goes with a block.
 
-A stream's step is a function that it's given, which is taken to keep all that it's given. So a stream can't free an
-element before the next, as its step might have kept it. To go through input that's larger than memory, write the loop,
-with an arena for each line:
+`S.lines` and `S.generate` give each element an arena, which `map` and `filter` use, and only a copy of what the last stage
+gives leaves it. So these need no more memory for a long input than for a short one:
+
+    S.lines |> S.filter wanted |> S.iter putLine
+    S.lines |> map B.length |> S.fold (\n k. n + k) 0
+
+But `S.lines |> S.fold f x` keeps a copy of every line, as f is taken to keep all that it's given. `map` each to what's wanted
+of it first. Where that can't be done, write the loop, with an arena for each line:
 
     count n =
         @line

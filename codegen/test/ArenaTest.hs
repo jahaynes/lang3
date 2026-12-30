@@ -179,9 +179,25 @@ tests = testGroup "Arenas"
             measures "import Core.Bytes qualified as B\ncount : Int ->IO Int\ncount n =\n    @line\n    case getLine @line () of\n        Nothing -> n\n        Just l -> count (n + B.length l)\nmain () =\n    let a = A.bytesHeld ()\n    let n = count 0\n    let used = A.bytesHeld () - a\n    putLine (I.toDecimal n)\n    putLine (if used == 0 then \"yes\" else \"no\")"
                      (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "200000\nyes\n"
 
-        , testCase "but by a stream of them, all of the lines, as a step might keep any" $
+        , testCase "but by a stream of them, all that fold is given, as it might keep any" $
             measures "main () =\n    let a = A.bytesHeld ()\n    let n = S.generate U.getUtf8Line |> S.fold (\\n u. n + U.characters u) 0\n    let used = A.bytesHeld () - a\n    putLine (I.toDecimal n)\n    putLine (if used > 200000 then \"yes\" else \"no\")"
                      (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "200000\nyes\n"
+
+        , testCase "unless it's only given a length, and then each is freed before the next" $
+            measures "import Core.Bytes qualified as B\nmain () =\n    let a = A.bytesHeld ()\n    let n = S.lines |> map (\\s. s <> \"!\") |> S.filter (\\s. s /= \"!\") |> map B.length |> S.fold (\\n k. n + k) 0\n    let used = A.bytesHeld () - a\n    putLine (I.toDecimal n)\n    putLine (if used < 1000 then \"yes\" else \"no\")"
+                     (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "202000\nyes\n"
+        ]
+
+    , testGroup "a stream that frees its elements"
+
+        [ testCase "can give a result that has them" $
+            prints "main () = S.lines |> map (\\s. s <> s) |> S.end |> iter putLine" "one\ntwo\nthree\n" "oneone\ntwotwo\nthreethree\n"
+
+        , testCase "can be stopped, by take and by its step" $
+            prints "main () =\n    let s = S.lines |> map (\\s. s <> \"!\") |> S.take 2 |> S.fold (<>) \"\"\n    putLine s\n    S.lines |> S.take 1 |> S.iter putLine\n    S.lines |> S.iter putLine" "a\nb\nc\nd\n" "a!b!\nc\nd\n"
+
+        , testCase "can be joined to another, and have streams made of it" $
+            prints "import Collections.Stream ((>>=))\nmain () = (S.lines <> S.begin (Cons \"z\" Nil)) >>= (\\s. S.begin (Cons s (Cons (s <> \"!\") Nil))) |> S.fold (<>) \"\" |> putLine" "a\nb\n" "aa!bb!zz!\n"
         ]
 
     , testGroup "what's linear is freed once it's opened"

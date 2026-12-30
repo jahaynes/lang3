@@ -169,7 +169,7 @@ tests = testGroup "WebAssembly"
     , testCase "a stream's bracket closes when it ends or is stopped" $
         printsTo (C8.unlines
             [ "import Collections.Stream qualified as S"
-            , "lines : Bytes -> S.Stream r {IO} Bytes"
+            , "lines : Copy b => Bytes -> S.Stream b r {IO} Bytes"
             , "lines n = S.bracket (\\u. let v = putLine \"open\" in n) (\\h. putLine \"close\") (\\h. S.lines |> map (\\s. h <> s))"
             , "main () ="
             , "    lines \"1\" |> S.take 1 |> S.fold (\\_ s. putLine s) ()"

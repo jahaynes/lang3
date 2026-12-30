@@ -55,8 +55,9 @@ The checker, the language and the standard library, in this order. Breaking chan
    A lambda can say which parameters it views, `\(view x). size x`, and so can `let f (view x) = ...`. With
    `let view f = \n. size x + n` it can have views in it. What it views is the proof's `lend`: it can't be used up until
    the end of the block that f is in, so using it up afterwards takes a block of its own for f.
-2. **The standard library's temporary lists are linear now**, in `Collections.List` and the merge sort. Maps, sets
-   and streams don't use anything linear yet, and there's no `LFunctor` there: only a test has one.
+2. **The standard library's temporary lists are linear now**, in `Collections.List` and the merge sort. Streams
+   pass linear cells between their stages. Maps and sets don't use anything linear yet, and there's no `LFunctor` there:
+   only a test has one.
 3. **Arenas: done.** `TypeSystem/Reach.hs` has the proved rule for leaving one, in place of the old rules and of
    `sealed`, which is gone. What each function keeps is recorded for each module, and an error names the function that's
    called. It isn't itself proved either. `proofs/fuzz/Fuzz.hs` tests it, and finds each of nine faults put in it on
@@ -69,5 +70,6 @@ The checker, the language and the standard library, in this order. Breaking chan
   It needs syntax, and `parseBinding` in `Parse/Expression.hs` to make a `Let` of several. Inference, `Reach.hs` and
   the code generator take several already, though no program has tested that, and `HasTy.group` in the proof has the rule.
   Top-level functions can already call each other, without using up the stack.
-- **A stream keeps all its elements until it's done**, which the old rules avoided. See `memory-problems.md`.
+- **`S.fold` keeps every element that it's given**, and `S.iterate`'s stages have no arena. `S.lines` and `S.generate` keep
+  only what comes out of the last stage. See `memory-problems.md`.
 - **Wasm never frees anything**, linear things included. Put off on purpose. See `memory-problems.md`.

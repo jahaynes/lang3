@@ -80,11 +80,11 @@ tests = testGroup "Reach"
 
         , testCase "a stream of a list" $
             refused "may still need what's in @tmp"
-                "f : Int -> Stream r {} Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    S.begin xs\nmain = 0"
+                "f : Int -> Stream b r {} Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    S.begin xs\nmain = 0"
 
         , testCase "a stream with a stage that holds one" $
             refused "may still need what's in @tmp"
-                "f : Int -> Stream r {} Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    S.begin (Cons 1 Nil) |> map (\\k. k + L.length xs)\nmain = 0"
+                "f : Int -> Stream b r {} Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    S.begin (Cons 1 Nil) |> map (\\k. k + L.length xs)\nmain = 0"
 
         , testCase "what's taken out of a data type's function" $
             refused "may still need what's in @tmp"
@@ -143,7 +143,7 @@ tests = testGroup "Reach"
             accepted "f : Int -> Int\nf n =\n    @tmp\n    let g = L.foldl @tmp (\\a x. a + x) 0\n    g (Cons n Nil)\nmain = f 0"
 
         , testCase "a fold that's passed on with its marks" $
-            accepted "app : (((r, view a) -> r, r, Stream r {} a) -> r, r, Stream r {} a) -> r\napp h z s = h (\\acc x. acc) z s\nmain = app S.fold 0 (S.begin (Cons 1 Nil))"
+            accepted "app : (((r, view a) -> r, r, Stream a r {} a) -> r, r, Stream a r {} a) -> r\napp h z s = h (\\acc x. acc) z s\nmain = app S.fold 0 (S.begin (Cons 1 Nil))"
 
         , testCase "one of two functions, used inside" $
             accepted "f : (Bool, Int) -> Int\nf b n =\n    @tmp\n    let g = if b then L.reverse else L.filter (\\x. True)\n    L.length (g (L.reverse @tmp (Cons n Nil)))\nmain = f True 1 - 1"
@@ -164,7 +164,11 @@ tests = testGroup "Reach"
             accepted "class K a\n    k : view a -> a\n\ninstance K (List b)\n    k xs = xs\n\nmain = 0"
 
         , testCase "by a stream's step" $
-            accepted "f : Stream (List Bytes) {} Bytes -> List Bytes\nf s = S.fold (\\acc x. Cons x acc) Nil s\nmain = 0"
+            accepted "f : Stream Bytes (List Bytes) {} Bytes -> List Bytes\nf s = S.fold (\\acc x. Cons x acc) Nil s\nmain = 0"
+
+        , testCase "but what's kept of one that frees its elements has to be copied" $
+            refused "Copy"
+                "f : () ->IO Int\nf () = S.lines |> map (\\s. (\\n. B.length s + n)) |> S.fold (\\n g. g n) 0\nmain = 0"
 
         , testCase "but what could be linear can't be" $
             refused "could be ordinary or linear"
