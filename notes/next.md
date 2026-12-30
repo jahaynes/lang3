@@ -23,17 +23,16 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 Linear's seeds up to about 30,000 have been used in places, so start higher to find something new. To make a program
 with a fault smaller, build `Shrink.hs` as `run.sh` builds the others, and give it the file.
 
-**To do, in this order:**
+**To do:** what's below: section 1 for the proofs, and 2 and 3 for the compiler and the stdlib.
 
-1. **See whether John accepts the suggestion in the doc to drop `Dup` as a class.** It isn't a difference in the rules: it's the doc's name
-   for what's ordinary, which every `a` without `Any` is. The compiler has the same rule, but no class of that name to
-   write in a signature, as it would add nothing: `(Any a, Dup a) =>` is a plain `a`. `Copy` is something else, in both.
-2. Then what's below: section 1 for the proofs, and 2 and 3 for the compiler and the stdlib.
+**Decided on 2026-12-30:**
 
-**Decided on 2026-12-30:** the dataflow pass is gone, and inlining (`Inline.hs`, `WithoutClosures.hs` and `IdleArenas.hs`)
-stays. `linear File = File Int` is the syntax. A `let` that uses itself has to be written as a
-function, `let f n = ..`, as in the proof: `let xs = Cons 1 xs` and `let f = g (\y. f y)` are errors
-(`TypeSystem/RecursiveValues.hs`).
+- The dataflow pass is gone, and inlining (`Inline.hs`, `WithoutClosures.hs` and `IdleArenas.hs`) stays.
+- `linear File = File Int` is the syntax.
+- The doc doesn't have `Dup` as a class any more. A type is ordinary or it isn't, as in the compiler. The proof still
+  calls that `Cap.dup`.
+- A `let` that uses itself has to be written as a function, `let f n = ..`, as in the proof. `let xs = Cons 1 xs` and
+  `let f = g (\y. f y)` are errors (`TypeSystem/RecursiveValues.hs`).
 
 ## 1. Add to the core language what it leaves out
 
