@@ -117,37 +117,38 @@ theorem Ty.sub_sub (θ θ' : Nat → Ty) (η η' : Nat → Eff) : ∀ t : Ty,
   | .arg _ a r => by simp [Ty.sub, Ty.sub_sub θ θ' η η' a, Ty.sub_sub θ θ' η η' r]
 
 theorem has_sub {c Δ Δ' θ η} (h : ∀ a, has D c Δ (.var a) → has D c Δ' (θ a)) : ∀ {t : Ty}, has D c Δ t → has D c Δ' (t.sub θ η)
-  | .int, _ | .nil, _ => rfl
+  | .int, x | .nil, x => x
   | .var a, x => h a x
   | .con _, x => x
   | .app _ _, x => by
     simp only [has, Ty.sub, Bool.and_eq_true] at x ⊢
-    exact ⟨has_sub h x.1, has_sub h x.2⟩
+    exact ⟨x.1, has_sub h x.2.1, has_sub h x.2.2⟩
   | .eapp _ _, x => by
-    simp only [has, Ty.sub] at x ⊢
-    exact has_sub h x
+    simp only [has, Ty.sub, Bool.and_eq_true] at x ⊢
+    exact ⟨x.1, has_sub h x.2⟩
   | .arr _ _ _ _, x => x
   | .arg _ _ _, x => by
     simp only [has, Ty.sub, Bool.and_eq_true] at x ⊢
-    exact ⟨has_sub h x.1, has_sub h x.2⟩
+    exact ⟨x.1, has_sub h x.2.1, has_sub h x.2.2⟩
 
 /-- A data type's own class, and its arguments'. -/
-theorem has_data {c Δ d} : ∀ {t : Ty}, t.isData d → has D c Δ t → D.can d c ∧ ∀ i, has D c Δ (t.nth i)
+theorem has_data {c Δ d} (hc : c.isKind = false) : ∀ {t : Ty}, t.isData d → has D c Δ t → D.can d c ∧ ∀ i, has D c Δ (t.nth i)
   | .con _, h, x => by
     simp only [Ty.isData, beq_iff_eq] at h; subst h
-    exact ⟨x, fun _ => rfl⟩
+    exact ⟨x, fun _ => by simp [Ty.nth, has, hc]⟩
   | .app f t, h, x => by
     simp only [has, Bool.and_eq_true] at x
-    have := has_data (t := f) (by simpa only [Ty.isData] using h) x.1
-    exact ⟨this.1, fun i => by cases i with | zero => exact x.2 | succ i => exact this.2 i⟩
+    have := has_data hc (t := f) (by simpa only [Ty.isData] using h) x.2.1
+    exact ⟨this.1, fun i => by cases i with | zero => exact x.2.2 | succ i => exact this.2 i⟩
   | .eapp f _, h, x => by
-    have := has_data (t := f) (by simpa only [Ty.isData] using h) (by simpa only [has] using x)
+    simp only [has, Bool.and_eq_true] at x
+    have := has_data hc (t := f) (by simpa only [Ty.isData] using h) x.2
     exact ⟨this.1, fun i => by simpa [Ty.nth] using this.2 i⟩
 
 /-- What a data type has, its fields have. -/
-theorem has_fields (hD : D.Ok) {c Δ d τ} (hd : τ.isData d) (h : has D c Δ τ) (tag : Bool) : has D c Δ (D.fieldsAt d tag τ) := by
-  have := has_data hd h
-  exact has_sub (fun a _ => this.2 a) (hD.fields d tag c this.1)
+theorem has_fields (hD : D.Ok) {c Δ d τ} (hc : c.isKind = false) (hd : τ.isData d) (h : has D c Δ τ) (tag : Bool) : has D c Δ (D.fieldsAt d tag τ) := by
+  have := has_data hc hd h
+  exact has_sub (fun a _ => this.2 a) (hD.fields d tag c hc this.1)
 
 theorem owned_sub {θ η} : ∀ {t : Ty}, t.owned → (t.sub θ η).owned
   | .nil, _ => rfl
@@ -173,12 +174,14 @@ theorem dup_drop (h : ∀ d, D.can d .dup → D.can d .drop) {Δ} : ∀ {t : Ty}
   | .con d, x => h d x
   | .app f t, x => by
     simp only [Core.has, Bool.and_eq_true] at x ⊢
-    exact ⟨dup_drop h (t := f) x.1, dup_drop h (t := t) x.2⟩
-  | .eapp f _, x => dup_drop h (t := f) (by simpa only [Core.has] using x)
+    exact ⟨rfl, dup_drop h (t := f) x.2.1, dup_drop h (t := t) x.2.2⟩
+  | .eapp f _, x => by
+    simp only [Core.has, Bool.and_eq_true] at x ⊢
+    exact ⟨rfl, dup_drop h (t := f) x.2⟩
   | .arr _ _ _ _, x => by simpa [Core.has] using x
   | .arg _ t r, x => by
     simp only [Core.has, Bool.and_eq_true] at x ⊢
-    exact ⟨dup_drop h (t := t) x.1, dup_drop h (t := r) x.2⟩
+    exact ⟨rfl, dup_drop h (t := t) x.2.1, dup_drop h (t := r) x.2.2⟩
 
 theorem Inst.at {Δ Δ' θ η c t} (i : Inst D Δ Δ' θ) (h : Core.has D c Δ t) : Core.has D c Δ' (Ty.sub θ η t) :=
   has_sub (fun a x => by
@@ -237,6 +240,83 @@ theorem fieldsAt_sub (θ η) {d tag} {τ : Ty} (h : τ.isData d) : (D.fieldsAt d
   congr 1
   · funext a; exact nth_sub θ η h a
   · funext e; exact enth_sub θ η h e
+
+/-! ### A data type, or its twin -/
+
+theorem hd_isData {d} : ∀ {t : Ty}, t.isData d → t.hd = .con d
+  | .con _, h => by simp only [Ty.isData, beq_iff_eq] at h; subst h; rfl
+  | .app f _, h | .eapp f _, h => hd_isData (t := f) (by simpa only [Ty.isData] using h)
+theorem isData_hd {d} : ∀ {t : Ty}, t.hd = .con d → t.isData d
+  | .con _, h => by simp only [Ty.hd, Ty.con.injEq] at h; simp [Ty.isData, h]
+  | .app f _, h | .eapp f _, h => isData_hd (t := f) (by simpa only [Ty.hd] using h)
+
+theorem swap_sub (k d θ η) : ∀ t : Ty, (t.swap k d).sub θ η = t.put k (.con d) θ η
+  | .int | .nil | .var _ => rfl
+  | .con e => by simp only [Ty.swap, Ty.put]; split <;> rfl
+  | .app f t => by simp [Ty.swap, Ty.put, Ty.sub, swap_sub k d θ η f, swap_sub k d θ η t]
+  | .eapp f _ => by simp [Ty.swap, Ty.put, Ty.sub, swap_sub k d θ η f]
+  | .arr _ p _ r => by simp [Ty.swap, Ty.put, Ty.sub, swap_sub k d θ η p, swap_sub k d θ η r]
+  | .arg _ t r => by simp [Ty.swap, Ty.put, Ty.sub, swap_sub k d θ η t, swap_sub k d θ η r]
+
+theorem put_sub (k h) (θ θ' : Nat → Ty) (η η' : Nat → Eff) : ∀ t : Ty,
+    (t.put k h θ η).sub θ' η' = t.put k (h.sub θ' η') (fun a => (θ a).sub θ' η') (fun e => esub η' (η e))
+  | .int | .nil | .var _ => rfl
+  | .con e => by simp only [Ty.put]; split <;> rfl
+  | .app f t => by simp [Ty.put, Ty.sub, put_sub k h θ θ' η η' f, put_sub k h θ θ' η η' t]
+  | .eapp f _ => by simp [Ty.put, Ty.sub, put_sub k h θ θ' η η' f, esub_esub]
+  | .arr _ p _ r => by simp [Ty.put, Ty.sub, put_sub k h θ θ' η η' p, put_sub k h θ θ' η η' r, esub_esub]
+  | .arg _ t r => by simp [Ty.put, Ty.sub, put_sub k h θ θ' η η' t, put_sub k h θ θ' η η' r]
+
+theorem put_owned {k h θ η} : ∀ {t : Ty}, t.owned → (t.put k h θ η).owned
+  | .nil, _ => rfl
+  | .arg _ _ _, x => by
+    simp only [Ty.owned, Ty.put, Bool.and_eq_true] at x ⊢
+    exact ⟨x.1, put_owned x.2⟩
+
+/-- Once it's known which it is, its fields are that one's. -/
+theorem fields_kind (hD : D.Ok) {d k tag} {τ : Ty} (h : τ.isData d) (hk : D.can d (.kind k)) : D.fieldsOf k tag τ = D.fieldsAt d tag τ := by
+  simp only [Data.fieldsOf, Data.fieldsAt, hD.kind d k hk tag, swap_sub, hd_isData h]
+
+/-- Something with no arguments of its own. -/
+def Ty.atom : Ty → Prop
+  | .con _ | .var _ => True
+  | _ => False
+
+theorem hd_sub {θ η g} (ha : (θ g).atom) : ∀ {t : Ty}, t.hd = .var g → (t.sub θ η).hd = θ g
+  | .var _, h => by
+    simp only [Ty.hd, Ty.var.injEq] at h; subst h
+    simp only [Ty.sub]; revert ha; cases θ _ <;> simp [Ty.atom, Ty.hd]
+  | .app f _, h | .eapp f _, h => hd_sub ha (t := f) (by simpa only [Ty.hd] using h)
+theorem nth_sub_var {θ η g} (ha : (θ g).atom) : ∀ {t : Ty}, t.hd = .var g → ∀ i, (t.nth i).sub θ η = (t.sub θ η).nth i
+  | .var _, h, _ => by
+    simp only [Ty.hd, Ty.var.injEq] at h; subst h
+    simp only [Ty.sub, Ty.nth]; revert ha; cases θ _ <;> simp [Ty.atom, Ty.nth]
+  | .app _ _, _, 0 => rfl
+  | .app f _, h, i + 1 => nth_sub_var ha (t := f) (by simpa only [Ty.hd] using h) i
+  | .eapp f _, h, i => by simpa [Ty.nth, Ty.sub] using nth_sub_var ha (t := f) (by simpa only [Ty.hd] using h) i
+theorem enth_sub_var {θ η g} (ha : (θ g).atom) : ∀ {t : Ty}, t.hd = .var g → ∀ i, esub η (t.enth i) = (t.sub θ η).enth i
+  | .var _, h, _ => by
+    simp only [Ty.hd, Ty.var.injEq] at h; subst h
+    simp only [Ty.sub, Ty.enth]; revert ha; cases θ _ <;> simp [Ty.atom, Ty.enth, esub]
+  | .eapp _ _, _, 0 => rfl
+  | .eapp f _, h, i + 1 => enth_sub_var ha (t := f) (by simpa only [Ty.hd] using h) i
+  | .app f _, h, i => by simpa [Ty.enth, Ty.sub] using enth_sub_var ha (t := f) (by simpa only [Ty.hd] using h) i
+
+theorem fieldsOf_sub {θ η g} (ha : (θ g).atom) {k tag} {τ : Ty} (h : τ.hd = .var g) : (D.fieldsOf k tag τ).sub θ η = D.fieldsOf k tag (τ.sub θ η) := by
+  simp only [Data.fieldsOf, put_sub, hd_sub ha h, h]
+  congr 1
+  · funext a; exact nth_sub_var ha h a
+  · funext e; exact enth_sub_var ha h e
+
+/-- What's of a kind is a data type that is, or a variable that is. -/
+theorem kind_cases {Δ k} : ∀ {t : Ty}, has D (.kind k) Δ t → (∃ d, t = .con d ∧ D.can d (.kind k)) ∨ ∃ g, t = .var g ∧ Δ g (.kind k)
+  | .con d, h => .inl ⟨d, rfl, h⟩
+  | .var g, h => .inr ⟨g, rfl, by simpa [has] using h⟩
+  | .int, h | .nil, h | .app _ _, h | .eapp _ _, h | .arr _ _ _ _, h | .arg _ _ _, h => by simp [has] at h
+
+theorem kind_atom {Δ k} {t : Ty} (h : has D (.kind k) Δ t) : t.atom := by
+  rcases kind_cases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> rw [e] <;> trivial
+theorem fieldsOf_isList (hD : D.Ok) {k tag τ} : (D.fieldsOf k tag τ).isList := owned_isList (put_owned (hD.owned _ _))
 
 section
 variable {Δ Δ' : Caps} {θ : Nat → Ty} {η : Nat → Eff}
@@ -337,6 +417,11 @@ theorem HasTy.sub (hD : D.Ok) (I : Inst D Δ Δ' θ) (h : HasTy D P Δ Ψ n Γ e
     simp only [List.map_append, List.map_cons, ← params_sub θ η l, ← params_sub θ η a.isList] at this
     exact .locl k (isList_sub l) (a.sub I) this (done_sub I d) ih' (done_sub I (S := [_]) (by simpa using d') _ (List.mem_singleton.2 rfl))
   | app a b c d => exact .app a.sub (esub_sub b) c (d.sub I)
+  | call θ' η' a b c e k d q =>
+    have d := d.sub (η := η) I
+    rw [Ty.sub_sub] at d ⊢
+    exact .call _ _ a (fun x c h => I.at (b x c h)) (by simpa only [Goal.sub, psub_psub] using c.sub (η := η) I)
+      (by rw [← esub_esub]; exact esub_sub e) k d q
   | con l a k => exact .con (isData_sub l) (by rw [← fieldsAt_sub θ η l]; exact a.sub I) (k.imp id fun k => by rw [← fieldsAt_sub θ η l]; exact I.at k)
   | «open» l k u u' a _ c d _ c' d' ih ih' =>
     simp only [List.map_append, ← params_sub θ η (fields_isList hD), fieldsAt_sub θ η l] at ih ih'
@@ -348,6 +433,19 @@ theorem HasTy.sub (hD : D.Ok) (I : Inst D Δ Δ' θ) (h : HasTy D P Δ Ψ n Γ e
     refine .look (isData_sub l) (flats_fields I l u) (flats_fields I l u') (get_sub a) ih ?_ (done_sub I d) ih' ?_ (done_sub I d')
     · rw [← fieldsAt_sub θ η l, views_length_sub θ η (fields_isList hD)]; simpa using c
     · rw [← fieldsAt_sub θ η l, views_length_sub θ η (fields_isList hD)]; simpa using c'
+  | lookAny l hk u u' a _ c d _ c' d' ih ih' =>
+    have ha := kind_atom (I.has _ _ hk)
+    have u := flats_sub (η := η) I u
+    have u' := flats_sub (η := η) I u'
+    have c := c.trans (views_length_sub θ η (fieldsOf_isList hD)).symm
+    have c' := c'.trans (views_length_sub θ η (fieldsOf_isList hD)).symm
+    simp only [List.map_append, ← views_sub θ η (fieldsOf_isList hD)] at ih ih'
+    simp only [fieldsOf_sub ha l] at u u' c c' ih ih'
+    rcases kind_cases (I.has _ _ hk) with ⟨d₁, e, x⟩ | ⟨g', e, x⟩
+    · have l' := isData_hd ((hd_sub (η := η) ha l).trans e)
+      simp only [fields_kind hD l' x] at u u' c c' ih ih'
+      exact .look l' u u' (get_sub a) ih (by simpa using c) (done_sub I d) ih' (by simpa using c') (done_sub I d')
+    · exact .lookAny (by rw [hd_sub ha l, e]) x u u' (get_sub a) ih (by simpa using c) (done_sub I d) ih' (by simpa using c') (done_sub I d')
   | ifz a _ _ ih ih' => exact .ifz a.sub ih ih'
   | lett _ _ d f ih ih' => exact .lett ih ih' (done_sub I (S := [_]) (by simpa using d) _ (List.mem_singleton.2 rfl)) (fun e => I.at (f e))
   | arena _ a ih => exact .arena ih (a.imp I.at id)
@@ -575,11 +673,11 @@ theorem VT.dup (hD : D.Ok) {v τ} (h : VT D P v τ) : has D .dup none' τ → �
   | cons _ _ i j =>
     intro h x
     simp only [has, Bool.and_eq_true] at h
-    simp [Val.ids, i h.1, j h.2]
+    simp [Val.ids, i h.2.1, j h.2.2]
   | @con fs d tag τ p hd _ a b ih =>
     intro h x
-    have hf := ih (has_fields hD hd h tag) x
-    have := hD.dup d (has_data hd h).1
+    have hf := ih (has_fields hD rfl hd h tag) x
+    have := hD.dup d (has_data rfl hd h).1
     cases p with
     | rgn => simpa [Val.ids] using hf
     | lin l => simp [b l rfl] at this
@@ -601,11 +699,11 @@ theorem own_done (hD : D.Ok) {live F} : ∀ {Γ env}, Good D P live F Γ env →
 theorem VT.flat (hD : D.Ok) {v τ} (h : VT D P v τ) (A : Nat → Prop) : has D .flat none' τ → v.inside A := by
   induction h with
   | int | nil | fn => intros; trivial
-  | cons _ _ i j => intro h; simp only [has, Bool.and_eq_true] at h; exact ⟨i h.1, j h.2⟩
+  | cons _ _ i j => intro h; simp only [has, Bool.and_eq_true] at h; exact ⟨i h.2.1, j h.2.2⟩
   | @con fs d tag τ p hd _ a b ih =>
     intro h
-    have hf := ih (has_fields hD hd h tag)
-    have := hD.flat d (has_data hd h).1
+    have hf := ih (has_fields hD rfl hd h tag)
+    have := hD.flat d (has_data rfl hd h).1
     cases p with
     | rgn α => simp [(a α rfl).1] at this
     | lin l => exact hf
@@ -779,12 +877,12 @@ theorem dropVal_ok (hD : D.Ok) {v τ} (h : VT D P v τ) : has D .drop none' τ �
   | @cons v t vs r _ _ _ i j =>
     intro h s G ok hi e
     simp only [has, Bool.and_eq_true] at h
-    obtain ⟨s₁, e₁, ok₁, l₁, g₁, h₁⟩ := i h.1 (G := fun x => vs.ids x + G x) ok hi.1 (fun x => by rw [e x, Val.ids, Nat.add_assoc])
-    obtain ⟨s₂, e₂, ok₂, l₂, g₂, h₂⟩ := j h.2 ok₁ (by rw [l₁]; exact hi.2) h₁
+    obtain ⟨s₁, e₁, ok₁, l₁, g₁, h₁⟩ := i h.2.1 (G := fun x => vs.ids x + G x) ok hi.1 (fun x => by rw [e x, Val.ids, Nat.add_assoc])
+    obtain ⟨s₂, e₂, ok₂, l₂, g₂, h₂⟩ := j h.2.2 ok₁ (by rw [l₁]; exact hi.2) h₁
     exact ⟨s₂, by simp [dropVal, e₁, e₂], ok₂, l₂.trans l₁, g₂.trans g₁, h₂⟩
   | @con fs d tag τ p hd _ a b ih =>
     intro h s G ok hi e
-    have hf := has_fields hD hd h tag
+    have hf := has_fields hD rfl hd h tag
     cases p with
     | rgn α =>
       obtain ⟨s', e', r⟩ := ih hf ok hi.2 (by simpa [Val.ids] using e)
@@ -810,14 +908,14 @@ theorem copyVal_ok (hD : D.Ok) {v τ} (h : VT D P v τ) : has D .copy none' τ �
   | cons _ _ i j =>
     intro h s cur ok hc hi e
     simp only [has, Bool.and_eq_true] at h
-    obtain ⟨s₁, v₁, e₁, t₁, i₁, ok₁, l₁, g₁, h₁⟩ := i h.1 ok hc hi.1 (fun x p => e x (by simp [Val.ids]; omega))
-    obtain ⟨s₂, v₂, e₂, t₂, i₂, ok₂, l₂, g₂, h₂⟩ := j h.2 (cur := cur) ok₁ (by rw [l₁]; exact hc) (by rw [l₁]; exact hi.2)
+    obtain ⟨s₁, v₁, e₁, t₁, i₁, ok₁, l₁, g₁, h₁⟩ := i h.2.1 ok hc hi.1 (fun x p => e x (by simp [Val.ids]; omega))
+    obtain ⟨s₂, v₂, e₂, t₂, i₂, ok₂, l₂, g₂, h₂⟩ := j h.2.2 (cur := cur) ok₁ (by rw [l₁]; exact hc) (by rw [l₁]; exact hi.2)
       (fun x p => by have := e x (by simp [Val.ids]; omega); have := h₁ x; omega)
     exact ⟨s₂, .cons v₁ v₂, by simp [copyVal, e₁, e₂], .cons t₁ t₂, ⟨i₁, i₂⟩, ok₂, l₂.trans l₁, g₂.trans g₁,
       fun x => by simp [Val.ids, h₂, h₁]; omega⟩
   | @con fs d tag τ p hd _ a b ih =>
     intro h s cur ok hc hi e
-    have hf := has_fields hD hd h tag
+    have hf := has_fields hD rfl hd h tag
     cases p with
     | rgn α =>
       obtain ⟨s', v', e', t', i', ok', l', g', h'⟩ := ih hf ok hc hi.2 (by simpa [Val.ids] using e)
@@ -931,6 +1029,44 @@ theorem Args.clean (hD : D.Ok) {A K live F Γ Γ' env xs ps vs} (h : Args D none
     · rename_i e₁ e₂; cases e
       obtain ⟨_, _, _, _, hs, _⟩ := t.run hD g
       exact ⟨a.clean (c.shrink hs) k.1 e₁, ih g c k.2 e₂⟩
+    · cases e
+
+/-- As `Args.clean`, for those that are kept. -/
+theorem Args.kept (hD : D.Ok) {A K live F Γ Γ' env xs ps vs} (h : Args D none' Γ' Γ xs ps) (g : Good D P live F Γ env) (c : Clean A K Γ env) :
+    ∀ {ms}, gives K ms xs → pick env xs = some vs → ∀ (i : Nat) v, Core.kept ms i → vs.get i = some v → v.inside A := by
+  have tail : ∀ {m ms i}, Core.kept (m :: ms) (i + 1) = Core.kept ms i := by
+    intro m ms i; simp only [Core.kept, push, List.getElem?_cons_succ]
+  have none_ : ∀ {i}, Core.kept [] i = true := by intro i; simp [Core.kept, push]
+  have arg : ∀ {ms x xs}, gives K ms (x :: xs) → ∃ ms', gives K ms' xs ∧ (Core.kept ms 0 → K x) ∧ ∀ i, Core.kept ms (i + 1) → Core.kept ms' i := by
+    intro ms x xs k
+    cases ms with
+    | nil => simp only [gives, Bool.and_eq_true] at k; exact ⟨[], k.2, fun _ => k.1, fun _ _ => none_⟩
+    | cons m ms =>
+      simp only [gives, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at k
+      exact ⟨ms, k.2, fun h => k.1.resolve_left (by simpa [Core.kept, push] using h), fun _ h => tail ▸ h⟩
+  induction h generalizing vs with
+  | nil => intro ms _ e i v _ e'; cases e; cases i <;> simp [Val.get] at e'
+  | own a t ih =>
+    intro ms k e i v q e'
+    obtain ⟨ms', k', h0, hs'⟩ := arg k
+    simp only [pick] at e
+    split at e
+    · rename_i e₁ e₂; cases e
+      obtain ⟨_, _, _, _, hs, _⟩ := a.run hD g
+      cases i with
+      | zero => simp only [Val.get, Option.some.injEq] at e'; subst e'; exact a.clean c (h0 q) e₁
+      | succ i => exact ih (g.shrink hs) (c.shrink hs) k' e₂ i v (hs' i q) (by simpa [Val.get] using e')
+    · cases e
+  | view a t ih =>
+    intro ms k e i v q e'
+    obtain ⟨ms', k', h0, hs'⟩ := arg k
+    simp only [pick] at e
+    split at e
+    · rename_i e₁ e₂; cases e
+      obtain ⟨_, _, _, _, hs, _⟩ := t.run hD g
+      cases i with
+      | zero => simp only [Val.get, Option.some.injEq] at e'; subst e'; exact a.clean (c.shrink hs) (h0 q) e₁
+      | succ i => exact ih g c k' e₂ i v (hs' i q) (by simpa [Val.get] using e')
     · cases e
 
 theorem held_true : ∀ m, held (fun _ => true) m
@@ -1067,6 +1203,19 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
         exact fun i s v _ _ _ e => get_inside h.2.1 e
       refine ⟨a, b, c, d, hs, fun x => ?_, fun h => g' fun m => h (hε _ m), fun A k₁ k₂ k₃ => all A (n₁ A k₁ k₂ k₃), fun A N K _ k₁ k₂ k₃ k₄ => all A (n₂ A N K k₁ k₂ k₃ k₄)⟩
       rw [f, own_done hD ((g₁.append g₂).shrink e₁) hd]; show _ + 0 + (_ + _) = _; omega
+  /- The arena that a call is in. -/
+  have callee : ∀ {k : Option Nat}, (∀ i, k = some i → i < n) → ∃ cur', callIn cur as k = some cur' ∧ cur' ∈ s.live ∧
+      (∀ A : Nat → Prop, A cur → (∀ a ∈ as, A a) → A cur') ∧
+      ∀ (A : Nat → Prop) N, A cur → (∀ a ∈ as.take N, A a) → k.all (· < N) → A cur' := by
+    intro k c
+    cases k with
+    | none => exact ⟨cur, rfl, hc, fun _ x _ => x, fun _ _ x _ _ => x⟩
+    | some k =>
+      have := c k rfl
+      have hk : as[k]? = some (as[k]'(by omega)) := List.getElem?_eq_getElem _
+      refine ⟨_, hk, ha _ (List.getElem_mem _), fun A _ y => y _ (List.getElem_mem _), fun A N _ y q => ?_⟩
+      simp only [Option.all_some, decide_eq_true_eq] at q
+      exact y _ (List.mem_of_getElem? (i := k) (by simp [q]))
   cases h with
   | var a =>
     obtain ⟨v, hv, ht, hi, hs, ho⟩ := a.run hD g
@@ -1149,23 +1298,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     rename_i f loc ps ε' k xs
     obtain ⟨vs, hvs, _, _, hs, gv, ho⟩ := d.run hD g
     obtain ⟨vf, hvf, ht, hi, hf⟩ := a.run (g.shrink hs)
-    have hk : ∃ cur', callIn cur as k = some cur' ∧ cur' ∈ s.live := by
-      cases k with
-      | none => exact ⟨cur, rfl, hc⟩
-      | some k =>
-        have := c k rfl
-        exact ⟨as[k]'(by omega), List.getElem?_eq_getElem _, ha _ (List.getElem_mem _)⟩
-    obtain ⟨cur', hk, hc'⟩ := hk
-    have called : ∀ A : Nat → Prop, A cur → (∀ a ∈ as, A a) → A cur' := fun A x y => by
-      cases k with
-      | none => cases hk; exact x
-      | some k => exact y _ (List.mem_of_getElem? hk)
-    have called' : ∀ (A : Nat → Prop) N, A cur → (∀ a ∈ as.take N, A a) → k.all (· < N) → A cur' := fun A N x y q => by
-      cases k with
-      | none => cases hk; exact x
-      | some k =>
-        simp only [Option.all_some, decide_eq_true_eq] at q
-        exact y _ (List.mem_of_getElem? (i := k) (by rw [List.getElem?_take]; simpa [q, callIn] using hk))
+    obtain ⟨cur', hk, hc', called, called'⟩ := callee c
     simp only [eval, hvf, hvs, hk]
     cases ht with
     | con h => simp [Ty.isData] at h
@@ -1203,6 +1336,29 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
           simp only [clean, Bool.and_eq_true] at q
           exact ⟨d.clean hD g w q.2.2 hvs, trivial, called' A N x y q.1, by simp⟩)
       rwa [show vs.app .nil = vs from good_app_nil gv] at this
+  | call θ η a b c e hk d q =>
+    rename_i g₀ σ body ds k xs ms
+    obtain ⟨vs, hvs, _, _, hs, gv, ho⟩ := d.run hD g
+    obtain ⟨cur', hk', hc', called, called'⟩ := callee hk
+    obtain ⟨l, S, hb, hd⟩ := hP.glob _ _ _ a
+    have hb' := hb.sub hD (η := η) (Δ' := none') ⟨b, hD.drop⟩
+    rw [← params_sub θ η l] at hb'
+    have := ih (as := []) (cur := cur') hb' (c.close hδ) rfl gv ok hc' (by simp) (fun x => by rw [hh, ho]; omega)
+    simp only [eval, hvs, hk', Prog.code, a, Option.map_some]
+    revert this
+    cases eval P j s cur' [] (ds.sub δ) vs body with
+    | timeout => exact id
+    | fault => exact id
+    | abort l => exact fun x h => x fun m => h (e _ m)
+    | ok s' v =>
+      rintro ⟨a₁, b₁, c₁, d₁, e₁, f₁, g₁, i₁, i₂⟩
+      refine ⟨a₁, b₁, c₁, d₁, hs, fun x => ?_, fun h => g₁ fun m => h (e _ m), fun A x y w => ?_, fun A N K _ x y w p => ?_⟩
+      · rw [f₁, own_done hD (gv.shrink e₁) (done_sub ⟨b, hD.drop⟩ hd)]; show _ + 0 + (_ + _) = _; omega
+      · exact i₁ A (called A x y) (by simp) fun i s v _ _ _ e => get_inside (d.clean hD g w (by simp) hvs) e
+      · simp only [clean, Bool.and_eq_true] at p
+        rcases q with rfl | q
+        · exact i₁ A (called' A N x y p.1) (by simp) fun i s v _ _ _ e => d.kept hD g w p.2 hvs i v (by simp [Core.kept, push]) e
+        · exact i₂ A 0 _ (Nat.zero_le _) (called' A N x y p.1) (by simp) (fun i s v k _ _ e => d.kept hD g w p.2 hvs i v k e) q
   | con l a k =>
     rename_i xs d tag
     obtain ⟨vs, hvs, ht, hi, hs, gv, ho⟩ := a.run hD g
@@ -1236,6 +1392,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
       cases tag
       · exact scope rfl (fun _ => rfl) (fun A _ _ c => inside_lin.1 (a.clean c rfl hv)) (fun A N K _ _ _ c k => ⟨_, by simpa using flats_params u₂, fields_clean hD ht u₂ (fun x => inside_lin.1 (a.clean c x hv)), by simp only [clean, Bool.and_eq_true] at k; exact k.2⟩) b₂ hn c₂ d₂ gf (g.shrink hs) (ok.free c) hc ha hs hh'
       · exact scope rfl (fun _ => rfl) (fun A _ _ c => inside_lin.1 (a.clean c rfl hv)) (fun A N K _ _ _ c k => ⟨_, by simpa using flats_params u₁, fields_clean hD ht u₁ (fun x => inside_lin.1 (a.clean c x hv)), by simp only [clean, Bool.and_eq_true] at k; exact k.1⟩) b₁ hn c₁ d₁ gf (g.shrink hs) (ok.free c) hc ha hs hh'
+  | lookAny _ hk => simp [none'] at hk
   | look l u₁ u₂ a b₁ c₁ d₁ b₂ c₂ d₂ =>
     rename_i p d ρ q i t S₁ f S₂
     obtain ⟨v, hv, ht, hi, hf⟩ := g.get a
@@ -1445,7 +1602,7 @@ theorem open_linear (hD : D.Ok) {Δ Ψ n Γ i p q t f τ ε Γ'} (h : HasTy D P 
     ∃ d ρ σ, ρ.isData d ∧ D.lin d = true ∧ Γ[i]? = some (.own σ) ∧ Use D Δ Γ i ρ (Γ.set i .gone) := by
   cases h with
   | «open» l k _ _ a =>
-    have hn : has D .dup Δ _ = false := Bool.eq_false_iff.2 fun h => by have := hD.dup _ (has_data l h).1; simp [k] at this
+    have hn : has D .dup Δ _ = false := Bool.eq_false_iff.2 fun h => by have := hD.dup _ (has_data rfl l h).1; simp [k] at this
     cases a with
     | dup _ _ x => simp [hn] at x
     | move a b => exact ⟨_, _, _, l, k, a, .move a b⟩

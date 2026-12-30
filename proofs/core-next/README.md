@@ -1,7 +1,8 @@
 # The next core
 
 A copy of `../core`, with `Any`, `linear` on any data type, `open` only for what's linear, and ordinary values that only
-hold what's ordinary. The last two are in the typing rules here, and proved.
+hold what's ordinary. The last two are in the typing rules here, and proved. So is `view List a` in a signature being for
+an ordinary list or a linear one.
 
 # A core for lang3: effects, arenas and linear types together
 
@@ -21,9 +22,10 @@ hold what's ordinary. The last two are in the typing rules here, and proved.
 2. **A function that captures a view has a type of its own**, a local one. It can only be viewed, and has none of
    `Dup`, `Drop` and `Copy`. So `view` does make a difference for functions. Without that, `back : Dup a => view a -> a`
    would let one out.
-3. **`open` is for what's linear, and `view` for anything**, and one of them is always written. `open x of` uses x up and
+3. **`open` is for what's linear, `view` for anything, and `case` for what's ordinary**. `open x of` uses x up and
    frees its cell, and what was in it is owned: `open_linear`. `view x of` leaves x, and what's in it is viewed. What's in
-   something ordinary is ordinary, so it can be kept. A view can't be opened.
+   something ordinary is ordinary, so it can be kept. A view can't be opened. `case` is only in inference, which refuses
+   it for what's linear or might be, and then it's a `view`. So the rules and the proof don't have it.
 4. **Where a cell is goes by its type.** Something linear is never in an arena: `VT.linear`. Any data type T has a linear
    twin, `linear T`, as if it were declared again, with the same constructors: `twins_same`. Where T has itself inside it,
    `linear T` has itself, and so are any types that it's inside there: a `linear Tree` has its children in a `linear List`.
@@ -38,9 +40,14 @@ hold what's ordinary. The last two are in the typing rules here, and proved.
    `class Functor f` is for ordinary types of ordinary things. To map over files takes another class, with an `Any` for
    each: `class Any f => LFunctor f`, with `lmap : (Any a, Any b) => (a ->e b, f a) ->e f b`.
 5. **Leaving an arena** goes by the type of what's given (nothing ordinary in it), or by what its last line uses. A
-   copy will do, and so will anything from outside the block, or a call that's given nothing from inside it. So will a
+   copy will do, and so will anything from outside the block, or a call that keeps nothing from inside it. So will a
    lambda, if all that it captures could leave and it doesn't name the block's arena: its type wouldn't say, but it can
    be seen. An `Int` never needs an arena, even one that was matched out of something there.
+   **A call keeps an argument if that may be in what it gives.** For a top level that's called by its name, that's seen
+   from its body, by this same rule: `HasTy.call`. For anything else, which is a method, a parameter or a lambda, it's every
+   argument, as its body isn't known. It can't go by types: a `view a`, even with `Any a`, can be given back by an instance
+   for `List Int`, or by a function that it was given to. Inference finds the fewest that will do, and the checker checks them.
+   So a change to a function's body can make a call to it be refused, with its type the same.
 6. **`error` can leave anything unused**, as nothing comes after it.
 7. **`copy` only views what it copies.** So a block that copies something linear has to drop the original as well.
 8. **`Dup` extends `Drop`**, for type variables as well.
@@ -51,6 +58,15 @@ hold what's ordinary. The last two are in the typing rules here, and proved.
     instance has to have what its class extends, by what it asks for and other instances. `DT.enough`: whoever has the
     short one has the long one. So dictionaries need nothing inside them for it, and classes that extend each other do no
     harm. Safety doesn't depend on any of this.
+12. **`view List a` in a signature is a view of a `List a` or of a `linear List a`.** It's short for a type variable f that's
+    either (`Cap.kind`), and a `view f a`. `lookAny` is the rule for matching on one, and `HasTy.sub` makes it a `look` once
+    it's known which it is. That's always so when it's run, so `run` has nothing to do for it. f has no `Dup`, `Drop` or
+    `Copy`: `either_nothing`. So the list can't be kept, dropped or copied, and what was made in an arena can't be taken for
+    something linear. With `Any a` as well, one `length` is for ordinary lists, linear ones, and lists of files.
+13. **`(a, b)` needs no rules.** It's a data type with one constructor, `Pair a b`, that's ordinary unless it's written
+    `linear (a, b)`. So a function that gives a linear value and what's left of another can give both in one.
+14. **A pattern inside a pattern is a match inside a match.** `open` opens all of them, so each has to be linear. Which arm
+    it is has to be found by looking, before any of the inner ones are opened, as another arm may want them whole.
 
 A lambda's marks (which parameters it views, and whether it may capture views) come from the type of what it's given to,
 or are written.
@@ -58,7 +74,10 @@ or are written.
 ## What isn't in it
 
 - An error for a data type that's declared ordinary with something linear in it. It can't be made, but it can be declared
-- One function, or class, that maps over both ordinary lists and files. `copy` doesn't turn a type into its linear twin
+- `view T` being for either kind where T has itself inside another type, like a tree with a list of children. It's
+  only of the ordinary one. So is a `view List a` in a class's method, or inside a function's type
+- Giving a function that takes an `a` to what wants one that takes a `view a`, where `a` is ordinary. A lambda will do
+- One function, or class, that maps over both ordinary lists and files, and gives a list of the same kind. `copy` doesn't turn a type into its linear twin
 - `List File` having Dup. Its only value could be shared safely, but its type says it can't be, or dropped if it's of files
 - An ordinary value that's dropped on one path and not on another. The checker refuses it, and the typing rules don't
 - Reusing memory in place, and freeing an arena before a tail call

@@ -34,7 +34,19 @@ inductive Ty
 
 /-- The compiler's classes. `flat` has no syntax: a type with no ordinary memory in it. -/
 inductive Cap | dup | drop | copy | flat
+  /-- Not a class, but asked for in the same way: that it's the data type `k`, or its linear twin,
+      and nothing says which. It's what `view List a` in a signature asks of its list. -/
+  | kind (k : Nat)
   deriving DecidableEq, Repr
+
+def Cap.isKind : Cap → Bool
+  | .kind _ => true
+  | _ => false
+@[simp] theorem dup_isKind : Cap.dup.isKind = false := rfl
+@[simp] theorem drop_isKind : Cap.drop.isKind = false := rfl
+@[simp] theorem copy_isKind : Cap.copy.isKind = false := rfl
+@[simp] theorem flat_isKind : Cap.flat.isKind = false := rfl
+@[simp] theorem kind_isKind {k} : (Cap.kind k).isKind = true := rfl
 
 /-- A signature's context: which classes its type variables have. -/
 abbrev Caps := Nat → Cap → Bool
@@ -48,14 +60,14 @@ structure Data where
 
 /-- Whether a type has a class. Dup extends Drop, so a variable with Dup has both. -/
 def has (D : Data) (c : Cap) (Δ : Caps) : Ty → Bool
-  | .int => true
+  | .int => !c.isKind
   | .var a => Δ a c || (c == .drop && Δ a .dup)
   | .con d => D.can d c
-  | .app f t => has D c Δ f && has D c Δ t
-  | .eapp f _ => has D c Δ f
+  | .app f t => !c.isKind && (has D c Δ f && has D c Δ t)
+  | .eapp f _ => !c.isKind && has D c Δ f
   | .arr loc _ _ _ => (c == .dup || c == .drop) && !loc
-  | .nil => true
-  | .arg _ t r => has D c Δ t && has D c Δ r
+  | .nil => !c.isKind
+  | .arg _ t r => !c.isKind && (has D c Δ t && has D c Δ r)
 
 def esub (η : Nat → Eff) (ε : Eff) : Eff :=
   ε.flatMap fun | .io => [.io] | .var e => η e
@@ -93,6 +105,38 @@ def Ty.isData (d : Nat) : Ty → Bool
 def Data.fieldsAt (D : Data) (d : Nat) (tag : Bool) (τ : Ty) : Ty :=
   (D.fields d tag).sub τ.nth τ.enth
 
+/-- What a type is of, without its arguments. -/
+def Ty.hd : Ty → Ty
+  | .app f _ => f.hd
+  | .eapp f _ => f.hd
+  | t => t
+
+/-- As `sub`, with `h` for the data type `k`. -/
+def Ty.put (k : Nat) (t h : Ty) (θ : Nat → Ty) (η : Nat → Eff) : Ty :=
+  match t with
+  | .int => .int
+  | .var a => θ a
+  | .con d => if d = k then h else .con d
+  | .app f t => .app (f.put k h θ η) (t.put k h θ η)
+  | .eapp f ε => .eapp (f.put k h θ η) (esub η ε)
+  | .arr loc ps ε r => .arr loc (ps.put k h θ η) (esub η ε) (r.put k h θ η)
+  | .nil => .nil
+  | .arg v t r => .arg v (t.put k h θ η) (r.put k h θ η)
+
+/-- The data type `d` where `k` was. -/
+def Ty.swap (k d : Nat) : Ty → Ty
+  | .con e => if e = k then .con d else .con e
+  | .app f t => .app (f.swap k d) (t.swap k d)
+  | .eapp f ε => .eapp (f.swap k d) ε
+  | .arr loc ps ε r => .arr loc (ps.swap k d) ε (r.swap k d)
+  | .arg v t r => .arg v (t.swap k d) (r.swap k d)
+  | t => t
+
+/-- The fields of `k`, at a type that's `k` or its twin. Where `k` has itself inside it, this has
+    whichever of them that is. -/
+def Data.fieldsOf (D : Data) (k : Nat) (tag : Bool) (τ : Ty) : Ty :=
+  (D.fields k tag).put k τ.hd τ.nth τ.enth
+
 /-- No field is a view. -/
 def Ty.owned : Ty → Bool
   | .nil => true
@@ -109,13 +153,15 @@ def Ty.isList : Ty → Bool
     have, if its arguments do. -/
 structure Data.Ok (D : Data) : Prop where
   owned : ∀ d t, (D.fields d t).owned
-  fields : ∀ d t c, D.can d c → has D c (fun _ _ => true) (D.fields d t)
+  fields : ∀ d t c, c.isKind = false → D.can d c → has D c (fun _ _ => true) (D.fields d t)
   /-- Something linear can't be shared, -/
   dup : ∀ d, D.can d .dup → D.lin d = false
   /-- what can be shared can be dropped, -/
   drop : ∀ d, D.can d .dup → D.can d .drop
   /-- and something ordinary is in an arena. -/
   flat : ∀ d, D.can d .flat → D.lin d = true
+  /-- What's of a kind has the same fields, but for having itself in them. -/
+  kind : ∀ d k, D.can d (.kind k) → ∀ t, D.fields d t = (D.fields k t).swap k d
 
 /-! ## Classes -/
 
@@ -173,6 +219,9 @@ inductive Tm
   | locl (k : Nat) (mask : List Bool) (body b : Tm)
   /-- f x y, or f @k x y. -/
   | app (k : Option Nat) (f : Nat) (xs : List Nat)
+  /-- The same, of a top level by its name. `ms` has which of its parameters it may keep: that
+      may be in what it gives. That's any that `ms` doesn't get to. -/
+  | call (k : Option Nat) (g : Nat) (ds : Dict) (ms : List Bool) (xs : List Nat)
   | con (lin tag : Bool) (xs : List Nat)
   /-- `open x of`, if it's `own`: it uses x up, and frees its cell if it's linear. Otherwise
       `view x of`, which only looks. `n` and `m` have one for each field, each way: that it's
@@ -355,6 +404,9 @@ def eval (P : Prog) : Nat → St → Nat → List Nat → Dict → Val → Tm �
           | none => .fault
         | _ => .fault
       | _, _, _ => .fault
+    | .call k g ds _ xs => match pick env xs, callIn cur as k, P.code (.glob g) with
+      | some vs, some cur', some b => eval P j s cur' [] (ds.sub δ) vs b
+      | _, _, _ => .fault
     | .con lin tag xs => match pick env xs with
       | some vs =>
         if lin then .ok s.new (.con (.lin s.fresh) tag vs)
@@ -460,16 +512,26 @@ def held : (Nat → Bool) → List Bool → Bool
   | _, [] => true
   | K, b :: m => (!b || K 0) && held (fun i => K (i + 1)) m
 
+/-- Which of a function's variables are `K`, if those of its parameters that it keeps are. -/
+def kept (ms : List Bool) : Nat → Bool := push ms fun _ => true
+
+/-- Whether all that's given to parameters that are kept is `K`. -/
+def gives (K : Nat → Bool) : List Bool → List Nat → Bool
+  | _, [] => true
+  | [], x :: xs => K x && gives K [] xs
+  | m :: ms, x :: xs => (!m || K x) && gives K ms xs
+
 /-- Whether what something gives can't need any arena but the function's own, the first `N`
     that it can name, and what the variables `K` need. A copy is new. A call gives only
     what's new, and what it was given, so if all that it's given is from outside a block,
-    then so is what it gives. A function needs what it captures, and the arenas it names. A
+    then so is what it gives. Of a top level, only what it keeps matters. A function needs what it captures, and the arenas it names. A
     field needs what it was in did, unless it's flat. -/
 def clean (N : Nat) (K : Nat → Bool) : Tm → Bool
   | .var i => K i
   | .lit _ | .arith _ _ _ | .say _ | .drop _ | .copy _ | .error | .glob _ _ | .meth _ _ _ => true
   | .con _ _ xs => xs.all K
   | .app k f xs => k.all (· < N) && (K f && xs.all K)
+  | .call k _ _ ms xs => k.all (· < N) && gives K ms xs
   | .lam k m _ => k ≤ N && held K m
   | .locl k m _ b => clean N (push [k ≤ N && held K m] K) b
   | .case _ i n m t f => clean N (push (n.map (· || K i)) K) t && clean N (push (m.map (· || K i)) K) f
@@ -513,6 +575,12 @@ inductive HasTy (D : Data) (P : Prog) (Δ : Caps) (Ψ : List Pred) : Nat → Lis
       HasTy D P Δ Ψ n Γ (.locl k m body b) τ ε Γ'
   | app : See Γ' f (.arr loc ps ε' r) → (∀ a ∈ ε', a ∈ ε) → (∀ i, k = some i → i < n) → Args D Δ Γ' Γ xs ps →
       HasTy D P Δ Ψ n Γ (.app k f xs) r ε Γ'
+  /-- What it keeps is seen from its body, by the same rule as for a block: with only what it
+      keeps from outside, so is what it gives. That holds whatever types it's used at. With no
+      marks it may keep them all, and there's nothing to see. -/
+  | call (θ : Nat → Ty) (η : Nat → Eff) : P.glob g = some (σ, b) → (∀ a c, σ.caps a c → has D c Δ (θ a)) →
+      DT D P Δ Ψ ds (.many (σ.preds.map (psub θ η))) → (∀ a ∈ esub η σ.ε, a ∈ ε) → (∀ i, k = some i → i < n) →
+      Args D Δ Γ' Γ xs (σ.ps.sub θ η) → ms = [] ∨ clean 0 (kept ms) b → HasTy D P Δ Ψ n Γ (.call k g ds ms xs) (σ.r.sub θ η) ε Γ'
   /-- An ordinary value can only hold what's ordinary. That's asked of what's put in it, and not
       of its type, so there can be a `List File`, but only an empty one. -/
   | con : ρ.isData d → Args D Δ Γ' Γ xs (D.fieldsAt d tag ρ) → D.lin d = true ∨ has D .dup Δ (D.fieldsAt d tag ρ) →
@@ -530,6 +598,13 @@ inductive HasTy (D : Data) (P : Prog) (Δ : Caps) (Ψ : List Pred) : Nat → Lis
       S₁.length = (views (D.fieldsAt d true ρ)).length → (∀ s ∈ S₁, s.done D Δ) →
       HasTy D P Δ Ψ n (views (D.fieldsAt d false ρ) ++ Γ) f τ ε (S₂ ++ Γ') →
       S₂.length = (views (D.fieldsAt d false ρ)).length → (∀ s ∈ S₂, s.done D Δ) →
+      HasTy D P Δ Ψ n Γ (.case false i p q t f) τ ε Γ'
+  /-- The same, where nothing says which of a data type and its linear twin it is. -/
+  | lookAny : ρ.hd = .var g → Δ g (.kind d) → flats D Δ p (D.fieldsOf d true ρ) → flats D Δ q (D.fieldsOf d false ρ) → Γ[i]? = some (.view ρ) →
+      HasTy D P Δ Ψ n (views (D.fieldsOf d true ρ) ++ Γ) t τ ε (S₁ ++ Γ') →
+      S₁.length = (views (D.fieldsOf d true ρ)).length → (∀ s ∈ S₁, s.done D Δ) →
+      HasTy D P Δ Ψ n (views (D.fieldsOf d false ρ) ++ Γ) f τ ε (S₂ ++ Γ') →
+      S₂.length = (views (D.fieldsOf d false ρ)).length → (∀ s ∈ S₂, s.done D Δ) →
       HasTy D P Δ Ψ n Γ (.case false i p q t f) τ ε Γ'
   | ifz : See Γ i .int → HasTy D P Δ Ψ n Γ t τ ε Γ' → HasTy D P Δ Ψ n Γ f τ ε Γ' → HasTy D P Δ Ψ n Γ (.ifz i t f) τ ε Γ'
   | lett : HasTy D P Δ Ψ n Γ e σ ε Γ₁ → HasTy D P Δ Ψ n (.own σ :: Γ₁) b τ ε (s :: Γ') → s.done D Δ →
