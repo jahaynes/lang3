@@ -31,7 +31,7 @@ type E = Expr (Type Name) Name
 -- An arena is freed after the last thing its block does. If that's a call that
 -- can't reach it, it's freed just before, so that it's still a tail call.
 withoutArenas :: Reached -> Module E Name -> Module E Name
-withoutArenas (Reached funs reached) md = md { getFunDefns = map function funs }
+withoutArenas (Reached funs _ reached) md = md { getFunDefns = map function funs }
     where
     function (Fun f e) | uses e    = Fun f (evalState (lower reached e) 0)
                        | otherwise = Fun f (mapExprType nodeType e)

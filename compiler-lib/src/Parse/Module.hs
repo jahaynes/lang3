@@ -27,6 +27,7 @@ import qualified Data.Vector as V
 import           Data.Vector     ((!?))
 
 data ModuleElement s = ModuleDataDefn (DataDefn s)
+                     | ModuleLinear (DataDefn s)
                      | ModuleForeign (TypeSig s)
                      | ModulePrimitive (TypeSig s)
                      | ModuleTypeSig (TypeSig s)
@@ -40,6 +41,7 @@ parseDefns = foldMap (uncurry element) . V.toList <$> many ((,) <$> here <*> par
     where
     element pos = \case
         ModuleDataDefn dd@(DataDefn t _ _) -> (at (DataType t)) { getDataDefns = [dd] }
+        ModuleLinear dd@(DataDefn t _ _)   -> (at (DataType t)) { getDataDefns = [dd], getLinears = S.singleton t }
         ModuleForeign ts@(TypeSig f _ _)   -> (at (Function f)) { getForeigns = [ts] }
         ModulePrimitive ts@(TypeSig f _ _) -> (at (Function f) <> at (Signature f)) { getPrimitives = [ts] }
         ModuleTypeSig ts@(TypeSig f _ _)   -> (at (Signature f)) { getTypeSigs = [ts] }
@@ -99,6 +101,7 @@ parseHeader = do
 parseExport :: Parser ParseState (Export ByteString)
 parseExport = (ExportFun <$> parseFunctionName)
           <|> (ExportTypeAll "()" <$ parseUnit)
+          <|> (ExportTypeAll <$> parseTupleName)
           <|> (do t <- parseUpperStart
                   (token TLParen *> members t <* token TRParen) <|> pure (ExportType t))
 
@@ -116,6 +119,7 @@ parseDefn = atLineStart definition <?> "a definition at the start of a line"
              <|> (uncurry ModuleInstance <$> parseInstanceDefn)
              <|> (ModuleForeign <$> parseForeign)
              <|> (ModulePrimitive <$> parsePrimitive)
+             <|> (ModuleLinear <$> parseLinearDefn)
              <|> (ModuleDataDefn <$> parseDataDefn)
              <|> (ModuleTypeSig <$> parseTypeSig)
              <|> (ModuleFunDefn <$> parseFunDefn)
@@ -128,7 +132,7 @@ parseClassDefn = do
     ClassDefn ctx name var <$> indented (notAtLineStart parseMethodSig)
 
     where
-    parseMethodSig = (,) <$> parseFunctionName <* token TColon <*> parseType
+    parseMethodSig = TypeSig <$> parseFunctionName <* token TColon <*> (parseContext <|> pure []) <*> parseType
 
 parseInstanceDefn :: Parser ParseState (InstanceDefn ByteString, [(Pos, Fun (Expr Pos ByteString) ByteString)])
 parseInstanceDefn = do
@@ -164,13 +168,21 @@ parseFunDefn = do
     expr <- parseBlock
     pure $ Fun name (parameters pos params expr)
 
--- | () = (), in the prelude
+-- | () = () and (,) a b = (,) a b, in the prelude
 parseDefinedName :: Parser ParseState ByteString
-parseDefinedName = parseUpperStart <|> ("()" <$ parseUnit)
+parseDefinedName = parseUpperStart <|> ("()" <$ parseUnit) <|> parseTupleName
 
 parseDataDefn :: Parser ParseState (DataDefn ByteString)
 parseDataDefn = do
-    name   <- atLineStart parseDefinedName
+    name <- atLineStart parseDefinedName
+    parseDefinition name
+
+-- | linear File = File Int: a File is always linear. It's an ordinary name anywhere else.
+parseLinearDefn :: Parser ParseState (DataDefn ByteString)
+parseLinearDefn = atLineStart (token (TLowerStart "linear")) *> notAtLineStart parseUpperStart >>= parseDefinition
+
+parseDefinition :: ByteString -> Parser ParseState (DataDefn ByteString)
+parseDefinition name = do
     tyVars <- notAtLineStarts parseLowerStart
     _      <- notAtLineStart (token TEq)
     dc1    <- notAtLineStart parseDataConstructor
@@ -198,22 +210,19 @@ parseSignature = do
     _    <- notAtLineStart (token TColon)
     TypeSig name <$> (parseContext <|> pure []) <*> parseType
 
--- | Bracketed parameters are only an arrow's: (a, b) -> c.
+-- | Straight before an arrow, brackets are its parameters: (a, b) -> c. Anywhere else
+-- they're a pair, as in ((a, b)) -> c, or view (a, b) -> c.
 parseType :: Parser ParseState (Type ByteString)
-parseType = (parseMark <*> applied >>= \t -> parseArrow [t] <|> pure t) <|> (parseWhileColumns1 MoreRight parseTypeAtom >>= \case
-    (Params ps, []) -> parseArrow ps
+parseType = (parseView <*> applied >>= \t -> parseArrow [t] <|> pure t) <|> (parseWhileColumns1 MoreRight parseTypeAtom >>= \case
+    (Params ps, []) -> parseArrow ps <|> pure (tuple TyCon ps)
     (a, as)         -> foldl TyApp <$> single a <*> traverse single as >>= \t -> parseArrow [t] <|> pure t)
 
     where
     applied = parseWhileColumns1 MoreRight parseTypeAtom >>= \(a, as) -> foldl TyApp <$> single a <*> traverse single as
 
--- | view T, or sealed T. 'TypeSystem.Marks' checks where they are.
-parseMark :: Parser ParseState (Type ByteString -> Type ByteString)
-parseMark = notAtLineStart ((viewed <$ token TView) <|> (TyMark Sealed <$ token (TLowerStart "sealed")))
-    where
-    viewed t = case withoutMarks t of
-        TyVar _ -> TyMark ViewAll t
-        _       -> TyMark View t
+-- | view T. 'TypeSystem.Marks' checks where it is.
+parseView :: Parser ParseState (Type ByteString -> Type ByteString)
+parseView = notAtLineStart (TyView <$ token TView)
 
 -- | An arrow from some parameters, and its result. A single effect can go
 -- without braces if it touches the arrow: a ->IO b, but a -> List b.
@@ -248,14 +257,20 @@ data TypeAtom = One (Type ByteString)
 parseTypeAtom :: Parser ParseState TypeAtom
 parseTypeAtom = notAtLineStart
     (   (One . TyKind linear <$> (token (TLowerStart "linear") *> parseConName))
+    <|> (token (TLowerStart "linear") *> parens >>= \case
+            Params ps -> pure (One (tuple (TyKind linear) ps))
+            One _     -> because "linear goes just before a type's name, or a pair")
     <|> (One . TyVar <$> parseLowerStart)
     <|> (One . TyCon <$> parseConName)
     <|> (One (TyCon (builtin unitConstructor)) <$ parseUnit)
     <|> (One . TyEff <$> parseEffects)
-    <|> (bracketed <$> (token TLParen *> parseType) <*> many (token TComma *> parseType) <* token TRParen))
+    <|> (One . TyCon . builtin <$> parseTupleName)
+    <|> parens)
     <?> "a type"
 
     where
+    parens = bracketed <$> (token TLParen *> parseType) <*> many (token TComma *> parseType) <* token TRParen
+
     bracketed t ts
         | null ts   = One t
         | otherwise = Params (t : V.toList ts)
@@ -264,9 +279,13 @@ parseAtomicType :: Parser ParseState (Type ByteString)
 parseAtomicType = parseTypeAtom >>= single
 
 single :: TypeAtom -> Parser ParseState (Type ByteString)
-single = \case
-    One t    -> pure t
-    Params _ -> because "bracketed types are an arrow's parameters"
+single = pure . \case
+    One t     -> t
+    Params ts -> tuple TyCon ts
+
+-- | A pair's type, given how to make a type of its name.
+tuple :: (ByteString -> Type ByteString) -> [Type ByteString] -> Type ByteString
+tuple con ts = foldl TyApp (con (builtin (tupleConstructor (length ts)))) ts
 
 atLineStart :: Parser ParseState a -> Parser ParseState a
 atLineStart p = Parser $ \ps ->

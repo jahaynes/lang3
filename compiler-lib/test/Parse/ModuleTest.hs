@@ -183,10 +183,20 @@ tests = testGroup "Parse.Module"
         typeSigsAre ("f : " <> nested 30) [TypeSig "f" [] (TyCon "Int")]
         typeSigsAre ("f : " <> params 30) [TypeSig "f" [] (iterate (\t -> tyArr [t, TyVar "b"] (TyVar "c")) (TyVar "a") !! 30)]
 
-    , testCase "bracketed types are only parameters" $
-        case runModule "f : (a, b)\nf = 1" of
-            Left _  -> pure ()
-            Right r -> assertFailure [i|expected a parse error, got #{r}|]
+    , testCase "brackets are parameters straight before an arrow, and a pair anywhere else" $ do
+        let pair con a b = TyApp (TyApp (con "Core.(,)") (TyVar a)) (TyVar b)
+        typeSigsAre "f : (a, b)" [TypeSig "f" [] (pair TyCon "a" "b")]
+        typeSigsAre "f : (a, b) -> c" [TypeSig "f" [] (tyArr [TyVar "a", TyVar "b"] (TyVar "c"))]
+        typeSigsAre "f : ((a, b)) -> c" [TypeSig "f" [] (tyArr [pair TyCon "a" "b"] (TyVar "c"))]
+        typeSigsAre "f : linear (a, b) -> c" [TypeSig "f" [] (tyArr [pair (TyKind linear) "a" "b"] (TyVar "c"))]
+        typeSigsAre "f : view (a, b) -> c" [TypeSig "f" [] (tyArr [TyView (pair TyCon "a" "b")] (TyVar "c"))]
+        typeSigsAre "f : List (a, b) -> c" [TypeSig "f" [] (tyArr [TyApp (TyCon "List") (pair TyCon "a" "b")] (TyVar "c"))]
+
+    , testCase "pairs print as they're written" $
+        roundTrips "(,) a b = (,) a b\n\
+                   \f : ((a, b), linear (a, List (a, b)), (a, b, c)) -> (b, a)\n\
+                   \f p q r = case p of\n\
+                   \    (x, (y, 1)) -> (y, x)"
 
     , testCase "a foreign function has only a type" $
         parsed "foreign put : Bytes ->IO ()\nf = 1" $ \pm -> do
@@ -238,21 +248,28 @@ tests = testGroup "Parse.Module"
     , testCase "a class, its methods' types ending at the next method" $
         parsed "class Show a\n    show : a -> Bytes\n    showList : List a -> Bytes\nmain = 1" $ \pm -> do
             getClasses pm @?=
-                [ClassDefn [] "Show" "a" [ ("show", tyArr [TyVar "a"] (TyCon "Bytes"))
-                                      , ("showList", tyArr [TyApp (TyCon "List") (TyVar "a")] (TyCon "Bytes")) ]]
+                [ClassDefn [] "Show" "a" [ TypeSig "show" [] (tyArr [TyVar "a"] (TyCon "Bytes"))
+                                      , TypeSig "showList" [] (tyArr [TyApp (TyCon "List") (TyVar "a")] (TyCon "Bytes")) ]]
             getFunDefns pm @?= [Fun "main" (int 1)]
+
+    , testCase "a method's context" $
+        parsed "class Any f => LFunctor f\n    lmap : (Any a, Any b) => (a -> b, f a) -> f b\nmain = 1" $ \pm ->
+            getClasses pm @?=
+                [ClassDefn [Pred "Any" (TyVar "f")] "LFunctor" "f"
+                    [TypeSig "lmap" [Pred "Any" (TyVar "a"), Pred "Any" (TyVar "b")]
+                        (tyArr [tyArr [TyVar "a"] (TyVar "b"), TyApp (TyVar "f") (TyVar "a")] (TyApp (TyVar "f") (TyVar "b")))]]
 
     , testCase "a class's superclass" $
         parsed "class Eq a => Ord a\n    (<=) : (a, a) -> Bool\nmain = 1" $ \pm ->
             getClasses pm @?=
                 [ClassDefn [Pred "Eq" (TyVar "a")] "Ord" "a"
-                    [("<=", tyArr [TyVar "a", TyVar "a"] (TyCon "Bool"))]]
+                    [TypeSig "<=" [] (tyArr [TyVar "a", TyVar "a"] (TyCon "Bool"))]]
 
     , testCase "a class's superclasses" $
         parsed "class (Eq a, Show a) => Key a\n    key : a -> Int\nmain = 1" $ \pm ->
             getClasses pm @?=
                 [ClassDefn [Pred "Eq" (TyVar "a"), Pred "Show" (TyVar "a")] "Key" "a"
-                    [("key", tyArr [TyVar "a"] (TyCon "Int"))]]
+                    [TypeSig "key" [] (tyArr [TyVar "a"] (TyCon "Int"))]]
 
     , testCase "an instance's methods are functions named for it" $
         parsed "instance Show a => Show (List a)\n    show xs = 1\n    other = 2\nmain = 1" $ \pm -> do

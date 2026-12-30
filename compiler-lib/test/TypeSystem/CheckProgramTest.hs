@@ -15,7 +15,7 @@ import TypeSystem.Types        (Polytype (..), Type (..), renderType)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
-import           Data.List               (intercalate, nub)
+import           Data.List               (intercalate, nub, sort)
 import qualified Data.Map.Strict as M
 import           Data.String.Interpolate (i)
 
@@ -58,15 +58,15 @@ tests = testGroup "CheckProgram"
 
         , testCase "arities count a definition's parameters, not its type's" $
             ifaceOf [("A", "f x y = x + y\ng = f\nh = 1")] "A" >>= \iface ->
-                ifaceArities iface @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
+                written (ifaceArities iface) @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
 
         , testCase "hold what the module re-exports" $
             ifaceOf [("A", "id x = x\nf n = n + 1\nT a = C a"), ("B", "import A\nexport (id, T(..))")] "B" >>= \iface -> do
                 fmap render (ifaceFunctions iface)    @?= M.fromList [("A.id", "forall a0. a0 -> a0")]
                 fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0 b0. a0 -> A.T a0")]
                 ifaceTypes iface                      @?= M.fromList [("A.T", KArr Star Star)]
-                ifaceArities iface                    @?= M.fromList (("A.id", 1) : coreArities)
-                M.keys (ifaceGenerics iface)          @?= "A.id" : coreGenerics
+                written (ifaceArities iface)                    @?= M.fromList (("A.id", 1) : coreArities)
+                M.keys (written (ifaceGenerics iface))          @?= "A.id" : coreGenerics
 
         , testCase "a re-exported type is the same type" $
             agrees [("A", "T = C Int"), ("B", "import A\nexport (T(..))"), ("D", "import A\nget t = case t of\n  C n -> n")]
@@ -147,15 +147,15 @@ tests = testGroup "CheckProgram"
 
         , testCase "instances are visible through an import of an import" $
             ifaceOf [("A", sizeModule), ("B", "import A\nf = 1")] "B" >>= \iface ->
-                M.keys (ifaceInstances iface) @?= [("A.Size", "A.List"), ("A.Size", "Int")] <> coreInstances
+                filter ((/= "Copy") . fst) (M.keys (ifaceInstances iface)) @?= [("A.Size", "A.List"), ("A.Size", "Int")] <> coreInstances
 
         , testCase "every visible instance method's arity is in the interface, point-free ones too" $
             ifaceOf [("A", sizeModule), ("B", "import A\nexport (f)\nf = 1")] "B" >>= \iface ->
-                ifaceArities iface @?= M.fromList ([ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ] <> coreArities)
+                written (ifaceArities iface) @?= M.fromList ([ ("A.Size$A.List$A.size", 1), ("A.Size$Int$A.size", 0), ("B.f", 0) ] <> coreArities)
 
         , testCase "a generic instance's methods, and what they reach, are in the generics" $
             ifaceOf [("A", sizeModule), ("B", "import A\nexport (f)\nf = 1")] "B" >>= \iface ->
-                M.keys (ifaceGenerics iface) @?= "A.Size$A.List$A.size" : coreGenerics
+                M.keys (written (ifaceGenerics iface)) @?= "A.Size$A.List$A.size" : coreGenerics
 
         , testCase "the hash changes with an instance" $
             differentHash "class C a\n    c : a -> Int\nT = T" "class C a\n    c : a -> Int\nT = T\ninstance C T\n    c t = 1"
@@ -292,7 +292,7 @@ agrees mods src = do
     types separate @?= types whole
     where
     types :: Module (Expr (Type ByteString) ByteString) ByteString -> [(ByteString, String)]
-    types md = [ (n, render (canonical [] (typeOf e))) | Fun n e <- getFunDefns md ]
+    types md = sort [ (n, render (canonical [] (typeOf e))) | Fun n e <- getFunDefns md ]
 
 ifaceOf :: [(ByteString, ByteString)] -> ByteString -> IO Interface
 ifaceOf mods name = do
@@ -302,26 +302,29 @@ ifaceOf mods name = do
         iface : _ -> pure iface
         []        -> assertFailure [i|no module #{name}|]
 
--- | Every module sees the prelude's instances.
+written :: M.Map ByteString a -> M.Map ByteString a
+written = M.filterWithKey (\f _ -> not ("Copy$" `BS.isPrefixOf` f))
+
+-- | Every module sees the prelude's instances. The compiler writes those of Copy, for every
+-- type, so they're left out here: see LinearTest and RulesTest.
 coreInstances :: [(ByteString, ByteString)]
-coreInstances = [ ("Copy", "()"), ("Copy", "Bool"), ("Copy", "Bytes"), ("Copy", "Int"), ("Copy", "Maybe"), ("Copy", "Ordering"), ("Copy", "Word")
-                
-                , ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word")
+coreInstances = [ ("Eq", "(,)"), ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word"), ("Eq", "linear (,)")
                 , ("Foldable", "Maybe"), ("Functor", "Maybe")
                 , ("Monoid", "Bytes")
-                , ("Ord", "Bytes"), ("Ord", "Int"), ("Ord", "Word")
+                , ("Ord", "(,)"), ("Ord", "Bytes"), ("Ord", "Int"), ("Ord", "Word"), ("Ord", "linear (,)")
                 , ("Semigroup", "Bytes")
                 , ("Traverse", "Maybe") ]
 
 -- | The methods of the generic ones.
 coreGenerics :: [ByteString]
-coreGenerics = ["Copy$Maybe$Core.Copy.copy", "Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Traverse$Maybe$Core.Traverse.traverse"]
+coreGenerics = [ "Core.Pair.atMost", "Core.Pair.equal", "Eq$(,)$Core.Eq.=="
+               , "Eq$linear (,)$Core.Eq.==", "Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Ord$(,)$Core.Ord.<="
+               , "Ord$linear (,)$Core.Ord.<=", "Traverse$Maybe$Core.Traverse.traverse" ]
 
 coreArities :: [(ByteString, Int)]
-coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> m, arity c) | (c, t) <- coreInstances, m <- methods c ]
+coreArities = [ ("Core.Bool.not", 1), ("Core.Pair.atMost", 2), ("Core.Pair.equal", 2) ] <> [ (c <> "$" <> t <> "$Core." <> c <> "." <> m, arity c) | (c, t) <- coreInstances, m <- methods c ]
     where
     methods = \case
-        "Copy"     -> ["copy"]
         "Eq"       -> ["=="]
         "Foldable" -> ["fold"]
         "Functor"  -> ["map"]
@@ -332,7 +335,6 @@ coreArities = [ (c <> "$" <> t <> "$Core." <> c <> "." <> m, arity c) | (c, t) <
 
     arity :: ByteString -> Int
     arity = \case
-        "Copy"     -> 1
         "Foldable" -> 3
         "Monoid"   -> 0
         _          -> 2

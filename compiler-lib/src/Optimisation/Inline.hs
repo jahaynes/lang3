@@ -472,10 +472,11 @@ data Match s
     | Unsure
     | Matches ![(s, E s)]
 
--- | What's opened needs nothing freed if it's never made. If something else uses
--- it too, it will be made.
-matches :: Ord s => Map s (Known s) -> Map s Occurs -> Pattern s -> E s -> Match s
-matches known occurs = go
+-- | An open frees what it matches, so it can only go along with what makes that: when
+-- it's of a constructor that's written there, which then is never made. A variable's has
+-- been made, whatever is known of it, and however often it's used.
+matches :: Ord s => Map s (Known s) -> Pattern s -> E s -> Match s
+matches known = go
     where
     go p e = case p of
         PWild         -> Matches []
@@ -483,9 +484,9 @@ matches known occurs = go
         PLitInt n     | Term (LitInt m) <- e  -> bool (n == m)
         PLitWord n    | Term (LitWord m) <- e -> bool (n == m)
         PDataCon c ps | Just (d, xs) <- con e -> if c == d then fields (zipWith field ps xs) else Fails
-        POpen c ps -> case (go (PDataCon c ps) e, e) of
-            (Matches _, Term (Var _ v)) | M.lookup v occurs /= Just (Occurs 0 1) -> Unsure
-            (m, _) -> m
+        POpen c ps    -> case (go (PDataCon c ps) e, e) of
+            (Matches _, Term _) -> Unsure
+            (m, _)              -> m
         _             -> Unsure
 
     bool b = if b then Matches [] else Fails
@@ -524,7 +525,7 @@ simplifyCase env t s alts
             alts' <- traverse alternative [ (p, e) | (p, e, _) <- possible ]
             fromMaybe (pure (Case t s alts')) (caseOfCase t s alts')
     where
-    possible = upToMatch [ (p, e, m) | (p, e) <- alts, let m = matches (envKnown env) (envOccurs env) p s, not (failed m) ]
+    possible = upToMatch [ (p, e, m) | (p, e) <- alts, let m = matches (envKnown env) p s, not (failed m) ]
 
     failed = \case
         Fails -> True
@@ -582,7 +583,7 @@ caseOfCase t s alts = case s of
     pick e = go (0 :: Int) alts
         where
         go _ [] = Nothing
-        go k ((p, _) : rest) = case matches M.empty M.empty p e of
+        go k ((p, _) : rest) = case matches M.empty p e of
             Matches _ | isValue e -> Just k
             Fails                 -> go (k + 1) rest
             _                     -> Nothing

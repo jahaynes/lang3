@@ -650,7 +650,7 @@ typesModuleTo :: [DataDefn ByteString] -> [(ByteString, Expr () ByteString)] -> 
 typesModuleTo dataDefns defs expected =
     infer (mempty { getDataDefns = dataDefns, getFunDefns = [ Fun n e | (n, e) <- defs ] }) >>= \case
         Left err -> assertFailure $ "type error: " <> C8.unpack err
-        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
+        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md, not ("Copy$" `C8.isPrefixOf` n) ] @?= expected
 
 annotatesTo :: [(ByteString, ByteString)] -> ByteString -> Expr (Type ByteString) ByteString -> Assertion
 annotatesTo defs name expected =
@@ -683,7 +683,7 @@ typesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> [(B
 typesSignedTo sigs defs expected =
     inferEither (signedModule sigs defs) >>= \case
         Left err -> assertFailure (C8.unpack err)
-        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md ] @?= expected
+        Right md -> [ (n, renderType (typeOf e)) | Fun n e <- getFunDefns md, not ("Copy$" `C8.isPrefixOf` n) ] @?= expected
 
 annotatesSignedTo :: [(ByteString, ByteString)] -> [(ByteString, ByteString)] -> ByteString
                   -> Expr (Type ByteString) ByteString -> Assertion

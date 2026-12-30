@@ -197,6 +197,10 @@ inferPattern _ (PVar v) = do
     tv <- freshTVar
     pure ([], tv, M.singleton v (Forall [] [] tv))
 
+inferPattern _ PViewed = do
+    tv <- freshTVar
+    pure ([], tv, mempty)
+
 inferPattern _ PWild = do
     tv <- freshTVar
     pure ([], tv, mempty)

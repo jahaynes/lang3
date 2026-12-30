@@ -6,6 +6,7 @@ module Parse.Expression ( parseBlock
                         , parseNamed
                         , parseSatisfy
                         , parseUpperStart
+                        , parseTupleName
                         , parseUnit
                         , parseVarName
                         , parameters
@@ -13,7 +14,7 @@ module Parse.Expression ( parseBlock
                         ) where
 
 import Core.Expression
-import Core.Module     (arenaAt, arenaNew, boolConstructor, builtin, unitConstructor)
+import Core.Module     (arenaAt, arenaNew, boolConstructor, builtin, tupleConstructor, unitConstructor)
 import Core.Position   (Pos)
 import Parse.Parser
 import Parse.Token
@@ -216,10 +217,14 @@ parseAtomicPattern = wild
                  <|> (PDataCon <$> parseConName <*> pure [])
                  <|> (PDataCon (builtin unitConstructor) [] <$ parseUnit)
                  <|> literal
-                 <|> (token TLParen *> parsePattern <* token TRParen)
+                 <|> (tuple <$> (token TLParen *> parsePattern) <*> many (token TComma *> parsePattern) <* token TRParen)
                  <?> "a pattern"
     where
     wild = PWild <$ token TWild
+
+    tuple p ps = case toList ps of
+        []  -> p
+        ps' -> PDataCon (builtin (tupleConstructor (1 + length ps'))) (p : ps')
 
     literal = do
         lit <- parseLiteral
@@ -240,10 +245,17 @@ parseLet :: Parser ParseState (Expr Pos ByteString)
 parseLet = token TLet *> parseBinding <*> (token TIn *> parseExpr)
 
 parseBinding :: Parser ParseState (Expr Pos ByteString -> Expr Pos ByteString)
-parseBinding = discard <|> named
+parseBinding = discard <|> viewing <|> named
 
     where
     discard = (`andThen` PWild) <$> here <*> (token TWild *> token TEq *> parseBlock)
+
+    -- A function that can have views in it, and that can only be viewed itself.
+    viewing = do
+        bind <- token TView *> named
+        case bind (Term (LitInt 0)) of
+            Let [(pos, f, Lam {})] _ -> pure (\body -> bind (Case pos (Term (Var pos f)) [(PViewed, body)]))
+            _ -> because "let view is only for a function, which can have views in it: let view f = \\x. ..."
 
     named = do
         pos     <- here
@@ -272,12 +284,17 @@ data Param = Named ByteString
            | Symbolic ByteString
            | Unit
            | Ignored
+           | Viewed Param
 
 parseParam :: Parser ParseState Param
-parseParam = (Named <$> parseLowerStart)
+parseParam = named
          <|> (Unit <$ parseUnit)
-         <|> (Ignored <$ token TWild)
+         <|> ignored
+         <|> (Viewed <$> (token TLParen *> token TView *> (named <|> ignored) <* token TRParen))
          <?> "a parameter"
+    where
+    named   = Named <$> parseLowerStart
+    ignored = Ignored <$ token TWild
 
 -- | A name being defined, and its parameters.
 parseNamed :: Parser ParseState (ByteString, [Param])
@@ -287,6 +304,7 @@ parseNamed = parseWhileColumns1 MoreRight (parseParam <|> (Symbolic <$> parseSym
     (Symbolic f, ps) -> pure (f, ps)
     (Unit, _)        -> because "() can't be defined"
     (Ignored, _)     -> because "_ can't be defined"
+    (Viewed _, _)    -> because "view goes on a parameter, and not on what's being defined"
 
 -- | A function's name where it's defined: f, or (==).
 parseFunctionName :: Parser ParseState ByteString
@@ -299,7 +317,8 @@ parseSymbolName = token TLParen *> parseSatisfy "an operator" name <* token TRPa
         TSymbol s -> Just s
         _         -> Nothing
 
--- | A () parameter is matched against (), so that's its type.
+-- | A () parameter is matched against (), so that's its type. One with a view is matched
+-- against 'PViewed', to say so.
 parameters :: Pos -> [Param] -> Expr Pos ByteString -> Expr Pos ByteString
 parameters _ [] body = body
 parameters p ps body = Lam p (zipWith name [0 ..] ps) (foldr match body (zip [0 ..] ps))
@@ -310,8 +329,10 @@ parameters p ps body = Lam p (zipWith name [0 ..] ps) (foldr match body (zip [0 
         Symbolic v -> v
         Unit       -> unitParam n
         Ignored    -> ignoredParam n
+        Viewed v   -> name n v
 
     match (n, Unit) e = Case p (Term (Var p (unitParam n))) [(PDataCon (builtin unitConstructor) [], e)]
+    match (n, Viewed v) e = Case p (Term (Var p (name n v))) [(PViewed, e)]
     match _         e = e
 
 parseTerm :: Parser ParseState (Expr Pos ByteString)
@@ -373,10 +394,14 @@ parseHole :: Parser ParseState (Expr Pos ByteString)
 parseHole = (\p -> Term (Var p hole)) <$> here <* token TWild <* satisfying (\ps -> ps_tokens ps !? ps_pos ps /= Just TArr)
 
 parseConstructor :: Parser ParseState (Expr Pos ByteString)
-parseConstructor = (\p c -> DataCon p c []) <$> here <*> (parseConName <|> (builtin unitConstructor <$ parseUnit))
+parseConstructor = (\p c -> DataCon p c []) <$> here <*> (parseConName <|> (builtin unitConstructor <$ parseUnit) <|> (builtin <$> parseTupleName))
 
 parseParen :: Parser ParseState (Expr Pos ByteString)
-parseParen = token TLParen *> parseExpr <* token TRParen
+parseParen = tuple <$> here <*> (token TLParen *> parseExpr) <*> many (token TComma *> parseExpr) <* token TRParen
+    where
+    tuple p e es = case toList es of
+        []  -> e
+        es' -> DataCon p (builtin (tupleConstructor (1 + length es'))) (e : es')
 
 parseLowerStart :: Parser ParseState ByteString
 parseLowerStart = parseSatisfy "a name" f
@@ -392,6 +417,10 @@ parseUpperStart = parseSatisfy "a capitalised name" f
 
 parseUnit :: Parser ParseState ()
 parseUnit = token TLParen *> token TRParen
+
+-- | (,), which is what makes a pair, or its type.
+parseTupleName :: Parser ParseState ByteString
+parseTupleName = (\cs -> tupleConstructor (2 + length cs)) <$> (token TLParen *> token TComma *> many (token TComma)) <* token TRParen
 
 parseVarName :: Parser ParseState ByteString
 parseVarName = parseSatisfy "a variable" $ \case

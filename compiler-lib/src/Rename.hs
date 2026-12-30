@@ -8,12 +8,12 @@ module Rename ( Exports (..)
 
 import Core.Expression  (Expr (..), Term (..), builtinSymbols, hole, patternVars, traverseScoped)
 import Core.Module      (ClassDefn (..), Export (..), Fun (..), Import (..), InstanceDefn (..), Module (..),
-                         ModuleName (..), TypeSig (..), arenaAt, arenaNew, builtin, declaredInstance, inPrelude, instanceFunName, instanceHead, preludeName,
-                         qualify, qualifyFunction, renderModuleName)
+                         ModuleName (..), TypeSig (..), arenaAt, arenaNew, builtin, declaredInstance, dropFunction, inPrelude, instanceFunName, instanceHead, preludeName,
+                         qualify, qualifyFunction, renderModuleName, unitConstructor)
 import Core.Position    (Declared (..), Located (..), Pos (..), locate, locateDeclared, unlocated)
 import Core.Primitive   (primitives)
 import Transform.Names  (isSymbolic)
-import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), renderType)
+import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), isMemoryClass, renderType, tyArr, typeUnit)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
@@ -51,11 +51,11 @@ primitiveTypes = ["Int", "Bytes", "Word"]
 exportsOf :: ModuleName -> Module a ByteString -> Exports
 exportsOf self md =
     Exports { exFunctions    = defined ([ f | Fun f _ <- getFunDefns md, f `S.notMember` instanceFuns ]
-                                        <> [ m | ClassDefn _ _ _ ms <- getClasses md, (m, _) <- ms ]
+                                        <> [ m | ClassDefn _ _ _ ms <- getClasses md, TypeSig m _ _ <- ms ]
                                         <> [ f | TypeSig f _ _ <- getForeigns md <> getPrimitives md ])
             , exConstructors = defined [ c | DataDefn _ _ dcs <- getDataDefns md, DCon c _ <- dcs ]
             , exTypes        = M.fromList ([ (t, (self, S.fromList [ c | DCon c _ <- dcs ])) | DataDefn t _ dcs <- getDataDefns md ]
-                                           <> [ (c, (self, S.fromList (map fst ms))) | ClassDefn _ c _ ms <- getClasses md ]
+                                           <> [ (c, (self, S.fromList [ m | TypeSig m _ _ <- ms ])) | ClassDefn _ c _ ms <- getClasses md ]
                                            <> [ (t, (preludeName, mempty)) | t <- prims ])
             }
     where
@@ -141,6 +141,7 @@ renameModule :: ModuleName
              -> Either (Located ByteString) (Exports, Module (Expr Pos ByteString) ByteString)
 renameModule self imports exportList md = do
     sequence_ [ at (Function s) (failed [i|#{s} is built in, so it can't be defined|]) | (s, _) <- builtinSymbols, s `M.member` exFunctions own ]
+    sequence_ [ at (Class c) (failed [i|#{c} is built in, so it can't be defined|]) | ClassDefn _ c _ _ <- getClasses md, isMemoryClass c ]
     env     <- Env self own <$> traverse importScope imports
     visible <- at ExportList (maybe (pure own) (restrictExports env) exportList)
     dds     <- traverse (locatedBy (\(DataDefn t _ _) -> DataType t) (dataDefn env)) (getDataDefns md)
@@ -164,6 +165,7 @@ renameModule self imports exportList md = do
                       , getTypeSigs  = map fst prims <> sigs
                       , getFunDefns  = map snd prims <> funs
                       , getPrimitives = []
+                      , getLinears   = S.map q (getLinears md)
                       , getClasses   = classes
                       , getInstances = insts
                       , getPositions = M.mapKeys declared (getPositions md) })
@@ -190,6 +192,10 @@ renameModule self imports exportList md = do
         sig@(TypeSig f' ctx t) <- typeSig env ts
         let pos = M.findWithDefault (Pos 1 1) (Function f) (getPositions md)
         case lookup f primitives of
+            Nothing
+                | f' == dropFunction, ctx == [Pred "Any" a, Pred "Drop" a], t == tyArr [a] typeUnit ->
+                    pure (sig, Fun f' (Lam pos ["x"] (DataCon pos unitConstructor [])))
+                where a = TyVar "a"
             Nothing -> failed [i|There is no primitive #{f}|]
             Just (op, expected)
                 | null ctx, t == expected -> pure (sig, Fun f' (Lam pos ["x", "y"] (BinOp pos op (Term (Var pos "x")) (Term (Var pos "y")))))
@@ -199,10 +205,12 @@ renameModule self imports exportList md = do
         ClassDefn <$> traverse (renamePred env) ctx
                   <*> pure (q c)
                   <*> pure v
-                  <*> traverse (\(m, t) -> (,) (qf m) <$> renameType env t) ms
+                  <*> traverse (\(TypeSig m c' t) -> TypeSig (qf m) <$> traverse (renamePred env) c' <*> renameType env t) ms
 
     -- An instance's methods are its class's, so they're named in the
     -- class's module.
+    instanceDefn _ (InstanceDefn _ c _ _)
+        | isMemoryClass c = failed [i|#{c} can't have an instance: the compiler knows which types have it|]
     instanceDefn env (InstanceDefn ctx c t ms) = do
         (classModule, c') <- resolveIn env Types c
         ctx'              <- traverse (renamePred env) ctx
@@ -363,10 +371,10 @@ renameType env = go
         TyEff e      -> pure (TyEff e)
         TyNoSlot t   -> TyNoSlot <$> go t
         TyKind k t   -> TyKind k <$> resolve env Types t
-        TyMark m t   -> TyMark m <$> go t
+        TyView t   -> TyView <$> go t
 
 renamePred :: Env -> Pred ByteString -> Either (Located ByteString) (Pred ByteString)
-renamePred env (Pred c t) = Pred <$> resolve env Types c <*> renameType env t
+renamePred env (Pred c t) = Pred <$> (if isMemoryClass c then pure c else resolve env Types c) <*> renameType env t
 
 renameExpr :: Env -> Set ByteString -> Expr Pos ByteString -> Either (Located ByteString) (Expr Pos ByteString)
 renameExpr env bound e = checkArenas env bound e *> traverseScoped var (\pos -> locate (Just pos) . resolve env Constructors) bound e

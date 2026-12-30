@@ -176,9 +176,9 @@
                     }
                 },
                 {
-                    "comment": "view List a, or sealed (a -> b). sealed can also be a type variable.",
+                    "comment": "view List a, or linear List a. Each can also be a type variable.",
                     "name": "storage.modifier.memory.lang3",
-                    "match": "(?:view|sealed)(?=\\s+[A-Za-z(])"
+                    "match": "(?:view|linear)(?=\\s+[A-Za-z(])"
                 },
                 {
                     "name": "variable.parameter.type.lang3",
@@ -224,7 +224,7 @@
         },
 
         "definition": {
-            "match": "^\\s*(?!(?:import|export|foreign|class|instance|let|in|if|then|else|case|view|of)(?![A-Za-z0-9]))([a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\))((?:\\s*\\(\\s*\\)|\\s+[a-z][A-Za-z0-9]*|\\s+_(?![A-Za-z0-9]))*)\\s*(=)(?!=)",
+            "match": "^\\s*(?!(?:import|export|foreign|class|instance|let|in|if|then|else|case|view|of)(?![A-Za-z0-9]))([a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\))((?:\\s*\\(\\s*\\)|\\s*\\(view\\s+[a-z_][A-Za-z0-9]*\\)|\\s+[a-z][A-Za-z0-9]*|\\s+_(?![A-Za-z0-9]))*)\\s*(=)(?!=)",
             "captures": {
                 "1": { "name": "entity.name.function.lang3" },
                 "2": { "patterns": [{ "include": "#parameter" }] },
@@ -234,7 +234,7 @@
         "let": {
             "patterns": [
                 {
-                    "match": "(let)\\s+([a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\))((?:\\s*\\(\\s*\\)|\\s+[a-z][A-Za-z0-9]*|\\s+_(?![A-Za-z0-9]))+)\\s*(=)(?!=)",
+                    "match": "(let(?:\\s+view(?=\\s+[a-z]))?)\\s+((?!view\\s)[a-z][A-Za-z0-9]*|\\(\\s*[-!#%&*+/:<=>?@^|~]+\\s*\\))((?:\\s*\\(\\s*\\)|\\s*\\(view\\s+[a-z_][A-Za-z0-9]*\\)|\\s+[a-z][A-Za-z0-9]*|\\s+_(?![A-Za-z0-9]))+)\\s*(=)(?!=)",
                     "captures": {
                         "1": { "name": "keyword.control.let.lang3" },
                         "2": { "name": "entity.name.function.lang3" },

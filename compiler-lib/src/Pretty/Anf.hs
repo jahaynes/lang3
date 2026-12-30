@@ -109,7 +109,7 @@ multiline = \case
     NLetRec {}       -> True
     NTerminate _     -> False
 
-buildMType :: (s -> ByteString) -> MType s -> Builder
+buildMType :: Show s => (s -> ByteString) -> MType s -> Builder
 buildMType toBS = layoutType (B.byteString . toBS)
 
 braces :: (s -> ByteString) -> S.Set s -> Builder

@@ -5,7 +5,7 @@ import Core.Module                 (Fun (..), InstanceDefn (..), Module (..))
 import Core.Position               (Declared (..), Located, locateDeclared, unlocated)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
 import TypeSystem.Class            (TypeOf (..))
-import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), findMethod,
+import TypeSystem.Classes          (ClassEnv (..), ClassInfo (..), InstanceInfo (..), findMethod, withoutMemory,
                                     reduceTracing, renderPred, substitutePred, withSupers)
 import TypeSystem.Common           (Subst (..), matchInstantiation)
 import TypeSystem.ConstraintSolver (freeInType)
@@ -84,7 +84,7 @@ checkRecursion ce env md = do
                                   #{describeFun caller} calls #{callName caller x} at type
                                   #{renderType t}, which is larger than #{renderType ownType}
                               |]
-                (direct :) <$> viaInstances (map (substitutePred (Subst is)) ps)
+                (direct :) <$> viaInstances (map (substitutePred (Subst is)) (withoutMemory ps))
             _ -> pure []
 
     viaInstances ps = do

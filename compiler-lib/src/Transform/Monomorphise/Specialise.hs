@@ -1,15 +1,16 @@
 module Transform.Monomorphise.Specialise ( specialiseFrom ) where
 
-import Core.Expression             (Expr, Term (..), traverseScoped)
-import Core.Module                 (Fun (..), Module (..))
+import Core.Expression             (Expr (..), Pattern (..), Term (..), traverseScoped)
+import Core.Module                 (Fun (..), Module (..), dropFunction, unitConstructor)
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes          (ClassEnv, resolveMethod)
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, matchInstantiation,
                                     substituteType, traverseExprType, typeVarsInOrder)
-import TypeSystem.ConstraintSolver (freeInType)
+import TypeSystem.ConstraintSolver (freeInType, settleKinds)
 import TypeSystem.Interface        (isGeneric)
 import Transform.Names             (specialisationName)
-import TypeSystem.Types            (MType (..), Type (..), eraseEffects, linearName, renderName, typeInt)
+import TypeSystem.Types            (DCon (..), DataDefn (..), MType (..), Type (..), eraseEffects, linear, linearName,
+                                    renderName, tyArr, typeInt, typeUnit, withItself)
 
 import           Control.Monad.Trans.Class    (lift)
 import           Control.Monad.Trans.RWS.CPS  (RWST, ask, asks, evalRWST, get, put, tell)
@@ -25,11 +26,12 @@ import           Data.String.Interpolate      (iii)
 
 specialiseFrom :: (IsString s, Ord s, Show s)
                => ClassEnv s
+               -> Map s (DataDefn s)
                -> Map s (Expr (Type s) s)
                -> (Fun (Expr (Type s) s) s -> Bool)
                -> Module (Expr (Type s) s) s
                -> Either s (Module (Expr (MType s) s) s)
-specialiseFrom ce importedGenerics isRoot md = do
+specialiseFrom ce datas importedGenerics isRoot md = do
 
     let erase    = mapExprType eraseEffects
 
@@ -41,7 +43,7 @@ specialiseFrom ce importedGenerics isRoot md = do
 
         initial  = filter isRoot funs
 
-    (emitted, extras) <- evalRWST (traverse emitUnderOwnName initial) (ce, funMap) mempty
+    (emitted, extras) <- evalRWST (traverse emitUnderOwnName initial) (ce, datas, funMap) mempty
 
     pure md { getFunDefns = emitted ++ toList extras }
 
@@ -67,11 +69,11 @@ monoType (TyApp f x)    = MTyApp <$> monoType f <*> monoType x
 monoType (TyEff _)      = pure (MTyCon "{}")
 monoType (TyNoSlot t)     = monoType t
 monoType (TyKind _ t)   = pure (MTyCon (linearName t))
-monoType (TyMark _ t)   = monoType t
+monoType (TyView t)   = monoType t
 
-type Mono s = RWST -- Reader: the classes and instances, and the generic
-                   -- functions by name, with their quantified type variables.
-                   (ClassEnv s, Map s (Set s, Expr (Type s) s))
+type Mono s = RWST -- Reader: the classes and instances, the data types, and the
+                   -- generic functions by name, with their quantified type variables.
+                   (ClassEnv s, Map s (DataDefn s), Map s (Set s, Expr (Type s) s))
 
                    -- Writer: specialised copies, in the order they finish being built.
                    (Seq (Fun (Expr (MType s) s) s))
@@ -88,9 +90,9 @@ specExpr = traverseScoped var (const pure) S.empty
     where
     var bound = \case
         Var t x | x `S.notMember` bound -> do
-            (ce, _) <- ask
+            (ce, _, generics) <- ask
             x' <- lift (maybe (pure x) id (resolveMethod ce x t))
-            asks (M.lookup x' . snd) >>= \case
+            case M.lookup x' generics of
                 Just (qs, body) | not (S.null qs) -> Var t <$> specialise x' qs body t
                 _                                 -> pure (Var t x')
         tm ->
@@ -119,13 +121,42 @@ specialise origName qs body concreteTy = do
 
             put $! M.insert (origName, concreteTy) specName memo
 
-            let substituted = mapExprType (substituteType (Subst subst)) body
+            datas <- asks (\(_, ds, _) -> ds)
+
+            let substituted | origName == dropFunction = dropping datas concreteTy body
+                            | otherwise                = mapExprType (settleKinds (const False) . substituteType (Subst subst)) body
             specialisedBody <- specExpr substituted
 
             mono <- lift (monoExpr specialisedBody)
             tell (Seq.singleton (Fun specName mono))
 
             pure specName
+
+-- | What drop does, at a type. It opens what's linear, and drops what's linear in it.
+-- There's nothing to do for anything else, which only holds what's ordinary.
+dropping :: (IsString s, Ord s, Show s) => Map s (DataDefn s) -> Type s -> Expr (Type s) s -> Expr (Type s) s
+dropping datas t body = case t of
+    TyArr [x] _ _ | (TyKind _ c, args) <- spine x, Just (DataDefn _ vs dcs) <- M.lookup c datas ->
+        let field = substituteType (Subst (M.fromList (zip vs args))) . withItself linear c . eraseEffects
+        in Lam t ["x"] (Case typeUnit (Term (Var x "x")) [ (POpen dc (map PVar names), dropAll (zip names (map field fs)))
+                                                         | DCon dc fs <- dcs, let names = [ fromString ("x" <> show k) | k <- [1 .. length fs] ] ])
+    _ -> mapExprType (substituteType (Subst (either mempty id (matchInstantiation (quantified body) (typeOf body) t)))) body
+    where
+    -- The last is a tail call, so a long list takes no stack.
+    dropAll fields = case [ App typeUnit (Term (Var (tyArr [x] typeUnit) dropFunction)) [Term (Var x v)] | (v, x) <- fields, isLinear x ] of
+        [] -> DataCon typeUnit unitConstructor []
+        es -> foldr1 (\e rest -> Case typeUnit e [(PDataCon unitConstructor [], rest)]) es
+
+    isLinear x = case spine x of
+        (TyKind _ _, _) -> True
+        _               -> False
+
+    spine = go []
+        where
+        go args = \case
+            TyApp f x  -> go (x : args) f
+            TyNoSlot f -> go args f
+            f          -> (f, args)
 
 totalise :: (IsString s, Ord s) => Set s -> Map s (Type s) -> Map s (Type s)
 totalise qs matched =

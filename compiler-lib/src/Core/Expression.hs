@@ -6,6 +6,7 @@ module Core.Expression ( Expr (..)
                        , hole
                        , lambdaParams
                        , patternVars
+                       , viewedParams
                        , withoutViews
                        , shortCircuitsOn
                        , takesArguments
@@ -78,6 +79,10 @@ data Pattern s
     | POpen !s ![Pattern s]
       -- ^ like PDataCon, of something linear. Once all of the pattern has matched,
       -- the object is freed
+    | PViewed
+      -- ^ says of a variable that it's only viewed: of a parameter, as \(view x) does, see
+      -- 'viewedParams', or of a function that can have views in it, as let view f does. After
+      -- checking there are none
     | PWild
         deriving (Eq, Show)
 
@@ -105,8 +110,18 @@ withoutViews = go
         Lam t vs b     -> Lam t vs (go b)
         Let bs b       -> Let [ (t, n, go e) | (t, n, e) <- bs ] (go b)
         DataCon t c xs -> DataCon t c (map go xs)
+        Case _ _ [(PViewed, e)] -> go e
         Case t s alts  -> Case t (go s) [ (f p, go e) | (p, e) <- alts ]
         BinOp t op a b -> BinOp t op (go a) (go b)
+
+-- | Which parameters of a lambda, given its body, are written with a view.
+viewedParams :: Eq s => [s] -> Expr t s -> [Bool]
+viewedParams vs = \body -> map (`elem` marked body) vs
+    where
+    marked = \case
+        Case _ (Term (Var _ v)) [(PViewed, e)] -> v : marked e
+        Case _ (Term (Var _ _)) [(PDataCon _ [], e)] -> marked e
+        _                                      -> []
 
 traversePatternCons :: Applicative f => (s -> f s) -> Pattern s -> f (Pattern s)
 traversePatternCons onCon = go
@@ -118,6 +133,7 @@ traversePatternCons onCon = go
         PVar v        -> pure (PVar v)
         PLitInt n     -> pure (PLitInt n)
         PLitWord n    -> pure (PLitWord n)
+        PViewed       -> pure PViewed
         PWild         -> pure PWild
 
 traverseScoped :: (Applicative f, Ord s)

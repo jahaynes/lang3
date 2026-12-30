@@ -966,6 +966,9 @@ main = defaultMain $ testGroup "interpreters"
                 , "main ="
                 , "    if inOrder 0 (sort (reverse (build 40 7 Nil))) then 1 else 0" ]) "1"
 
+        , testCase "dropping, viewing and sorting what's linear" $
+            runsTo "import Collections.List (List(..)) qualified as L\nimport Algorithms.Sort.Merge qualified as M\nlinear File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlists : Int -> linear List (linear List Int)\nlists n = if n == 0 then Nil else Cons (Cons n (Cons 1 Nil)) (lists (n - 1))\nwith : (File, view (view File -> Int)) -> Int\nwith f use =\n    let n = use f\n    n + close f\nmain =\n    let ls = lists 5\n    let n = L.length ls\n    drop ls\n    let m = with (File 7) (\\f. L.length (M.sort (L.filter (\\x. x > 1) (Cons 3 (Cons 1 (Cons 2 Nil))))))\n    n * 10 + m" "59"
+
         , testCase "a Utf8String is made only by checking" $
             loadSource [] "import String.UTF8\nmain = case Utf8String \"x\" of\n    _ -> 0"
                 >>= (@?= Left "In <main>: 2:13: Not in scope: constructor Utf8String") . fmap (const ())

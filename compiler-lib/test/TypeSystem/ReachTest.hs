@@ -119,16 +119,19 @@ tests = testGroup "Reach"
             accepted "f : Int -> Int\nf n =\n    @a\n    let ys =\n            @b\n            copy @a (L.reverse @b (Cons n Nil))\n    L.length ys\nmain = f 3 - 1"
 
         , testCase "a new list of numbers" $
-            accepted "f : List Int -> List Int\nf ys =\n    @tmp\n    let xs = map @tmp (\\y. y * 2) ys\n    L.filter (\\y. y > 2) xs\nmain = L.length (f (Cons 1 (Cons 2 Nil))) - 1"
+            refused "can keep what it's given there"
+                "f : List Int -> List Int\nf ys =\n    @tmp\n    let xs = map @tmp (\\y. y * 2) ys\n    L.filter (\\y. y > 2) xs\nmain = L.length (f (Cons 1 (Cons 2 Nil))) - 1"
 
         , testCase "elements that were there before" $
-            accepted "f : List Bytes -> List Bytes\nf ys =\n    @tmp\n    L.filter (\\y. B.length y > 1) (L.reverse @tmp ys)\nmain = L.length (f (Cons \"a\" (Cons \"bc\" Nil))) - 1"
+            refused "can keep what it's given there"
+                "f : List Bytes -> List Bytes\nf ys =\n    @tmp\n    L.filter (\\y. B.length y > 1) (L.reverse @tmp ys)\nmain = L.length (f (Cons \"a\" (Cons \"bc\" Nil))) - 1"
 
         , testCase "a loop with an arena each turn" $
             accepted "f : (Int, Int) -> Int\nf n acc =\n    if n == 0 then acc else\n        @tmp\n        let xs = L.reverse @tmp (Cons n (Cons acc Nil))\n        let s = L.foldl (\\a b. a + b) 0 xs\n        f (n - 1) s\nmain = if f 3000000 0 == 4500001500000 then 0 else 1"
 
         , testCase "a map's keys that are numbers" $
-            accepted "f : List Int -> List Int\nf xs =\n    @tmp\n    let m = L.foldl (\\m x. M.insert @tmp x x m) empty xs\n    M.keys m\nmain = L.length (f (Cons 3 (Cons 2 Nil))) - 2"
+            refused "can keep what it's given there"
+                "f : List Int -> List Int\nf xs =\n    @tmp\n    let m = L.foldl (\\m x. M.insert @tmp x x m) empty xs\n    M.keys m\nmain = L.length (f (Cons 3 (Cons 2 Nil))) - 2"
 
         , testCase "a stream that is copied at its end" $
             accepted "main =\n    let xs = S.iterate (\\x. x + 1) 1 |> map (\\x. x * 2) |> S.filter (\\x. x > 4) |> S.take 10 |> S.end\n    L.foldl (\\a b. a + b) 0 xs - 150"
@@ -146,81 +149,106 @@ tests = testGroup "Reach"
             accepted "f : (Bool, Int) -> Int\nf b n =\n    @tmp\n    let g = if b then L.reverse else L.filter (\\x. True)\n    L.length (g (L.reverse @tmp (Cons n Nil)))\nmain = f True 1 - 1"
         ]
 
-    , testGroup "what's only viewed can't be kept"
+    , testGroup "view makes no difference to what's ordinary, which can be kept"
 
         [ testCase "a parameter" $
-            refused "can only view"
-                "f : view List a -> List a\nf xs = xs\nmain = 0"
+            accepted "Rose a = Rose a (List (Rose a))\nf : view Rose a -> Rose a\nf xs = xs\nmain = 0"
 
         , testCase "inside something new" $
-            refused "can only view"
-                "f : view a -> Maybe a\nf x = Just x\nmain = 0"
-
-        , testCase "through foldl" $
-            refused "can only view"
-                "f : view List a -> List a\nf xs = L.foldl (\\_ _. xs) Nil xs\nmain = 0"
+            accepted "f : view a -> Maybe a\nf x = Just x\nmain = 0"
 
         , testCase "an element in new cells" $
-            refused "can only view"
-                "f : List a -> List a\nf xs = L.foldl (\\_ y. Cons y Nil) Nil xs\ng : (view a, List a) -> List a\ng x xs = L.foldl (\\acc y. Cons x acc) Nil xs\nmain = 0"
+            accepted "g : (view a, List a) -> List a\ng x xs = L.foldl (\\acc y. Cons x acc) Nil xs\nmain = 0"
 
-        , testCase "a stream's element, by a step" $
-            refused "can only view"
-                "f : Stream (List Bytes) {} Bytes -> List Bytes\nf s = S.fold (\\acc x. Cons x acc) Nil s\nmain = 0"
+        , testCase "by an instance" $
+            accepted "class K a\n    k : view a -> a\n\ninstance K (List b)\n    k xs = xs\n\nmain = 0"
 
-        , testCase "by an instance, when the class promises it" $
-            refused "can only view"
-                "class K a\n    k : view a -> a\n\ninstance K (List b)\n    k xs = xs\n\nmain = 0"
+        , testCase "by a stream's step" $
+            accepted "f : Stream (List Bytes) {} Bytes -> List Bytes\nf s = S.fold (\\acc x. Cons x acc) Nil s\nmain = 0"
 
-        , testCase "through a function that doesn't promise to view it" $
-            refused "can only view"
+        , testCase "but what could be linear can't be" $
+            refused "could be ordinary or linear"
+                "f : view List a -> List a\nf xs = xs\nmain = 0"
+
+        , testCase "through another function either" $
+            refused "could be ordinary or linear"
                 "h : List a -> List a\nh xs = xs\ng : view List a -> List a\ng xs = h xs\nmain = 0"
-
-        , testCase "by one of two functions" $
-            refused "can only view"
-                "keep : List a -> List a\nkeep xs = xs\ng : (Bool, view List a) -> List a\ng b xs = (if b then L.reverse else keep) xs\nmain = 0"
-
-        , testCase "by a class's method" $
-            refused "can only view"
-                "W = W (List Int)\nclass G a\n    get : a -> List Int\n\ninstance G W\n    get w = case w of\n        W xs -> xs\n\ng : G a => view a -> List Int\ng x = get x\nmain = 0"
-
-        , testCase "by a step, whichever fold it's for" $
-            refused "can only view"
-                "fold2 : ((r, view a) -> r, r, Stream r {} a) -> r\nfold2 f a s = S.fold f a s\nf : (Bool, Stream (List Bytes) {} Bytes) -> List Bytes\nf b s =\n    let g = if b then S.fold else fold2\n    g (\\acc x. Cons x acc) Nil s\nmain = 0"
-
-        , testCase "whichever comes first" $
-            refused "can only view"
-                "fold2 : ((r, a) -> r, r, Stream r {} a) -> r\nfold2 f a s = a\nf : (Bool, Stream (List Bytes) {} Bytes) -> List Bytes\nf b s =\n    let g = if b then fold2 else S.fold\n    g (\\acc x. Cons x acc) Nil s\nmain = 0"
-
-        , testCase "by a step that's given later" $
-            refused "can only view"
-                "step3 : (Int, (List Bytes, view Bytes) -> List Bytes, Stream (List Bytes) {} Bytes) -> List Bytes\nstep3 n g s = S.fold g Nil s\nf : Stream (List Bytes) {} Bytes -> List Bytes\nf s =\n    let h = step3 1\n    h (\\acc x. Cons x acc) s\nmain = 0"
-
-        , testCase "by a step that isn't known" $
-            refused "can only view"
-                "myfold : ((List Bytes, Bytes) -> List Bytes, List Bytes, Stream (List Bytes) {} Bytes) -> List Bytes\nmyfold f a s = S.fold f a s\nmain = 0"
         ]
 
-    , testGroup "what a function needs of the ones it's given isn't forgotten"
+    , testGroup "what a call keeps is seen from the function's body"
 
-        [ testCase "a fold that's returned" $
-            refused "relies on being given one that only views"
-                "getfold () = S.fold\nf : Stream (List Bytes) {} Bytes -> List Bytes\nf s = (getfold ()) (\\acc x. Cons x acc) Nil s\nmain = 0"
+        [ testCase "a parameter that it doesn't" $
+            accepted "bang : Bytes -> Bytes\nbang s = s <> \"!\"\ntouch : (Bytes, List a) -> List a\ntouch k ys = if k == \"\" then ys else ys\nf : List a -> List a\nf ys =\n    @tmp\n    touch (bang @tmp \"a\") ys\nmain = 0"
 
-        , testCase "a fold that's an argument" $
-            refused "relies on being given one that only views"
-                "app : (((List Bytes, Bytes) -> List Bytes, List Bytes, Stream (List Bytes) {} Bytes) -> List Bytes, Stream (List Bytes) {} Bytes) -> List Bytes\napp h s = h (\\acc x. Cons x acc) Nil s\nf s = app S.fold s\nmain = 0"
+        , testCase "one that it does" $
+            refused "touch, called at 12:5, can keep"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\ntouch : (Bytes, List Bytes) -> List Bytes\ntouch k ys = if k == \"\" then ys else Cons k ys\nf : List Bytes -> List Bytes\nf ys =\n    @tmp\n    touch (bang @tmp \"a\") ys\nmain = 0"
 
-        , testCase "a fold through a polymorphic function" $
-            refused "relies on being given one that only views"
-                "id2 : a -> a\nid2 x = x\nf : Stream (List Bytes) {} Bytes -> List Bytes\nf s = (id2 S.fold) (\\acc x. Cons x acc) Nil s\nmain = 0"
+        , testCase "a copy of it" $
+            accepted "bang : Bytes -> Bytes\nbang s = s <> \"!\"\ntouch : (Bytes, List Bytes) -> List Bytes\ntouch k ys = Cons (copy k) ys\nf : List Bytes -> List Bytes\nf ys =\n    @tmp\n    touch (bang @tmp \"a\") ys\nmain = 0"
 
-        , testCase "a fold inside something else" $
-            refused "relies on being given one that only views"
-                "g : (Maybe (((List Bytes, Bytes) -> List Bytes, List Bytes, Stream (List Bytes) {} Bytes) -> List Bytes), Stream (List Bytes) {} Bytes) -> List Bytes\ng m s = case m of\n    Just h -> h (\\acc x. Cons x acc) Nil s\n    Nothing -> Nil\nf s = g (Just S.fold) s\nmain = 0"
+        , testCase "but the copy is in the arena, if the call is" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\ntouch : (Bytes, List Bytes) -> List Bytes\ntouch k ys = Cons (copy k) ys\nf : List Bytes -> List Bytes\nf ys =\n    @tmp\n    touch @tmp (bang @tmp \"a\") ys\nmain = 0"
+
+        , testCase "a number that's found in it" $
+            accepted "count : (List Bytes, List Int) -> List Int\ncount xs ns = Cons (L.length xs) ns\nf : (List Bytes, List Int) -> List Int\nf xs ns =\n    @tmp\n    count (L.reverse @tmp xs) ns\nmain = 0"
+
+        , testCase "through functions that call each other" $
+            accepted "bang : Bytes -> Bytes\nbang s = s <> \"!\"\neven : (Int, Bytes, Bytes) -> Bytes\neven n a b = if n == 0 then b else odd (n - 1) a b\nodd : (Int, Bytes, Bytes) -> Bytes\nodd n a b = if n == 0 then b else even (n - 1) a b\nf : Bytes -> Bytes\nf s =\n    @tmp\n    even 5 (bang @tmp s) s\nmain = 0"
+
+        , testCase "even if it takes many turns" $
+            refused "even, called at 14:5, can keep"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\neven : (Int, Bytes, Bytes, Bytes) -> Bytes\neven n a b c = if n == 0 then c else odd (n - 1) a b c\nodd : (Int, Bytes, Bytes, Bytes) -> Bytes\nodd n a b c = even n b a a\nf : Bytes -> Bytes\nf s =\n    @tmp\n    even 5 s (bang @tmp s) s\nmain = 0"
+
+        , testCase "an argument that a function there gives back" $
+            refused "can keep what it's given there"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\napp : (Bytes -> a, Bytes) -> a\napp g s = g s\nf : Int -> Bytes\nf n =\n    @tmp\n    app (\\s. s) (bang @tmp \"a\")\nmain = 0"
+
+        , testCase "a local function is taken to keep all of it" $
+            refused "g, called at 11:5, isn't a top-level function"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nf : Bytes -> Bytes\nf s =\n    @tmp\n    let g a b = b\n    g (bang @tmp s) s\nmain = 0"
+
+        , testCase "and so is a class's method" $
+            refused "isn't a top-level function"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nf : Bytes -> Bytes\nf s =\n    @tmp\n    bang @tmp s <> s\nmain = 0"
+
+        , testCase "and a top level by another name" $
+            refused "isn't a top-level function"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nsecond : (Bytes, Bytes) -> Bytes\nsecond a b = b\nf : Bytes -> Bytes\nf s =\n    @tmp\n    let g = second\n    g (bang @tmp s) s\nmain = 0"
+
+        , testCase "and one that's given too few" $
+            refused "may still need what's in @tmp"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nsecond : (Bytes, Bytes) -> Bytes\nsecond a b = b\nf : Bytes -> (Bytes -> Bytes)\nf s =\n    @tmp\n    second (bang @tmp s)\nmain = 0"
         ]
 
-    , testGroup "marks and arenas"
+    , testGroup "what can leave a block by its type, or by what it's made of"
+
+        [ testCase "a linear list of numbers" $
+            accepted "ls : linear List Int -> linear List Int\nls xs = xs\nf : Int -> linear List Int\nf n =\n    @tmp\n    ls @tmp (Cons n Nil)\nmain = 0"
+
+        , testCase "but not one of ordinary lists" $
+            refused "may still need what's in @tmp"
+                "f : Int -> linear List (List Int)\nf n =\n    @tmp\n    Cons (L.reverse @tmp (Cons n Nil)) Nil\nmain = 0"
+
+        , testCase "a function that uses nothing from there" $
+            accepted "f : Int -> (Int -> Int)\nf n =\n    @tmp\n    \\k. k + n\nmain = 0"
+
+        , testCase "or only a number from there" $
+            accepted "f : Int -> (Int -> Int)\nf n =\n    @tmp\n    let m = L.length (L.reverse @tmp (Cons n Nil))\n    \\k. k + m\nmain = 0"
+
+        , testCase "a new value of what was there before" $
+            accepted "f : List Bytes -> Maybe (List Bytes)\nf xs =\n    @tmp\n    let n = L.length (L.reverse @tmp xs)\n    if n == 0 then Nothing else Just xs\nmain = 0"
+
+        , testCase "a number that's matched out of something there" $
+            accepted "f : List Int -> Maybe Int\nf xs =\n    @tmp\n    case L.reverse @tmp xs of\n        Nil -> Nothing\n        Cons x _ -> Just x\nmain = 0"
+
+        , testCase "but not a list that is" $
+            refused "may still need what's in @tmp"
+                "f : List (List Int) -> Maybe (List Int)\nf xs =\n    @tmp\n    case map @tmp (\\x. L.reverse @tmp x) xs of\n        Nil -> Nothing\n        Cons x _ -> Just x\nmain = 0"
+        ]
+
+    , testGroup "allocators"
 
         [ testCase "an allocator that there isn't" $
             refused "Not in scope: allocator @tmp"
@@ -241,10 +269,6 @@ tests = testGroup "Reach"
         , testCase "a name that hides an allocator" $
             refused "tmp isn't an allocator"
                 "f : Int -> Int\nf n =\n    @tmp\n    let g = \\tmp. L.length (L.reverse @tmp (Cons 1 Nil))\n    g n\nmain = f 1"
-
-        , testCase "a function that gives what it holds isn't sealed" $
-            refused "has to be sealed"
-                "S r = S (sealed (() -> r))\nf : a -> S a\nf x = S (\\u. x)\nmain = 0"
 
         , testCase "an allocator is only for after an @" $
             refused "can only be used after an @"
@@ -277,14 +301,6 @@ tests = testGroup "Reach"
             refused "may still need what's in @tmp"
                 "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nch : (a0, a0 -> a1, a1 -> a2, a2 -> a3, a3 -> a4, a4 -> a5, a5 -> a6, a6 -> a7, a7 -> a8, a8 -> a9, a9 -> a10, a10 -> a11, a11 -> a12, a12 -> a13, a13 -> a14, a14 -> a15, a15 -> a16, a16 -> a17, a17 -> a18, a18 -> a19, a19 -> a20, a20 -> a21, a21 -> a22, a22 -> a23, a23 -> a24, a24 -> a25, a25 -> a26, a26 -> a27, a27 -> a28, a28 -> a29, a29 -> a30, a30 -> a31, a31 -> a32, a32 -> a33, a33 -> a34, a34 -> a35, a35 -> a36, a36 -> a37, a37 -> a38, a38 -> a39, a39 -> a40) -> a40\nch x f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 f28 f29 f30 f31 f32 f33 f34 f35 f36 f37 f38 f39 f40 = f40 (f39 (f38 (f37 (f36 (f35 (f34 (f33 (f32 (f31 (f30 (f29 (f28 (f27 (f26 (f25 (f24 (f23 (f22 (f21 (f20 (f19 (f18 (f17 (f16 (f15 (f14 (f13 (f12 (f11 (f10 (f9 (f8 (f7 (f6 (f5 (f4 (f3 (f2 (f1 (x))))))))))))))))))))))))))))))))))))))))\nf : Int -> Bytes\nf n =\n    @tmp\n    ch (bang @tmp \"hello\") (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x) (\\x. x)\nmain = 0"
 
-        , testCase "what a pattern's function views" $
-            refused "can only view x"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nSrc a = Src (((List Bytes, view a) -> List Bytes) -> List Bytes)\none : Src Bytes\none = Src (\\step.\n    @tmp\n    step Nil (bang @tmp \"hello\"))\nbad : Src Bytes -> List Bytes\nbad s = case s of\n    Src go -> go (\\acc x. Cons x acc)\nmain () = L.length (bad one)"
-
-        , testCase "a function that keeps what's in what it's to view" $
-            refused "can only view its argument 2"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nkeep : (List Bytes, view List Bytes) -> List Bytes\nkeep acc xs = L.foldl (\\a x. Cons x a) acc xs\nmain () =\n    let s = S.begin (Cons \"a\" (Cons \"b\" Nil)) |> map (\\x. Cons (bang x) Nil)\n    L.length (S.fold keep Nil s)"
-
         , testCase "what a class makes of something else" $
             refused "may still need what's in @tmp"
                 "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nclass K a\n    k : Bytes -> a\ninstance K Bytes\n    k x = x\ng : K a => a -> a\ng x =\n    @tmp\n    k (bang @tmp \"hello\")\nmain = 0"
@@ -295,11 +311,11 @@ tests = testGroup "Reach"
 
         , testCase "two types that turn out to be one" $
             refused "may still need what's in @tmp"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nT a = T a Bytes\nfstT : view T a -> a\nfstT t = case t of\n    T x _ -> x\nf : ((view T Bytes) -> Bytes, Int) -> Bytes\nf g n =\n    @tmp\n    g (T (bang @tmp \"hello\") \"a\")\nmain = 0"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nT a = T a Bytes\nfstT : view T a -> a\nfstT t = view t of\n    T x _ -> x\nf : ((view T Bytes) -> Bytes, Int) -> Bytes\nf g n =\n    @tmp\n    g (T (bang @tmp \"hello\") \"a\")\nmain = 0"
 
-        , testCase "a promise that a callback needs" $
-            refused "relies on being given one that only views"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nBox a = Box a\nunBox : view Box a -> a\nunBox b = case b of\n    Box x -> x\nneed : ((() -> a), (view a -> b), (b -> Int)) -> Int\nneed mk cb k =\n    let r =\n            @tmp\n            cb (mk @tmp ())\n    k r\nexp : ((() -> Box Bytes, (view Box Bytes -> Bytes), Bytes -> Int) -> Int) -> Int\nexp h = h (\\u. Box (bang \"hello\")) unBox (\\s. if s == \"hello!\" then 1 else 0)\nmain () = exp need"
+        , testCase "what a callback might keep" $
+            refused "isn't a top-level function, so it's taken to keep all"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nBox a = Box a\nunBox : view Box a -> a\nunBox b = view b of\n    Box x -> x\nneed : ((() -> a), (view a -> b), (b -> Int)) -> Int\nneed mk cb k =\n    let r =\n            @tmp\n            cb (mk @tmp ())\n    k r\nexp : ((() -> Box Bytes, (view Box Bytes -> Bytes), Bytes -> Int) -> Int) -> Int\nexp h = h (\\u. Box (bang \"hello\")) unBox (\\s. if s == \"hello!\" then 1 else 0)\nmain () = exp need"
 
         , testCase "what a function in data gives back" $
             refused "may still need what's in @tmp"
@@ -314,7 +330,7 @@ tests = testGroup "Reach"
                 "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nf : (a -> b, () -> a) -> b\nf g mk =\n    @tmp\n    let h = \\x. g x\n    h (mk @tmp ())\nmain = 0"
 
         , testCase "nor one that's in a class" $
-            refused "can only view s"
+            refused "g, called at 16:5, can keep"
                 "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nclass K a\n    mix : (a, Bytes) -> a\ninstance K Bytes\n    mix x y = y\ng : K a => (a, view Bytes) -> a\ng z s = mix z s\nf : Int -> Bytes\nf n =\n    @tmp\n    g \"a\" (bang @tmp \"hello\")\nmain = 0"
 
         , testCase "part of what's of a type variable's type, which could have itself in it" $

@@ -101,7 +101,7 @@ classKinds positions types imported classes = run $ do
     own <- traverse (\cd -> (,) cd <$> fresh) classes
     let ks = M.fromList [ (c, k) | (ClassDefn _ c _ _, k) <- own ] `M.union` M.map fromKind imported
     forM_ own $ \(ClassDefn _ c v ms, k) -> mapStateT (locateDeclared positions (Class c)) $
-        forM_ ms $ \(m, t) -> do
+        forM_ ms $ \(TypeSig m _ t) -> do
             modify (\st -> st { stVars = M.singleton v k })
             check (M.map fromKind types) [iii|the type of method #{renderName m}|] (fitSlots types t) KStar
     forM_ own $ \(ClassDefn ctx c _ _, k) -> mapStateT (locateDeclared positions (Class c)) $
@@ -149,7 +149,7 @@ markEffects types classes md = md
     { getDataDefns = [ DataDefn t ps [ DCon c (map (mark (paramKinds t ps) . fitSlots types) fs) | DCon c fs <- dcs ]
                      | DataDefn t ps dcs <- getDataDefns md ]
     , getTypeSigs  = [ TypeSig n ctx (mark (varKinds mempty ctx t KStar) t) | TypeSig n ctx written <- getTypeSigs md, let t = fitSlots types written ]
-    , getClasses   = [ ClassDefn ctx c v [ (m, mark (varKinds (ofClass c v) [] t KStar) t) | (m, written) <- ms, let t = fitSlots types written ]
+    , getClasses   = [ ClassDefn ctx c v [ TypeSig m asks (mark (varKinds (ofClass c v) [] t KStar) t) | TypeSig m asks written <- ms, let t = fitSlots types written ]
                      | ClassDefn ctx c v ms <- getClasses md ]
     , getInstances = [ InstanceDefn ctx c (if noSlot then TyNoSlot marked else marked) ms
                      | InstanceDefn ctx c t ms <- getInstances md
@@ -239,7 +239,7 @@ check cons context whole expected = go [] whole
             unify' KEff expected $ \su -> [iii|
                 the effect #{renderType (TyEff e)} is used as a type of kind #{render su expected} in #{context}
             |]
-        TyMark _ t -> go args t
+        TyView t -> go args t
         TyNoSlot t -> do
             k <- fresh
             unify' (KFun KEff k) expected $ \su -> [iii|#{renderType t} is used as a type of kind #{render su expected} in #{context}|]

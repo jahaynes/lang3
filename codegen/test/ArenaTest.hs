@@ -40,11 +40,11 @@ tests = testGroup "Arenas"
     , testCase "a stream's elements" $
         prints "main () = S.begin (Cons \"a\" (Cons \"b\" Nil)) |> map (\\s. s <> s) |> S.filter (\\s. s /= \"aa\") |> S.end |> iter putLine" "" "bb\n"
 
-    , testCase "a long stream holds under 60 bytes for each element, and not the 100 in it" $
-        measures ("held : Int ->IO Int\nheld n =\n    @a\n    let k = S.fold @a (\\k s. if s == \"x\" then k else k + 1) 0 (S.take @a n (S.filter @a (\\s. s /= \"3\") (map @a (\\s. s <> \"!" <> long <> "\") (map @a I.toDecimal (S.begin @a (Cons @a 0 Nil) <> S.iterate @a (\\x. x + 1) 1)))))\n    if k == n then A.bytesHeld @a () else 0 - 1\nmain () =\n    let most = held 1000\n    putLine (if most > 0 && held 2000 - most < 60000 then \"yes\" else \"no\")") "" "yes\n"
+    , testCase "a long stream holds what its stages make, under 300 bytes for each of these elements" $
+        measures ("held : Int ->IO Int\nheld n =\n    @a\n    let k = S.fold @a (\\k s. if s == \"x\" then k else k + 1) 0 (S.take @a n (S.filter @a (\\s. s /= \"3\") (map @a (\\s. s <> \"!" <> long <> "\") (map @a I.toDecimal (S.begin @a (Cons @a 0 Nil) <> S.iterate @a (\\x. x + 1) 1)))))\n    if k == n then A.bytesHeld @a () else 0 - 1\nmain () =\n    let most = held 1000\n    putLine (if most > 0 && held 2000 - most < 300000 then \"yes\" else \"no\")") "" "yes\n"
 
-    , testCase "append, whose first list can be freed" $
-        measures "both : List Int -> List Int\nboth xs =\n    @tmp\n    L.append (map @tmp (\\x. x + 1) xs) xs\n\nmain () =\n    @a\n    let ys = both @a (Cons 1 (Cons 2 Nil))\n    putLine (I.toDecimal (A.bytesHeld @a ()))\n    putLine (I.toDecimal (L.foldl (\\n y. n * 10 + y) 0 ys))" "" "48\n2312\n"
+    , testCase "append, whose lists can be freed after a copy" $
+        measures "both : List Int -> List Int\nboth xs =\n    @tmp\n    let ys = map @tmp (\\x. x + 1) xs\n    copy (L.append @tmp ys xs)\n\nmain () =\n    @a\n    let ys = both @a (Cons 1 (Cons 2 Nil))\n    putLine (I.toDecimal (A.bytesHeld @a ()))\n    putLine (I.toDecimal (L.foldl (\\n y. n * 10 + y) 0 ys))" "" "96\n2312\n"
 
     , testCase "lines of UTF-8 that are kept" $
         prints "main () = S.generate U.getUtf8Line |> S.take 2 |> S.end |> iter U.putUtf8Ln" "\195\&\169\&\n\226\&\152\&\131\&\nthree\n" "\195\&\169\&\n\226\&\152\&\131\&\n"
@@ -62,7 +62,7 @@ tests = testGroup "Arenas"
         prints "f : Int -> Int\nf n =\n    @tmp\n    let g = L.foldl @tmp (\\xs x. Cons (x + n) xs) Nil\n    L.foldl (\\a b. a + b) 0 (g (Cons 1 (Cons 2 Nil)))\nmain () = putLine (I.toDecimal (f 10))" "" "23\n"
 
     , testCase "a closure that's an argument is made before the switch" $
-        prints "f : Int -> List (Int -> Int)\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons (\\k. k + n) Nil)\n    L.reverse xs\nmain () = f 5 |> L.foldl (\\a g. a + g 1) 0 |> I.toDecimal |> putLine" "" "6\n"
+        prints "f : (Int, List (Int -> Int)) -> Int\nf n gs =\n    @tmp\n    let xs = L.reverse @tmp (Cons (\\k. k + n) gs)\n    L.foldl (\\a g. a + g 1) 0 (L.reverse xs)\nmain () = f 5 Nil |> I.toDecimal |> putLine" "" "6\n"
 
     , testCase "one is freed before a tail call that can't need it" $
         prints "f : (Int, Int) -> Int\nf n acc =\n    if n == 0 then acc else\n        @tmp\n        let s = L.foldl (\\a b. a + b) 0 (L.reverse @tmp (Cons n (Cons acc Nil)))\n        f (n - 1) s\nmain () = putLine (I.toDecimal (f 20000000 0))" "" "200000010000000\n"
@@ -72,7 +72,7 @@ tests = testGroup "Arenas"
         [ testCase "by a sort" $ holdsOneList "M.sort @used xs"
         , testCase "by a copy" $ holdsOneList "copy @used xs"
         , testCase "by <>" $ holdsOneList "(<>) @used xs Nil"
-        , testCase "which is nothing after comparing and folding maps and sets, but a Just for contains" $
+        , testCase "which is nothing after comparing maps and sets, but a Just for contains" $
             measures (build <> C8.unlines
                 [ "main () ="
                 , "    @a"
@@ -117,7 +117,7 @@ tests = testGroup "Arenas"
                 [ "build : Int -> List Int"
                 , "build n = if n == 0 then Nil else Cons n (build (n - 1))"
                 , "first : view List Int -> Int"
-                , "first xs = case xs of"
+                , "first xs = view xs of"
                 , "    Nil -> 0"
                 , "    Cons x _ -> x"
                 , "main () ="
@@ -153,7 +153,7 @@ tests = testGroup "Arenas"
                 , "say : (Bytes, Int) ->IO ()"
                 , "say what n = putLine (what <> \" \" <> I.toDecimal n)"
                 , "list : (Bytes, view Result (List Int)) ->IO ()"
-                , "list what r = case r of"
+                , "list what r = view r of"
                 , "    Parsed xs -> say what (L.length xs)"
                 , "    Failed _ why -> putLine why"
                 , "safely : Bytes -> Result (List Int)"
@@ -175,12 +175,12 @@ tests = testGroup "Arenas"
                 , "        _ -> putLine \"wrong\"" ])
                 "" "numbers 1001\ncopied fits 1\nnumbers 1001\nexpected a number\ncd\n"
 
-        , testCase "by a loop over lines, which is 16 bytes for each and not the line" $
-            measures "before : Int\nbefore = 0\nmain () =\n    let a = A.bytesHeld ()\n    S.iter (\\l. ()) S.lines\n    putLine (if A.bytesHeld () - a < 33000 then \"yes\" else \"no\")"
-                     (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "yes\n"
+        , testCase "by a loop over lines with an arena for each, which is nothing" $
+            measures "import Core.Bytes qualified as B\ncount : Int ->IO Int\ncount n =\n    @line\n    case getLine @line () of\n        Nothing -> n\n        Just l -> count (n + B.length l)\nmain () =\n    let a = A.bytesHeld ()\n    let n = count 0\n    let used = A.bytesHeld () - a\n    putLine (I.toDecimal n)\n    putLine (if used == 0 then \"yes\" else \"no\")"
+                     (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "200000\nyes\n"
 
-        , testCase "and so is one over lines of UTF-8" $
-            measures "main () =\n    let a = A.bytesHeld ()\n    let n = S.generate U.getUtf8Line |> S.fold (\\n u. n + U.characters u) 0\n    let used = A.bytesHeld () - a\n    putLine (I.toDecimal n)\n    putLine (if used < 33000 then \"yes\" else \"no\")"
+        , testCase "but by a stream of them, all of the lines, as a step might keep any" $
+            measures "main () =\n    let a = A.bytesHeld ()\n    let n = S.generate U.getUtf8Line |> S.fold (\\n u. n + U.characters u) 0\n    let used = A.bytesHeld () - a\n    putLine (I.toDecimal n)\n    putLine (if used > 200000 then \"yes\" else \"no\")"
                      (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "200000\nyes\n"
         ]
 
@@ -200,6 +200,30 @@ tests = testGroup "Arenas"
 
         , testCase "with elements in an arena" $
             prints (linear <> "join : (Bytes, linear List Bytes) -> Bytes\njoin s xs = open xs of\n    Nil -> s\n    Cons x rest -> join (s <> x) rest\nmain () =\n    @tmp\n    putLine (join @tmp \"\" (reverse (Cons ((<>) @tmp \"c\" \"d\") (Cons \"b\" (Cons \"a\" Nil)))))\n    putLine (I.toDecimal (A.linearHeld ()))") "" "abcd\n0\n"
+
+        , testCase "by drop, all the way down, and by an instance for files" $
+            prints "\nlinear File = File Int\n\nopenFile : Int -> File\nopenFile n = File n\n\nsize : view File -> Int\nsize f = view f of\n    File n -> n * 100\n\nclose : File -> Int\nclose f = open f of\n    File n -> n\n\nswap : (Any a, Any b) => (a, b) -> linear Two b a\nswap x y = Two y x\n\nTwo a b = Two a b\n\nfilter : (Any a, Drop a) => (view a ->e Bool, linear List a) ->e linear List a\nfilter f xs = open xs of\n    Nil -> Nil\n    Cons x xt ->\n        if f x then Cons x (filter f xt) else\n            drop x\n            filter f xt\n\nclass Any a => Same a\n    same : (view a, view a) -> Bool\n\ninstance Same Int\n    same x y = x == y\n\ninstance Same File\n    same f g = size f == size g\n\ninstance (Any a, Same a) => Same (linear List a)\n    same xs ys = view xs of\n        Nil -> view ys of\n            Nil -> True\n            Cons y yt -> False\n        Cons x xt -> view ys of\n            Nil -> False\n            Cons y yt -> same x y && same xt yt\n\nbuild : Int -> linear List Int\nbuild n = if n == 0 then Nil else Cons n (build (n - 1))\n\nlists : Int -> linear List (linear List Int)\nlists n = if n == 0 then Nil else Cons (build n) (lists (n - 1))\n\nisLong : view linear List Int -> Bool\nisLong xs = view xs of\n    Cons a (Cons b (Cons c d)) -> True\n    _ -> False\n\ncloseAll : linear List File -> Int\ncloseAll fs = open fs of\n    Nil -> 0\n    Cons f rest ->\n        let n = close f\n        n + closeAll rest\n\nshow : Int -> ()\nshow n = ()\n\nmain () =\n    let f = openFile 7\n    let n = size f\n    let m = close f\n    putLine (I.toDecimal (n + m))\n    let ls = filter isLong (lists 10)\n    putLine (I.toDecimal (A.linearHeld ()))\n    putLine (if same ls ls then \"same\" else \"different\")\n    drop ls\n    putLine (I.toDecimal (A.linearHeld ()))\n    drop (build 1000000)\n    putLine (I.toDecimal (A.linearHeld ()))\n    open swap (openFile 1) (build 3) of\n        Two xs g ->\n            drop xs\n            let fs = Cons g (Cons (openFile 5) Nil)\n            let gs = Cons (openFile 1) (Cons (openFile 5) Nil)\n            putLine (if same fs gs then \"same\" else \"different\")\n            putLine (I.toDecimal (closeAll fs + closeAll gs))\n    drop 3\n    drop \"ordinary\"\n    putLine (I.toDecimal (A.linearHeld ()))\n" "" "707\n1440\nsame\n0\n0\nsame\n12\n0\n"
+
+        , testCase "by the standard library's sort, with one length for both kinds" $
+            prints "\nlinear File = File Int\n\nclose : File -> ()\nclose f = open f of\n    File n -> ()\n\ncloseAll : linear List File -> ()\ncloseAll fs = open fs of\n    Nil -> ()\n    Cons f rest ->\n        close f\n        closeAll rest\n\nbuild : (Int, List Int) -> List Int\nbuild n xs = if n == 0 then xs else build (n - 1) (Cons (n * 7919 - n * 7919 / 1009 * 1009) xs)\n\nshow : view List Int -> Bytes\nshow xs = L.foldr (\\x s. I.toDecimal x <> \" \" <> s) \"\" xs\n\ninOrder : view List Int -> Bool\ninOrder xs = view xs of\n    Cons x (Cons y t) -> x <= y && inOrder (Cons y Nil)\n    _ -> True\n\nmain () =\n    let fs = Cons (File 1) (Cons (File 2) Nil)\n    putLine (I.toDecimal (L.length fs))\n    closeAll fs\n    let xs = build 12 Nil\n    putLine (show xs)\n    putLine (show (M.sort xs))\n    putLine (show (L.filter (\\x. x > 500) xs))\n    putLine (I.toDecimal (L.length (M.sort (build 200000 Nil))))\n    let ls = Cons 1 (Cons 2 Nil)\n    putLine (I.toDecimal (L.length ls + L.foldl (\\a x. a + x) 0 ls))\n    drop ls\n    putLine (I.toDecimal (A.linearHeld ()))\n" "" "2\n856 703 550 397 244 91 947 794 641 488 335 182 \n91 182 244 335 397 488 550 641 703 794 856 947 \n856 703 550 947 794 641 \n200000\n5\n0\n"
+
+        , testCase "by a bracket inside a bracket" $
+            prints "linear File = File Int\nclose : File -> ()\nclose f = open f of\n    File n -> ()\nlook : view File -> Int\nlook f = view f of\n    File n -> n\nmain () =\n    let n = bracket (\\u. File 40) close (\\src. bracket (\\u. File 2) close (\\dst.\n                look src + look dst))\n    putLine (I.toDecimal n)\n    putLine (I.toDecimal (A.linearHeld ()))\n" "" "42\n0\n"
+
+        , testCase "by what isn't the lambda that views it" $
+            prints "linear File = File Int\n\nclose : File ->IO ()\nclose f = open f of\n    File n -> putLine (\"close \" <> I.toDecimal n)\n\nmain () =\n    let f = File 7\n    let look = \\(view g) k. view g of\n            File n -> n + k\n    let twice = \\(view h). h 1 + h 2\n    putLine (I.toDecimal (look f 1 + twice (\\n. look f n)))\n    close f" "" "25\nclose 7\n"
+
+        , testCase "by what isn't a let view's function" $
+            prints "linear File = File Int\n\nclose : File ->IO ()\nclose f = open f of\n    File n -> putLine (\"close \" <> I.toDecimal n)\n\nlook : view File -> Int\nlook f = view f of\n    File n -> n\n\nmain () =\n    let f = File 7\n    let sum =\n            @tmp\n            let view g = \\n. if n == 0 then look f else 1 + g (n - 1)\n            let view h = \\k. g k + L.length (L.reverse @tmp (Cons k Nil))\n            putLine (I.toDecimal (g 3))\n            h 1 + h 2\n    putLine (I.toDecimal sum)\n    close f" "" "10\n19\nclose 7\n"
+
+        , testCase "by a functor for linear lists, at files" $
+            prints "linear File = File Int\n\nopen1 : Int ->IO File\nopen1 n =\n    putLine (\"open \" <> I.toDecimal n)\n    File n\n\nclose : File ->IO Int\nclose f = open f of\n    File n ->\n        putLine (\"close \" <> I.toDecimal n)\n        n\n\nclass Any f => LFunctor f\n    lmap : (Any a, Any b) => (a ->e b, f a) ->e f b\n\ninstance LFunctor (linear List)\n    lmap f xs = open xs of\n        Nil -> Nil\n        Cons x xt -> Cons (f x) (lmap f xt)\n\nlboth : (Any f, Any a, Any b, Any c, LFunctor f) => (a ->e b, b ->e c, f a) ->e f c\nlboth f g xs = lmap g (lmap f xs)\n\nsum : linear List Int -> Int\nsum xs = open xs of\n    Nil -> 0\n    Cons x xt -> x + sum xt\n\nnums : Int -> linear List Int\nnums n = if n == 0 then Nil else Cons n (nums (n - 1))\n\nmain () =\n    putLine (I.toDecimal (sum (lboth open1 close (nums 2))))" "" "open 2\nopen 1\nclose 2\nclose 1\n3\n"
+
+        , testCase "by opening pairs, and dropping them" $
+            prints "\nswap : (Any a, Any b) => (a, b) -> linear (b, a)\nswap x y = (y, x)\n\ndivide : (Int, Int) -> (Int, Int)\ndivide a b = (a / b, a - a / b * b)\n\none : ((Int, Int)) -> Int\none p = case p of\n    (a, b) -> a * 10 + b\n\nlook : view (Int, Int) -> Int\nlook p = view p of\n    (a, b) -> a + b\n\nsplit : (linear List a, linear List a, linear List a) -> linear (linear List a, linear List a)\nsplit xs a b = open xs of\n    Nil -> (a, b)\n    Cons x rest -> split rest (Cons x b) a\n\nyes : Bool -> Bytes\nyes b = if b then \"yes\" else \"no\"\n\nmain () =\n    let p = divide 17 5\n    putLine (I.toDecimal (one p + look p))\n    open swap (Cons 1 Nil) (Cons 2 (Cons 3 Nil)) of\n        (a, b) ->\n            putLine (I.toDecimal (L.length a * 10 + L.length b))\n            putLine (yes (a == a && not (a == b) && a < b))\n            open split a Nil b of\n                (c, d) ->\n                    putLine (I.toDecimal (L.length c * 10 + L.length d))\n                    drop c\n                    drop d\n    putLine (yes ((1, \"a\") < (1, \"b\") && (1, 2) == (1, 2) && not ((2, 1) <= (1, 2))))\n    let zs = L.foldr (\\x ys. Cons (x, x + 1) ys) Nil (Cons 1 (Cons 2 Nil))\n    putLine (I.toDecimal (L.foldl (\\n q. n + look q) 0 zs))\n    case (1, 2, (3, \"x\")) of\n        (a, b, (c, d)) -> putLine (I.toDecimal (a + b + c) <> d)\n    let q = (Cons 1 Nil, \"s\")\n    drop (swap 1 (Cons 1 Nil))\n    putLine (I.toDecimal (A.linearHeld ()))\n" "" "37\n21\nno\n12\nyes\n8\n6x\n0\n"
+
+        , testCase "by copies, of either kind, that the compiler writes" $
+            prints "\nTree a = Leaf | Node (Tree a) a (Tree a)\nRose a = Rose a (List (Rose a))\nEven a = Stop | Even a (Odd a)\nOdd a = Odd a (Even a)\nTag a = Tag Int\nWrap f = Wrap (f Int)\nFun = Fun (Int -> Int)\nHas = Has Fun Int\nHeld = Held (linear List Int) Int\nlinear File = File Int\nlinear Files = Files File File\n\nsum : view Tree Int -> Int\nsum t = view t of\n    Leaf -> 0\n    Node l x r -> sum l + x + sum r\n\ntree : Int -> Tree Int\ntree n = if n == 0 then Leaf else Node (tree (n - 1)) n (tree (n - 1))\n\noutside : Int -> Tree Int\noutside n =\n    @tmp\n    copy (tree @tmp n)\n\nroses : view Rose Int -> Int\nroses r = view r of\n    Rose x rs -> L.foldl (\\n s. n + roses s) x rs\n\nnested : () -> Rose Int\nnested () =\n    @tmp\n    copy (Rose @tmp 1 (Cons @tmp (Rose @tmp 2 Nil) (Cons @tmp (Rose @tmp 3 Nil) Nil)))\n\nevens : () -> Even Bytes\nevens () =\n    @tmp\n    copy (Even @tmp (\"a\" <> \"b\") (Odd @tmp \"c\" Stop))\n\nshow : view Even Bytes -> Bytes\nshow e = view e of\n    Stop -> \".\"\n    Even a o -> view o of\n        Odd b f -> a <> b <> show f\n\ntag : Tag (Int -> Int) -> Tag (Int -> Int)\ntag t = copy t\n\nmain () =\n    putLine (I.toDecimal (sum (outside 10)))\n    putLine (I.toDecimal (roses (nested ())))\n    putLine (show (evens ()))\n    let xs = Cons (Cons 1 Nil) (Cons (Cons 2 (Cons 3 Nil)) Nil)\n    putLine (I.toDecimal (count xs))\n    putLine (I.toDecimal (A.linearHeld ()))\n\ncount : linear List (linear List Int) -> Int\ncount xs =\n    let ys = copy xs\n    drop xs\n    let n = total 0 ys\n    drop ys\n    n\n\ntotal : (Int, view linear List (linear List Int)) -> Int\ntotal n xs = view xs of\n    Nil -> n\n    Cons x xt -> total (n * 10 + L.length x) xt\n" "" "2036\n6\nabc.\n12\n0\n"
 
         , testCase "but only 62 fields fit" $
             load Release mempty ("Big = Big" <> C8.replicate 1 ' ' <> C8.unwords (replicate 63 "Int") <> "\nbig : () -> linear Big\nbig () = Big " <> C8.unwords (replicate 63 "1") <> "\nmain () =\n    let b = big ()\n    open b of\n        Big " <> C8.unwords [ C8.pack ('x' : show n) | n <- [1 .. 63 :: Int] ] <> " -> putLine (I.toDecimal x1)")

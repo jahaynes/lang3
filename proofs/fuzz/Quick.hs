@@ -6,12 +6,8 @@ import Core.Position
 import Loader
 import Parse.LexAndParse (runModuleWithHeader)
 import Rename (renameModule)
-import Transform.Arenas
 import TypeSystem.CheckProgram
-import TypeSystem.InferModule (inferModuleWith)
 import TypeSystem.Interface
-import TypeSystem.Marks
-import TypeSystem.Reach
 import TypeSystem.Signatures
 import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
@@ -29,19 +25,9 @@ prepare src = loadSource [] src >>= \case
     go acc (m : ms) = do { (i, s, c) <- one acc m; go (acc <> [(lmName m, (m, i, s, c))]) ms }
 
 one :: [(ModuleName, (LoadedModule, Interface, Signatures, CheckedModule))] -> LoadedModule -> Either ByteString (Interface, Signatures, CheckedModule)
-one lib (LoadedModule name imports exports md) = do
-    let named = [ x | n <- imports, Just x <- [lookup n lib] ]
-        deps = [ i | (_, i, _, _) <- named ]
-        known = foldMap (\(_, _, s, _) -> s) named
-        named' :: Either (Located ByteString) a -> Either ByteString a
-        named' = first renderLocated
-    named' (checkMarks md)
-    inferred <- named' (inferModuleWith (imported deps) md)
-    let sigs = signaturesOf known md inferred <> known
-    reached <- named' (checkReach sigs md inferred)
-    let typed = withoutArenas reached inferred
-    iface <- interfaceOf name exports deps typed
-    pure (iface, sigs, CheckedModule name imports deps iface typed)
+one lib m = do
+    ((iface, sigs), c) <- checkModule [ (i, s) | n <- lmImports m, Just (_, i, s, _) <- [lookup n lib] ] m
+    pure (iface, sigs, c)
 
 quick :: Lib -> ByteString -> Either ByteString [CheckedModule]
 quick (Lib lib) src = do

@@ -1,7 +1,6 @@
 import Algorithms.Sort.Merge qualified as M (sort)
 import Collections.List (List(..)) qualified as L
 import Collections.Map (Map) qualified as M
-import Collections.Stream qualified as S
 import Core.Bytes qualified as B
 import Core.Int qualified as I
 
@@ -38,8 +37,16 @@ countWords m s k =
                 else M.insert (copy w) 1 m
         countWords next s (end + 1)
 
+-- Each line is freed before the next is read.
+countLines : Map Bytes Int ->IO Map Bytes Int
+countLines m =
+    @line
+    case getLine @line () of
+        Nothing -> m
+        Just l -> countLines (countWords m l 0)
+
 main () =
-    let counts = S.lines |> S.fold (\m l. countWords m l 0) empty
+    let counts = countLines empty
     @out
     let sorted = M.sort @out (M.foldr @out (\w n cs. Cons (Count n w) cs) Nil counts)
     iter (\c. case c of

@@ -13,7 +13,9 @@ module Core.Module ( ClassDefn (..)
                    , boolConstructor
                    , builtin
                    , declaredInstance
+                   , dropFunction
                    , entryPoint
+                   , withKinds
                    , fromPrelude
                    , startPoint
                    , inImportOrder
@@ -28,6 +30,7 @@ module Core.Module ( ClassDefn (..)
                    , qualify
                    , qualifyFunction
                    , renderModuleName
+                   , tupleConstructor
                    , unitConstructor
                    , unqualifyOwn
                    , wholeModule
@@ -36,7 +39,7 @@ module Core.Module ( ClassDefn (..)
 
 import Core.Position    (Declared (..), Positions)
 import Transform.Names  (instanceFunName, isSymbolChar, startPoint)
-import TypeSystem.Types (DCon (..), DataDefn (..), Pred, Type, splitTyCon, withoutMarks)
+import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), linear, splitTyCon, withItself, withoutMarks)
 
 import           Control.Monad           (foldM)
 import           Data.Bifunctor          (first)
@@ -46,6 +49,8 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.Char               (isAlphaNum)
 import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
+import           Data.Set                (Set)
+import qualified Data.Set as S
 import           Data.String             (IsString)
 import           Data.String.Interpolate (i)
 
@@ -63,19 +68,21 @@ data Module a s =
              -- ^ functions that are instructions, until they're renamed
            , getPositions :: !(Positions s)
              -- ^ where they're all declared
+           , getLinears :: !(Set s)
+             -- ^ the data types that are declared linear, so they always are
            } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Module a s) where
-    Module dds fos tss fds cls ins ctx prs pos <> Module dds' fos' tss' fds' cls' ins' ctx' prs' pos' =
-        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs') (pos' <> pos)
+    Module dds fos tss fds cls ins ctx prs pos ls <> Module dds' fos' tss' fds' cls' ins' ctx' prs' pos' ls' =
+        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs') (pos' <> pos) (ls <> ls')
 
 instance Ord s => Monoid (Module a s) where
-    mempty = Module [] [] [] [] [] [] mempty [] mempty
+    mempty = Module [] [] [] [] [] [] mempty [] mempty mempty
 
 -- | A class: its superclasses, its name, its type variable, and its
--- methods' types.
+-- methods' types, whose contexts can only be Any and Drop.
 data ClassDefn s =
-    ClassDefn ![Pred s] !s !s ![(s, Type s)]
+    ClassDefn ![Pred s] !s !s ![TypeSig s]
         deriving (Eq, Show)
 
 -- | An instance: its context, class and head. Its methods are top-level
@@ -85,10 +92,10 @@ data InstanceDefn s =
         deriving (Eq, Show)
 
 -- | The type constructor an instance is for, if that's what it's for.
-instanceHead :: IsString s => Type s -> s
+instanceHead :: (IsString s, Eq s, Show s) => Type s -> s
 instanceHead = maybe "?" fst . splitTyCon
 
-declaredInstance :: IsString s => InstanceDefn s -> Declared s
+declaredInstance :: (IsString s, Eq s, Show s) => InstanceDefn s -> Declared s
 declaredInstance (InstanceDefn _ c t _) = Instance c (instanceHead t)
 
 mapBodies :: (a -> b) -> Module a s -> Module b s
@@ -100,10 +107,90 @@ withoutMarksIn md =
     md { getDataDefns = [ DataDefn t vs [ DCon c (map withoutMarks fs) | DCon c fs <- dcs ] | DataDefn t vs dcs <- getDataDefns md ]
        , getForeigns  = map signature (getForeigns md)
        , getTypeSigs  = map signature (getTypeSigs md)
-       , getClasses   = [ ClassDefn ctx c v [ (m, withoutMarks t) | (m, t) <- ms ] | ClassDefn ctx c v ms <- getClasses md ]
+       , getClasses   = [ ClassDefn ctx c v (map signature ms) | ClassDefn ctx c v ms <- getClasses md ]
        , getInstances = [ InstanceDefn ctx c (withoutMarks t) ms | InstanceDefn ctx c t ms <- getInstances md ] }
     where
     signature (TypeSig n ctx t) = TypeSig n ctx (withoutMarks t)
+
+-- | Say linear wherever a type that's declared linear is used. Its fields that have it in
+-- them are linear too, as they would be if it were only linear where it's used.
+markLinear :: (IsString s, Ord s, Show s) => Set s -> Module a s -> Module a s
+markLinear declared md
+    | S.null declared = md
+    | otherwise =
+        md { getDataDefns = [ DataDefn t vs [ DCon c (map (go . itself t) fs) | DCon c fs <- dcs ] | DataDefn t vs dcs <- getDataDefns md ]
+           , getForeigns  = map signature (getForeigns md)
+           , getTypeSigs  = map signature (getTypeSigs md)
+           , getClasses   = [ ClassDefn (map predicate ctx) c v (map signature ms) | ClassDefn ctx c v ms <- getClasses md ]
+           , getInstances = map inst (getInstances md)
+           , getPositions = M.mapKeys (\d -> M.findWithDefault d d moved) (getPositions md) }
+    where
+    itself t = if t `S.member` declared then withItself linear t else id
+
+    signature (TypeSig n ctx t) = TypeSig n (map predicate ctx) (go t)
+
+    predicate (Pred c t) = Pred c (go t)
+
+    inst (InstanceDefn ctx c t ms) = InstanceDefn (map predicate ctx) c (go t) ms
+
+    moved = M.fromList [ (declaredInstance d, declaredInstance (inst d)) | d <- getInstances md ]
+
+    go = \case
+        TyCon c | c `S.member` declared -> TyKind linear c
+        TyArr ps e r                    -> TyArr (map go ps) e (go r)
+        TyApp f x                       -> TyApp (go f) (go x)
+        TyNoSlot t                      -> TyNoSlot (go t)
+        TyView t                      -> TyView (go t)
+        t                               -> t
+
+-- | With what says which kind of data each type is, given the data types that it uses,
+-- and those that are declared linear.
+withKinds :: Map ByteString (DataDefn ByteString) -> Set ByteString -> Module a ByteString -> Module a ByteString
+withKinds datas linears md = eitherKind (\k -> "kind$" <> C8.pack (show k)) (own <> datas) declared (markLinear declared md)
+    where
+    declared = getLinears md <> linears
+    own      = M.fromList [ (t, d) | d@(DataDefn t _ _) <- getDataDefns md ]
+
+-- | In a signature, view List a is a view of a List a or of a linear List a. So its kind
+-- is a type variable, that's as fixed as any other in the signature. It's so for any data
+-- type with something in it, but one that has itself inside another type, like a tree with
+-- a list of children. Those are only of the ordinary one, as are a method's.
+eitherKind :: (IsString s, Ord s) => (Int -> s) -> Map s (DataDefn s) -> Set s -> Module a s -> Module a s
+eitherKind kindVar datas linears md = md { getTypeSigs = [ TypeSig f ctx (signature t) | TypeSig f ctx t <- getTypeSigs md ] }
+    where
+    signature = \case
+        TyArr ps e r -> TyArr (zipWith (parameter . kindVar) [0 ..] ps) e r
+        t            -> t
+
+    parameter k = \case
+        TyView t -> TyView (go k t)
+        t                        -> t
+
+    go k = \case
+        TyApp f x                -> TyApp (go k f) x
+        TyCon c | c `S.member` able -> TyKind (TyVar k) c
+        t                        -> t
+
+    able = M.keysSet (M.filter either' datas) S.\\ linears
+
+    either' (DataDefn t _ dcs) = let fs = concat [ xs | DCon _ xs <- dcs ] in not (null fs) && not (any (within t) fs)
+
+    -- Whether it has the type in it, other than as itself.
+    within t = \case
+        TyApp f x    -> within t f || mentions t x
+        TyArr ps _ r -> any (mentions t) (r : ps)
+        TyNoSlot x   -> within t x
+        TyView x   -> within t x
+        _            -> False
+
+    mentions t = \case
+        TyCon c      -> c == t
+        TyKind _ c   -> c == t
+        TyApp f x    -> mentions t f || mentions t x
+        TyArr ps _ r -> any (mentions t) (r : ps)
+        TyNoSlot x   -> mentions t x
+        TyView x   -> mentions t x
+        _            -> False
 
 data Header s =
     Header { headerImports :: ![Import s]
@@ -172,10 +259,18 @@ entryPoint = "Main.main"
 unitConstructor :: IsString s => s
 unitConstructor = "()"
 
+-- | (,) for a pair, and so on. It's a data type's name as well as its constructor's.
+tupleConstructor :: Int -> ByteString
+tupleConstructor parts = "(" <> C8.replicate (parts - 1) ',' <> ")"
+
 -- | What syntax for arenas is made of, in Core.Allocator.
 arenaNew, arenaAt :: IsString s => s
 arenaNew = "arenaNew"
 arenaAt  = "arenaAt"
+
+-- | drop x, which 'Transform.Monomorphise.Specialise' writes for each type.
+dropFunction :: IsString s => s
+dropFunction = "Core.Drop.drop"
 
 boolConstructor :: IsString s => Bool -> s
 boolConstructor b = if b then "True" else "False"

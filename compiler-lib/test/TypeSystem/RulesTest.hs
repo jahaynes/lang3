@@ -56,7 +56,7 @@ before = [__i|
         Box a = Box a
 
         look : view Node -> Int
-        look n = case n of
+        look n = view n of
             End -> 0
             Node k _ -> k
     |]
@@ -81,7 +81,7 @@ examples =
                   copy (L.reverse @tmp (Cons n Nil))
           |]
         , [__i|
-              -- works: the cells are new, and the elements were there before
+              -- refused: can keep what it's given there
               f : List Bytes -> List Bytes
               f xs =
                   @tmp
@@ -149,17 +149,6 @@ examples =
           |]
         , [__i|
               -- refused: may still need what's in @tmp
-              Make a = Make (sealed (Int -> a))
-              run : Make a -> a
-              run m = case m of
-                  Make g -> g 1
-              f : Make (List Int) -> List Int
-              f m =
-                  @tmp
-                  run @tmp m
-          |]
-        , [__i|
-              -- refused: may still need what's in @tmp
               Make a = Make (Int -> a)
               run : (Int -> Make a) -> a
               run h = case h 1 of
@@ -181,110 +170,85 @@ examples =
           |]
         ])
 
-    , ("V1. view a: the result has nothing of it",
+    , ("A4. A call to a top-level function keeps what may be in its result, which is seen from its body",
         [ [__i|
-              -- refused: can only view x
+              -- works
+              touch : (List Int, List Int) -> List Int
+              touch xs ys = if L.length xs == 0 then ys else Cons 1 ys
+              f : List Int -> List Int
+              f ys =
+                  @tmp
+                  touch (L.reverse @tmp ys) ys
+          |]
+        , [__i|
+              -- refused: can keep what it's given there
+              touch : (List Int, List Int) -> List Int
+              touch xs ys = if L.length xs == 0 then ys else xs
+              f : List Int -> List Int
+              f ys =
+                  @tmp
+                  touch (L.reverse @tmp ys) ys
+          |]
+        ])
+
+    , ("A5. Anything else is taken to keep all that it's given",
+        [ [__i|
+              -- refused: isn't a top-level function
+              f : (List Int, (List Int, List Int) -> List Int) -> List Int
+              f ys g =
+                  @tmp
+                  g (L.reverse @tmp ys) ys
+          |]
+        ])
+
+    , ("V1. What's viewed can be kept if it's ordinary, and not if it might not be",
+        [ [__i|
+              -- works
               f : view a -> Box a
               f x = Box x
           |]
-        ])
-
-    , ("V2. view List a: the result has none of its cells, but can have its elements",
-        [ [__i|
-              -- works
-              first : view List a -> Maybe a
-              first xs = case xs of
-                  Nil -> Nothing
-                  Cons x _ -> Just x
+        , [__i|
+              -- refused: only viewed here
+              f : Any a => view a -> linear Box a
+              f x = Box x
           |]
         , [__i|
-              -- refused: can only view xs
+              -- refused: could be ordinary or linear
               rest : view List a -> List a
-              rest xs = case xs of
+              rest xs = view xs of
                   Nil -> Nil
                   Cons _ xt -> xt
           |]
+        , [__i|
+              -- works
+              first : view List a -> Maybe a
+              first xs = view xs of
+                  Nil -> Nothing
+                  Cons x _ -> Just x
+          |]
         ])
 
-    , ("V3. A function that's relied on to view has to",
+    , ("C1. The compiler writes every Copy",
         [ [__i|
               -- works
-              total : view List Int -> Int
-              total xs = L.length xs
-              app : (view List Int -> a) -> a
-              app g =
+              Name = Name Bytes (Maybe Int)
+              Tagged a = Tagged a (List Name)
+              f : Bytes -> Tagged Bytes
+              f s =
                   @tmp
-                  g (L.reverse @tmp (Cons 1 Nil))
-              f : () -> Int
-              f () = app total
+                  copy (Tagged @tmp s (L.reverse @tmp Nil))
           |]
         , [__i|
-              -- refused: this function can only view
-              keep : List Int -> List Int
-              keep xs = xs
-              app : (view List Int -> a) -> a
-              app g =
-                  @tmp
-                  g (L.reverse @tmp (Cons 1 Nil))
-              f : () -> List Int
-              f () = app keep
-          |]
-        , [__i|
-              -- refused: this function can only view
-              keep : List Int -> List Int
-              keep xs = xs
-              app : (view List Int -> a) -> a
-              app g =
-                  @tmp
-                  g (L.reverse @tmp (Cons 1 Nil))
-              f : Bool -> List Int
-              f b =
-                  let h = if b then app else app
-                  h keep
-          |]
-        , [__i|
-              -- refused: this function can only view
-              keep : List Int -> List Int
-              keep xs = xs
-              app : (view List Int -> a) -> a
-              app g =
-                  @tmp
-                  g (L.reverse @tmp (Cons 1 Nil))
-              f : () -> List Int
-              f () = case app of
-                  h -> h keep
-          |]
-        , [__i|
-              -- refused: this function can only view
-              Looker = Looker (view List Int -> List Int)
-              keep : List Int -> List Int
-              keep xs = xs
-              f : () -> Looker
-              f () = Looker keep
-          |]
-        ])
-
-    , ("V4. A class's view binds its instances",
-        [ [__i|
-              -- refused: can only view
+              -- refused: the compiler writes every Copy
               Name = Name Bytes
               instance Copy Name
-                  copy n = n
-          |]
-        ])
-
-    , ("S1. What a sealed function gives can't come from what it captured",
-        [ [__i|
-              -- works
-              Gen a = Gen (sealed (Int -> a))
-              g : Int -> Gen Int
-              g k = Gen (\\n. n + k)
+                  copy n = Name (case n of Name b -> copy b)
           |]
         , [__i|
-              -- refused: has to be sealed
-              Gen a = Gen (sealed (Int -> a))
-              g : List Int -> Gen (List Int)
-              g xs = Gen (\\n. xs)
+              -- refused: Copy
+              Later = Later (Int -> Int)
+              f : Later -> Later
+              f l = copy l
           |]
         ])
 
@@ -299,7 +263,7 @@ examples =
               Ref a = Ref (view a)
           |]
         , [__i|
-              -- refused: inside one it only goes on a type variable
+              -- refused: view goes in front of a parameter, and not inside one
               f : List (view List a) -> Int
               f xs = 3
           |]
@@ -311,39 +275,11 @@ examples =
         , [__i|
               -- works
               Looker = Looker (view Node -> Int)
-              f : (List Looker, view Node) -> Int
+              f : (List Looker, Node) -> Int
               f ls n = case ls of
                   Nil -> 0
                   Cons l lt -> case l of
                       Looker g -> g n + f lt n
-          |]
-        ])
-
-    , ("M2. sealed is only for functions, and not inside another type",
-        [ [__i|
-              -- refused: sealed only goes on a function
-              f : sealed Int -> Int
-              f n = n
-          |]
-        , [__i|
-              -- refused: sealed can't go inside another type
-              f : List (sealed (Int -> List Int)) -> List Int
-              f gs = case gs of
-                  Cons g _ -> g 1
-                  Nil -> Nil
-          |]
-        ])
-
-    , ("M3. Two together need brackets",
-        [ [__i|
-              -- works
-              f : view (sealed (Int -> Int)) -> Int
-              f g = g 1
-          |]
-        , [__i|
-              -- refused: sealed needs brackets here
-              f : view sealed (Int -> Int) -> Int
-              f g = 3
           |]
         ])
     ]

@@ -32,15 +32,15 @@ instance Pretty s => Pretty (Term t s) where
     pretty = render . buildTerm pretty
 
 
-instance Pretty s => Pretty (Type s) where
+instance (Pretty s, Show s) => Pretty (Type s) where
     pretty = render . buildType pretty
 
-instance Pretty s => Pretty (MType s) where
+instance (Pretty s, Show s) => Pretty (MType s) where
     pretty = render . buildMType pretty
 
-prettyAnf :: Pretty s => NModule (MType s) s -> ByteString
+prettyAnf :: (Pretty s, Show s) => NModule (MType s) s -> ByteString
 prettyAnf = render . buildNModule pretty (buildMType pretty)
-prettyModule :: (Pretty s, Eq s) => Module (Expr t s) s -> ByteString
+prettyModule :: (Pretty s, Eq s, Show s) => Module (Expr t s) s -> ByteString
 prettyModule = render . buildModule pretty
 
 render :: Builder -> ByteString

@@ -2,6 +2,44 @@
 
 As of 2026-12-30, on `any-linear`. What's wrong is in `memory-problems.md`.
 
+## 0. Start here
+
+Written on 2026-12-30, to carry on from another computer. lang3 is on `any-linear` and lang3-stdlib on `strip-linear`.
+Each needs the other as it was on that day: the compiler and the stdlib changed together.
+
+**The aim:** bring lang3, then lang3-stdlib, in line with the design doc, "lang3 feature matrix"
+(https://claude.ai/artifact/LyHspVKNKGcd5owePL4z3w), as far as `proofs/core/` proves it sound. The doc comes first, then
+the compiler, then the stdlib. Breaking changes are fine. John makes the commits and branches.
+
+**Check that it works there:**
+
+    export LANG3_STDLIB=/path/to/lang3-stdlib
+    stack test                          # 934 in compiler-lib, 153 in interpreters, 193 in codegen
+    proofs/check.sh                     # Lean
+    proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
+    L3C=/path/to/l3c proofs/fuzz/native.sh 1 20
+    proofs/fuzz/planted.sh              # each has some faults, but for Contain
+
+Linear's seeds up to about 30,000 have been used in places, so start higher to find something new. To make a program
+with a fault smaller, build `Shrink.hs` as `run.sh` builds the others, and give it the file.
+
+**To do, in this order:**
+
+1. **Decide whether the dataflow pass goes** (`codegen/src/Optimisation/Dataflow.hs`, 555 lines). It was suggested,
+   and John hasn't answered. No bug was found in it, but it made no difference to four small benchmarks: a merge sort,
+   maps, streams and a counting loop. Removing it takes its tests and `--dataflow` with it.
+2. **Decide about inlining** (`Inline.hs`, and `WithoutClosures.hs` and `IdleArenas.hs`, which go with it). John says to
+   assume that the passes are flawed, as they're older than linear types, and that they can be written again from
+   scratch, but to check each removal with him. It makes streams about 5 times faster (48 ms to 9), and nothing else
+   there. The suggestion was to keep it for now.
+3. **Accept or reject the four suggestions in the design doc**: that the compiler now has this, `let view` in the
+   Lambdas rule and the features table, and the `report` example.
+4. **Settle with John what the doc still leaves open or has differently**: it says the syntax of
+   `linear File = File Int` isn't settled, and it has a `Dup` class, where the compiler has `Copy`.
+5. **Have `Fuzz.hs` make native programs too**, as `Linear.hs` does with `native`. Arenas are only fuzzed in the
+   interpreter, which stops before the dataflow pass.
+6. Then what's below: section 1 for the proofs, and 2 and 3 for the compiler and the stdlib.
+
 ## 1. Add to the core language what it leaves out
 
 `proofs/core/` proves a design with effects, arenas, linear types and classes together. Its README has the
@@ -15,27 +53,23 @@ rules, and all that's left out. Most important first:
 
 The checker, the language and the standard library, in this order. Breaking changes are fine.
 
-1. **Linear types: a first part is done.** `linear T`, `open` and `view` work from the parser to native code, and
-   `TypeSystem/Linear.hs` checks them by the rules of `proofs/core/Check.lean`. It's written to follow them, and
-   isn't itself proved. What it refuses for now, that the proof allows: functions that hold something linear, even a
-   view, type variables for something linear (`Any a`), `Drop`, instances for linear types, and one `view List a` for
-   both kinds. A linear thing can have at most 62 fields. There's no `linear (a, b)`, as there are no pairs.
-2. **Move the standard library's temporary lists to linear ones.** `traverse`, `foldr`, `filter`, `append` and the
-   merge sort build theirs in an arena, then give back a list with the same elements. The proved rule for arenas
-   refuses that, so this has to come before the next step.
-3. **Replace `Reach` and `Marks` with the proved rule for leaving an arena.** Until then, arenas have the older
-   rules, which are fuzzed but no longer have a proof. `RulesTest` has examples of them.
-
-Besides the core's own rules, it takes:
-
-- **Pairs**: `(a, b)`, and `linear (a, b)`. Brackets straight before an arrow are still its parameters.
-- **What each function keeps**, recorded for each module, as calls from other modules are checked against it. An error
-  that comes from it has to name the function that's called as well as the call.
+1. **Linear types: done.** `linear` at a use or on a declaration, `open`, `view` and `case`, `Any`,
+   `Drop`, `drop`, instances for linear types, contexts on a class's methods, `view (a -> b)` that captures views, one
+   `view List a` for both kinds, pairs of up to five, and copies that the compiler writes (`TypeSystem/Copies.hs`) all
+   work from the parser to native code. `TypeSystem/Linear.hs` checks them by the rules of `proofs/core/Check.lean`.
+   It's written to follow them, and isn't itself proved. A linear thing can have at most 62 fields.
+   A lambda can say which parameters it views, `\(view x). size x`, and so can `let f (view x) = ...`. With
+   `let view f = \n. size x + n` it can have views in it. What it views is the proof's `lend`: it can't be used up until
+   the end of the block that f is in, so using it up afterwards takes a block of its own for f.
+2. **The standard library's temporary lists are linear now**, in `Collections.List` and the merge sort. Maps, sets
+   and streams don't use anything linear yet, and there's no `LFunctor` there: only a test has one.
+3. **Arenas: done.** `TypeSystem/Reach.hs` has the proved rule for leaving one, in place of the old rules and of
+   `sealed`, which is gone. What each function keeps is recorded for each module, and an error names the function that's
+   called. It isn't itself proved either. `proofs/fuzz/Fuzz.hs` tests it, and finds each of nine faults put in it on
+   purpose. `Linear.hs` there does the same for linear types, and finds twelve of
+   thirteen. It misses one where another check refuses the same programs: that what's ordinary holds nothing linear.
 
 ## 3. Smaller things
 
-- **Run the tests on x86-64.** They pass on arm64 macOS as of 2026-12-30, but how x86-64 allocates and frees what's
-  linear has only been assembled, and never run.
-- **The 16 bytes that a stream keeps for each element.** `map`'s arenas are taken out after inlining, which
-  is too late for it to remove the `More`. Simplifying again after `IdleArenas` could.
+- **A stream keeps all its elements until it's done**, which the old rules avoided. See `memory-problems.md`.
 - **Wasm never frees anything**, linear things included. Put off on purpose. See `memory-problems.md`.

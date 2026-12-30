@@ -9,6 +9,7 @@ module Pretty.Expression ( buildExpr
 
 import Core.Expression (Expr (..), Op (..), Pattern (..), Term (..))
 
+import TypeSystem.Types (isTupleName)
 import Transform.Names (isSymbolic)
 
 import           Control.Monad.Trans.State.Strict (State, evalState, get, modify', put)
@@ -33,7 +34,7 @@ buildExprAt col toBS e = evalState (go e) col
 
         App _ f xs ->
             cat $ parensIf (needsParensFun f) (go f)
-                : map (\x -> cat [str " ", parensIf (needsParensArg x) (go x)]) xs
+                : map arg xs
 
         Lam _ xs body ->
             cat [str "\\", names xs, str " -> ", go body]
@@ -52,6 +53,9 @@ buildExprAt col toBS e = evalState (go e) col
             cat [ str "let ", sepBy (newline (c + 4)) (map binding bs)
                 , newline c, str "in", newline c, go body ]
 
+        DataCon _ c xs | isTupleName (length xs) (C8.unpack (toBS c)) ->
+            cat [str "(", sepBy (str ", ") (map go xs), str ")"]
+
         DataCon _ c xs ->
             cat $ str (toBS c) : map arg xs
 
@@ -65,7 +69,11 @@ buildExprAt col toBS e = evalState (go e) col
 
     operand x = parensIf (needsParensOperand x) (go x)
 
-    arg x = cat [str " ", parensIf (needsParensArg x) (go x)]
+    arg x = cat [str " ", parensIf (needsParensArg x && not (tuple x)) (go x)]
+
+    tuple = \case
+        DataCon _ c xs -> isTupleName (length xs) (C8.unpack (toBS c))
+        _              -> False
 
     alt c (p, body) =
         cat [newline c, str (altPattern p), str " -> ", go body]
@@ -110,20 +118,27 @@ patternBS toBS = go
         PLitInt n     -> C8.pack (show n)
         PLitWord n    -> C8.pack (show n <> "w")
         PVar v        -> toBS v
-        PDataCon c ps -> C8.unwords (toBS c : map sub ps)
-        POpen c ps    -> C8.unwords (toBS c : map sub ps)
-        PView c ps    -> C8.unwords (toBS c : map sub ps)
+        PDataCon c ps -> con c ps
+        POpen c ps    -> con c ps
+        PView c ps    -> con c ps
+        PViewed       -> "view"
         PWild         -> "_"
+
+    con c ps
+        | tuple c ps = "(" <> C8.intercalate ", " (map go ps) <> ")"
+        | otherwise  = C8.unwords (toBS c : map sub ps)
+
+    tuple c ps = isTupleName (length ps) (C8.unpack (toBS c))
 
     sub p | needsParens p = "(" <> go p <> ")"
           | otherwise     = go p
 
     needsParens = \case
-        PDataCon _ (_:_) -> True
-        POpen _ (_:_)    -> True
-        PView _ (_:_)    -> True
-        PLitInt n        -> n < 0
-        _                -> False
+        PDataCon c ps@(_:_) -> not (tuple c ps)
+        POpen c ps@(_:_)    -> not (tuple c ps)
+        PView c ps@(_:_)    -> not (tuple c ps)
+        PLitInt n           -> n < 0
+        _                   -> False
 
 buildTerm :: (s -> ByteString) -> Term t s -> Builder
 buildTerm toBS = B.byteString . termBS toBS

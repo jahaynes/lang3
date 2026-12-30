@@ -1,6 +1,6 @@
 module Optimisation.InlineTest ( tests ) where
 
-import Core.Expression        (Op (..), Term (..))
+import Core.Expression        (Op (..), Pattern (..), Term (..))
 import Core.Module            (ModuleName (..), startPoint)
 import Link                   (reachable)
 import Loader                 (fromDisk, libraryDir, loadWith)
@@ -53,6 +53,22 @@ tests = testGroup "Inline"
                   fs <- program inlined ("main = " <> e)
                   length (concatMap (\f -> [ () | CBinOp {} <- complex f ]) fs) @?= 1)
             ["9223372036854775807 + 1", "1 / 0", "(-9223372036854775808) / (-1)"]
+
+    -- If the open went first, what makes it would have to go too, in a later round that
+    -- might not come, or nothing would free it.
+    , testCase "what's linear is opened if it's made" $ do
+        fs <- program inlined (C8.unlines
+            [ "linear File = File Int", "close : File -> Int", "close f = open f of", "    File n -> n"
+            , "loop : Int -> Int", "loop n = if n == 0 then 0 else loop (n - 1)"
+            , "f : Int -> Int", "f n =", "    let x = File n", "    let a = loop n", "    let y = x", "    a + close y", "main = f 1" ])
+        let made   = length [ () | f <- fs, CDataCon _ "Main.File" _ <- complex f ]
+            opened = length [ () | f <- fs, CCase _ _ alts <- complex f, (POpen "Main.File" _, _) <- alts ]
+        assertBool "there's one to open" (made > 0)
+        opened @?= made
+
+    , testCase "what's opened where it's made isn't made" $ do
+        fs <- program inlined "linear File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nmain = close (File 1)"
+        length [ () | f <- fs, CDataCon _ "Main.File" _ <- complex f ] @?= 0
 
     , testCase "a top-level value is still one" $ do
         fs <- program inlined (list <> "xs = map (\\x. x + 1) (Cons 1 Nil)\nmain = sum xs + sum xs")

@@ -5,20 +5,22 @@ module TypeSystem.Classes ( ClassEnv (..)
                           , findMethod
                           , headVars
                           , methodScheme
+                          , methodsOf
                           , reduce
                           , reduceOrMissing
                           , reduceTracing
                           , renderPred
                           , resolveMethod
                           , substitutePred
+                          , withoutMemory
                           , superclassesOf
                           , withSupers
                           ) where
 
-import Core.Module                 (ClassDefn (..), InstanceDefn (..), Module (..))
+import Core.Module                 (ClassDefn (..), InstanceDefn (..), Module (..), TypeSig (..))
 import TypeSystem.Common           (Subst (..), matchInstantiation, substituteType, typeVarsInOrder)
 import TypeSystem.ConstraintSolver (freeInType)
-import TypeSystem.Types            (Effect (..), Polytype (..), Pred (..), Type (..), layoutTypeAt,
+import TypeSystem.Types            (Effect (..), Polytype (..), Pred (..), Type (..), isMemoryClass, layoutTypeAt,
                                     renderName, splitTyCon)
 
 import           Data.Containers.ListUtils (nubOrd)
@@ -30,11 +32,11 @@ import           Data.String               (IsString, fromString)
 import           Data.String.Interpolate   (iii)
 
 -- | A class's superclasses, its type variable, and its methods' types,
--- which mention it.
+-- which mention it, with what each asks of its other variables.
 data ClassInfo s =
     ClassInfo { ciSupers  :: ![s]
               , ciVar     :: !s
-              , ciMethods :: !(Map s (Type s))
+              , ciMethods :: !(Map s ([Pred s], Type s))
               } deriving (Eq, Show)
 
 -- | An instance's head's type variables, its context, and the function
@@ -58,13 +60,17 @@ instance Ord s => Monoid (ClassEnv s) where
     mempty = ClassEnv mempty mempty
 
 -- | A module's own classes and instances, whose heads have been checked.
-classEnvOf :: Ord s => Module a s -> ClassEnv s
+classEnvOf :: (IsString s, Ord s, Show s) => Module a s -> ClassEnv s
 classEnvOf md =
-    ClassEnv (M.fromList [ (c, ClassInfo [ s | Pred s _ <- ctx ] v (M.fromList ms))
+    ClassEnv (M.fromList [ (c, ClassInfo [ s | Pred s _ <- withoutMemory ctx ] v (methodsOf ms))
                          | ClassDefn ctx c v ms <- getClasses md ])
-             (M.fromList [ ((c, k), InstanceInfo (headVars args) ctx (M.fromList ms))
+             (M.fromList [ ((c, k), InstanceInfo (headVars args) (withoutMemory ctx) (M.fromList ms))
                          | InstanceDefn ctx c t ms <- getInstances md
                          , Just (k, args) <- [splitTyCon t] ])
+
+-- | Without Any and Drop, which have no instances: see 'isMemoryClass'.
+withoutMemory :: (IsString s, Eq s) => [Pred s] -> [Pred s]
+withoutMemory ps = [ p | p@(Pred c _) <- ps, not (isMemoryClass c) ]
 
 -- | The variables an instance's head applies its type to, in order, so that
 -- they line up with a use's arguments.
@@ -74,13 +80,16 @@ headVars = concatMap $ \case
     TyEff e -> S.toList (effectVars e)
     _       -> []
 
-methodScheme :: Ord s => s -> ClassInfo s -> Type s -> Polytype s
-methodScheme c ci t = Forall (typeVarsInOrder t) [Pred c (TyVar (ciVar ci))] t
+methodsOf :: Ord s => [TypeSig s] -> Map s ([Pred s], Type s)
+methodsOf ms = M.fromList [ (m, (ctx, t)) | TypeSig m ctx t <- ms ]
+
+methodScheme :: Ord s => s -> ClassInfo s -> ([Pred s], Type s) -> Polytype s
+methodScheme c ci (ctx, t) = Forall (typeVarsInOrder t) (Pred c (TyVar (ciVar ci)) : ctx) t
 
 -- | A method's class, that class, and the method's type.
 findMethod :: Ord s => ClassEnv s -> s -> Maybe (s, ClassInfo s, Type s)
 findMethod ce m =
-    listToMaybe [ (c, ci, t) | (c, ci) <- M.toList (ceClasses ce), Just t <- [M.lookup m (ciMethods ci)] ]
+    listToMaybe [ (c, ci, t) | (c, ci) <- M.toList (ceClasses ce), Just (_, t) <- [M.lookup m (ciMethods ci)] ]
 
 -- | The function a method use resolves to, at a type whose class argument
 -- has a constructor head. Nothing if the name isn't a method.
@@ -118,7 +127,7 @@ reduce :: (IsString s, Ord s, Show s) => ClassEnv s -> Pred s -> Either s [Pred 
 reduce ce = fmap fst . reduceWith ce id
 
 -- | Reduce, or give the predicate there's no instance for.
-reduceOrMissing :: Ord s => ClassEnv s -> Pred s -> Either (Pred s) [Pred s]
+reduceOrMissing :: (IsString s, Ord s, Show s) => ClassEnv s -> Pred s -> Either (Pred s) [Pred s]
 reduceOrMissing ce = fmap fst . reduceFrom ce id
 
 reduceWith :: (IsString s, Ord s, Show s) => ClassEnv s
@@ -128,7 +137,7 @@ reduceWith :: (IsString s, Ord s, Show s) => ClassEnv s
 reduceWith ce expand = either (\p -> Left (fromString [iii|no instance for #{renderPred p}|])) Right
                      . reduceFrom ce expand
 
-reduceFrom :: Ord s => ClassEnv s
+reduceFrom :: (IsString s, Ord s, Show s) => ClassEnv s
                     -> ([Pred s] -> [Pred s])
                     -> Pred s
                     -> Either (Pred s) ([Pred s], [((s, s), [Type s])])

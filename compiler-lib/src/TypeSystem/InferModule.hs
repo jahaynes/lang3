@@ -5,7 +5,7 @@ module TypeSystem.InferModule ( Imported (..)
                               ) where
 
 import Core.Expression             (Expr (..), Term (..), hole, withoutViews)
-import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), declaredInstance, entryPoint, mapBodies, withoutMarksIn)
+import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), declaredInstance, entryPoint, mapBodies, withKinds, withoutMarksIn)
 import Core.Position               (Declared (..), Located (..), Pos, Positions, locate, locateDeclared, renderLocated, renderPos,
                                     unlocated)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
@@ -14,6 +14,7 @@ import Core.Primitive              (inlinePrimitives)
 import Transform.Names             (isSymbolChar)
 import TypeSystem.Classes
 import TypeSystem.Common
+import TypeSystem.Copies           (withCopies)
 import TypeSystem.ConstraintSolver
 import TypeSystem.Effects
 import TypeSystem.InferExpression
@@ -57,7 +58,8 @@ import           Data.String.Interpolate          (iii)
 -- variables are implicitly quantified.
 inferModule :: Module (Expr Pos ByteString) ByteString
             -> Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString)
-inferModule = bimap renderLocated (mapBodies withoutViews) . inferModuleWith mempty
+inferModule md = bimap renderLocated (mapBodies withoutViews) $
+    withCopies mempty mempty mempty md >>= inferModuleWith mempty . withKinds mempty mempty
 
 data Imported s =
     Imported { importedEnv         :: !(Env s)
@@ -92,7 +94,7 @@ inferModuleWith imported written = inlinePrimitives <$> do
 
     foreignEnv <- M.fromList <$> traverse (\ts@(TypeSig f _ _) -> at (Function f) (checkForeign tyKinds ts)) (getForeigns md)
 
-    ctorEnv <- foldM (\env dd@(DataDefn t _ _) -> at (DataType t) (dataDefnToType tyKinds env dd))
+    ctorEnv <- foldM (\env dd@(DataDefn t _ _) -> at (DataType t) (dataDefnToType (getLinears md) tyKinds env dd))
                      (importedEnv imported `M.union` foreignEnv) dataDefns
 
     let knownClasses = S.fromList [ c | ClassDefn _ c _ _ <- getClasses md ]
@@ -107,7 +109,7 @@ inferModuleWith imported written = inlinePrimitives <$> do
 
     forM_ dataDefns $ \(DataDefn t _ dcs) -> forM_ [ (c, f) | DCon c fs <- dcs, f <- fs ] $ \(c, f) ->
         at (DataType t) (checkSlots slots [iii|constructor #{renderName c} of data type #{renderName t}|] f)
-    forM_ (getClasses md) $ \(ClassDefn _ c _ ms) -> forM_ ms $ \(m, t) ->
+    forM_ (getClasses md) $ \(ClassDefn _ c _ ms) -> forM_ ms $ \(TypeSig m _ t) ->
         at (Class c) (checkSlots slots [iii|the type of method #{renderName m}|] t)
 
     checkSuperclassCycles positions classes
@@ -123,7 +125,7 @@ inferModuleWith imported written = inlinePrimitives <$> do
     checkDuplicates positions $ [ (n, Function n) | Fun n _ <- funDefns ]
                              <> [ (n, Function n) | TypeSig n _ _ <- getForeigns md ]
                              <> [ (c, DataType t) | DataDefn t _ cs <- dataDefns, DCon c _ <- cs ]
-                             <> [ (m, Class c) | ClassDefn _ c _ ms <- getClasses md, (m, _) <- ms ]
+                             <> [ (m, Class c) | ClassDefn _ c _ ms <- getClasses md, TypeSig m _ _ <- ms ]
 
     sigs <- checkTypeSigs positions tyKinds clKinds ce (M.keysSet untyped) (getTypeSigs md)
 
@@ -216,19 +218,33 @@ checkEntryPoint typed =
 checkClass :: (IsString s, Ord s, Show s) => Set s -> ClassDefn s -> Either (Located s) (s, ClassInfo s)
 checkClass known (ClassDefn ctx c v ms) = do
     forM_ ctx $ \p@(Pred s t) -> do
-        unless (s `S.member` known) $
+        unless (s `S.member` known || isMemoryClass s) $
             failS [iii|unknown superclass #{renderName s} of class #{renderName c}|]
         unless (t == TyVar v) $ failS [iii|
             the superclasses of class #{renderName c} can only constrain its type
             variable #{renderName v}, not #{renderPred p}
         |]
-    forM_ ms $ \(m, t) -> do
+    forM_ ms $ \(TypeSig m methodCtx t) -> do
         checkEffectVars [iii|the type of method #{renderName m}|] t
         unless (v `S.member` freeInType t) $ failS [iii|
             the type of method #{renderName m}, #{renderType t}, doesn't mention
             class #{renderName c}'s type variable #{renderName v}
         |]
-    pure (c, ClassInfo [ s | Pred s _ <- ctx ] v (M.fromList ms))
+        forM_ methodCtx $ \p@(Pred s ct) -> case ct of
+            TyVar u | not (isMemoryClass s) -> failS [iii|
+                          the type of method #{renderName m} can only say Any or Drop before the =>,
+                          and not #{renderPred p}
+                      |]
+                    | u == v -> failS [iii|
+                          #{renderPred p} goes on class #{renderName c}, and not on its method
+                          #{renderName m}: class #{renderPred p} => #{renderName c} #{renderName v}
+                      |]
+                    | u `S.member` freeInType t -> pure ()
+            _ -> failS [iii|
+                     the type of method #{renderName m} can only constrain type variables
+                     of its type, not #{renderPred p}
+                 |]
+    pure (c, ClassInfo [ s | Pred s _ <- withoutMemory ctx ] v (methodsOf ms))
 
 -- | Imports are acyclic, so a cycle of superclasses can only be among a
 -- module's own classes.
@@ -279,8 +295,6 @@ checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t 
     ci <- maybe (failS [iii|unknown class #{renderName c} in instance #{described}|]) pure
                 (M.lookup c (ceClasses ce))
 
-    when (isLinear t) $ failS [iii|instance #{described}: a linear type can't have an instance yet|]
-
     (k, vs) <- case splitTyCon t of
         Just (k, args) | Just vs <- traverse asVar args, length (nubOrd vs) == length vs -> pure (k, vs)
         _ -> failS [iii|
@@ -289,7 +303,7 @@ checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t 
              |]
 
     forM_ ctx $ \p@(Pred c' ct) -> do
-        unless (c' `M.member` ceClasses ce) $
+        unless (c' `M.member` ceClasses ce || isMemoryClass c') $
             failS [iii|unknown class #{renderName c'} in the context of instance #{described}|]
         case ct of
             TyVar v | v `elem` vs -> pure ()
@@ -300,7 +314,7 @@ checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t 
 
     checkInstanceKinds tyKinds clKinds defn
 
-    unless (c `S.member` ownClasses || k `S.member` ownTypes) $ failS [iii|
+    unless (c `S.member` ownClasses || k `S.member` ownTypes || k `S.member` S.map linearName ownTypes) $ failS [iii|
         orphan instance #{described}: it can only be defined in the module
         defining #{renderName c} or the one defining #{renderName k}
     |]
@@ -320,15 +334,10 @@ checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t 
         m : _ -> failS [iii|instance #{described} doesn't define method #{renderName m}|]
         []    -> pure ()
 
-    pure ce { ceInstances = M.insert (c, k) (InstanceInfo vs ctx (M.fromList ms)) (ceInstances ce) }
+    pure ce { ceInstances = M.insert (c, k) (InstanceInfo vs (withoutMemory ctx) (M.fromList ms)) (ceInstances ce) }
 
     where
     described = renderPred (Pred c t)
-
-    isLinear = \case
-        TyKind _ _ -> True
-        TyApp f _  -> isLinear f
-        _          -> False
 
     asVar = \case
         TyVar v                                              -> Just v
@@ -343,7 +352,7 @@ instanceSigs :: (IsString s, Ord s, Show s) => Slots s -> ClassEnv s -> Instance
 instanceSigs slots ce (InstanceDefn ctx c t ms) = traverse sig ms
     where
     sig (m, f) = do
-        let mt     = ciMethods ci M.! m
+        let (asks, mt) = ciMethods ci M.! m
             others = filter (/= ciVar ci) (typeVarsInOrder mt)
             fresh  = take (length others) [ v | n <- [0 ..], let v = numToVar n, v `notElem` vs ]
             su     = Subst (M.fromList ((ciVar ci, t) : zip others (map TyVar fresh)))
@@ -355,7 +364,7 @@ instanceSigs slots ce (InstanceDefn ctx c t ms) = traverse sig ms
             #{renderType mt}, keeps effects {#{renderEffect (Effect (effectNames none) mempty)}}
             in #{renderName (ciVar ci)}, but #{renderType t} has nowhere to keep one
         |]
-        pure (f, Forall (vs <> fresh) ctx (substituteType pureIn (substituteType su mt)))
+        pure (f, Forall (vs <> fresh) (nubOrd (ctx <> map (substitutePred su) asks)) (substituteType pureIn (substituteType su mt)))
 
     ci = ceClasses ce M.! c
     vs = typeVarsInOrder t
@@ -370,8 +379,8 @@ checkDuplicates positions names =
 duplicates :: Ord s => [s] -> [s]
 duplicates names = [ n | n : _ : _ <- group (sort names) ]
 
-constructorTypes :: (IsString s, Ord s, Show s) => Map s Kind -> DataDefn s -> Either (Located s) (Env s)
-constructorTypes kinds = dataDefnToType kinds mempty
+constructorTypes :: (IsString s, Ord s, Show s) => Set s -> Map s Kind -> DataDefn s -> Either (Located s) (Env s)
+constructorTypes linears kinds = dataDefnToType linears kinds mempty
 
 -- Every constructor of a type is quantified over exactly that type's own
 -- declared parameters, and its result type is the type constructor applied
@@ -382,13 +391,18 @@ constructorTypes kinds = dataDefnToType kinds mempty
 -- Nil has no field to read a type parameter off, and comes out as the
 -- monotype `List` (zero type arguments) -- a different, unifiable-only-with-
 -- itself application of the same type constructor than `List a`.
-dataDefnToType :: (IsString s, Ord s, Show s) => Map s Kind
+dataDefnToType :: (IsString s, Ord s, Show s) => Set s
+                                              -> Map s Kind
                                               -> Env s
                                               -> DataDefn s
                                               -> Either (Located s) (Env s)
-dataDefnToType kinds env (DataDefn typeName params dcons) =
+dataDefnToType linears kinds env (DataDefn typeName params dcons) =
 
     case duplicates params of
+        [] | typeName `S.member` linears, noFields -> failS [iii|
+                 linear #{renderName typeName} has no constructor with a field, so there's nothing to use up:
+                 give it one, like #{renderName typeName} Int
+             |]
         []    -> (`M.union` env) . M.fromList <$> traverse go dcons
         v : _ -> failS [iii|
                      type variable #{renderName v} is declared more than once
@@ -397,10 +411,16 @@ dataDefnToType kinds env (DataDefn typeName params dcons) =
 
     where
     declared = S.fromList params
-    -- It can be of either kind, unless there's never anything in it.
-    whole = if all null [ fields | DCon _ fields <- dcons ] then TyCon typeName else TyKind (TyVar kindVar) typeName
+    noFields = all null [ fields | DCon _ fields <- dcons ]
 
-    inEither = if whole == TyCon typeName then id else withItself (TyVar kindVar) typeName
+    -- It can be of either kind, unless there's never anything in it, or it's declared linear.
+    whole | noFields                      = TyCon typeName
+          | typeName `S.member` linears   = TyKind linear typeName
+          | otherwise                     = TyKind (TyVar kindVar) typeName
+
+    either' = whole == TyKind (TyVar kindVar) typeName
+
+    inEither = if not either' then id else withItself (TyVar kindVar) typeName
 
     kindVar = "kind$"
 
@@ -413,7 +433,7 @@ dataDefnToType kinds env (DataDefn typeName params dcons) =
     go (DCon dc fields) =
         let escaping = foldMap freeInType fields S.\\ declared
         in if S.null escaping
-            then (dc, Forall (params <> [ kindVar | whole /= TyCon typeName ]) [] (tyArr (map inEither fields) resultTy)) <$ do
+            then (dc, Forall (params <> [ kindVar | either' ]) [] (tyArr (map inEither fields) resultTy)) <$ do
                 forM_ (filter (`S.notMember` declared) (concatMap effectVarsOf fields)) undeclared
                 forM_ (filter ((> 1) . S.size . effectVars) (concatMap effectsOf fields)) severalVars
             else failS [iii|
@@ -452,7 +472,7 @@ checkTypeSigs positions tyKinds clKinds ce defined = foldM (\acc ts@(TypeSig n _
         | otherwise = do
             checkEffectVars [iii|the type signature for #{renderName n}|] t
             forM_ ctx $ \p@(Pred c ct) -> do
-                unless (c `M.member` ceClasses ce) $
+                unless (c `M.member` ceClasses ce || isMemoryClass c) $
                     failS [iii|unknown class #{renderName c} in the type signature for #{renderName n}|]
                 case ct of
                     TyVar v | v `S.member` freeInType t -> pure ()
@@ -530,7 +550,9 @@ solve slots who rigid members own cs = do
 
     effects <- solveEffects who rigid inputs (within <> noSlot)
 
-    let solved = mapEffects effects . settleKinds (== "linear") . substituteType su
+    let solved = mapEffects effects . settleKinds (`S.member` eitherKinds) . substituteType su
+
+        eitherKinds = S.fromList [ v | u <- M.keys rigid, TyVar v <- [substituteType su (TyVar u)] ]
 
     forM_ (map solved own) $ \t -> do
         let shown = M.fromListWith (<>) (S.toList (keeps slots t))
@@ -595,6 +617,11 @@ checkSigned slots ce inst atTopLevel env n (Forall vs given declared) e = do
 
     case clash of
         [] -> pure ()
+        (v, _) : _ | isKindVar v -> lift $ failS [iii|
+            #{who} says view for something that could be ordinary or linear, but uses it as only one
+            of them: match it with view and not case, only give it to what can view either, or
+            leave out the view
+        |]
         (v, t) : _ -> lift $ failS [iii|
             #{who} is less polymorphic than #{signature}: type variable
             #{renderName v} would have to be

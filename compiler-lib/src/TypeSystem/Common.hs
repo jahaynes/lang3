@@ -72,7 +72,7 @@ substituteType         s (TyArr ps e r)  = TyArr (map (substituteType s) ps) (su
 substituteType         s (t1 `TyApp` t2) = substituteType s t1 `tyApp` substituteType s t2
 substituteType         s (TyEff e)       = TyEff (substituteEffect s e)
 substituteType         s (TyNoSlot t)      = TyNoSlot (substituteType s t)
-substituteType         s (TyMark m t)      = TyMark m (substituteType s t)
+substituteType         s (TyView t)      = TyView (substituteType s t)
 substituteType         s (TyKind k t)      = TyKind (substituteType s k) t
 
 -- | Leave each 'TyNoSlot' that's given an effect as it is, to see what effect
@@ -95,12 +95,13 @@ substituteEffect (Subst s) (Effect ns vs) = Effect ns mempty <> foldMap image vs
 instantiate :: (Monad m, Ord s, IsString s) => Polytype s -> StateT GroupState m (Type s)
 instantiate = fmap snd . instantiateQual
 
--- | A fresh instance of a type scheme, and of its context.
+-- | A fresh instance of a type scheme, and of its context, but for what it asks about
+-- memory, which is checked once types are known.
 instantiateQual :: (Monad m, Ord s, IsString s) => Polytype s -> StateT GroupState m ([Pred s], Type s)
 instantiateQual (Forall as ps t) = do
     as' <- mapM (const freshTVar) as
     let s = Subst $ M.fromList $ zip as as'
-    pure ( [ Pred c (substituteType s ct) | Pred c ct <- ps ]
+    pure ( [ Pred c (substituteType s ct) | Pred c ct <- ps, not (isMemoryClass c) ]
          , substituteType s t )
 
 -- | A type's type variables, then its effects' and kinds', each in order of
@@ -118,7 +119,7 @@ varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
         TyApp f x    -> typeVars f <> typeVars x
         TyEff _      -> []
         TyNoSlot t   -> typeVars t
-        TyMark _ t   -> typeVars t
+        TyView t   -> typeVars t
         TyKind _ _   -> []
 
     effects = \case
@@ -126,7 +127,7 @@ varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
         TyApp f x    -> effects f <> effects x
         TyEff e      -> S.toList (effectVars e)
         TyNoSlot t   -> effects t
-        TyMark _ t   -> effects t
+        TyView t   -> effects t
         TyKind k _   -> typeVars k
         _            -> []
 
@@ -194,6 +195,10 @@ matchInstantiation qs generalised concrete = go generalised concrete
 
     go (TyKind k c) (TyKind k' c')
         | c == c' = go k k'
+
+    -- One of either kind, at an ordinary one.
+    go (TyKind k c) (TyCon c')
+        | c == c' = go k (TyCon "ordinary")
 
     go (TyNoSlot t) (TyNoSlot t') = go t t'
 

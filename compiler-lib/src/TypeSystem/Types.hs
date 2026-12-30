@@ -4,7 +4,6 @@ module TypeSystem.Types ( DataDefn (..)
                         , DCon (..)
                         , Effect (..)
                         , MType (..)
-                        , Mark (..)
                         , Polytype (..)
                         , Pred (..)
                         , Type (..)
@@ -12,7 +11,10 @@ module TypeSystem.Types ( DataDefn (..)
                         , TypeView (..)
                         , arity
                         , eraseEffects
+                        , isKindVar
+                        , isMemoryClass
                         , layoutEffect
+                        , isTupleName
                         , layoutType
                         , layoutTypeAt
                         , linear
@@ -60,9 +62,9 @@ data Type s = TyVar s
               -- ^ A type that has no slot for an effect, where one that has is
               -- needed: the f of f{e} a, at List a. Given an effect, which can
               -- only be {}, it's just the type (see 'tyApp').
-            | TyMark !Mark !(Type s)
-              -- ^ What a signature promises about memory. Only 'TypeSystem.Marks'
-              -- and 'TypeSystem.Reach' see these: see 'withoutMarks'.
+            | TyView !(Type s)
+              -- ^ A parameter that's only looked at. Only 'TypeSystem.Marks' and
+              -- 'TypeSystem.Linear' see these: see 'withoutMarks'.
             | TyKind !(Type s) !s
               -- ^ A data type, and which kind of it: 'linear', or a type variable
               -- if that's still to be found out. One that's ordinary is only a
@@ -84,7 +86,7 @@ withItself kind self = go False
         TyApp f x | around || mentions f || mentions x -> TyApp (go True f) (go False x)
         TyArr ps e r -> TyArr (map (go False) ps) e (go False r)
         TyNoSlot t'  -> TyNoSlot (go around t')
-        TyMark m t'  -> TyMark m (go around t')
+        TyView t'  -> TyView (go around t')
         _            -> t
 
     mentions = \case
@@ -92,29 +94,30 @@ withItself kind self = go False
         TyApp f x    -> mentions f || mentions x
         TyArr ps _ r -> any mentions (r : ps)
         TyNoSlot t   -> mentions t
-        TyMark _ t   -> mentions t
+        TyView t   -> mentions t
         _            -> False
+
+-- | What a signature asks of its type variables' memory, written like a class. With Any
+-- a, it can be linear, and with Drop a too, it can be dropped. Neither has instances or
+-- methods, so inference passes them on, and 'TypeSystem.Linear' checks them.
+isMemoryClass :: (IsString s, Eq s) => s -> Bool
+isMemoryClass c = c `elem` ["Any", "Drop"]
 
 -- | What a linear one is called where types are only names.
 linearName :: (IsString s, Show s) => s -> s
 linearName t = fromString ("linear " <> renderName t)
 
-data Mark
-    = View
-      -- ^ a parameter that the result doesn't keep, except for the values of
-      -- its type variables: view List a is about the list's own cells
-    | ViewAll
-      -- ^ one that the result keeps nothing of: view a
-    | Sealed
-      -- ^ a data type's function, whose result has nothing that it holds
-        deriving (Eq, Ord, Show)
+-- | What stands for which kind a view is of, in a signature: see 'Core.Module.eitherKind'.
+isKindVar :: Show s => s -> Bool
+isKindVar v = take 5 (renderName v) == "kind$"
 
+-- | Without view.
 withoutMarks :: Type s -> Type s
 withoutMarks = \case
     TyArr ps e r -> TyArr (map withoutMarks ps) e (withoutMarks r)
     TyApp f x    -> TyApp (withoutMarks f) (withoutMarks x)
     TyNoSlot t   -> TyNoSlot (withoutMarks t)
-    TyMark _ t   -> withoutMarks t
+    TyView t   -> withoutMarks t
     t            -> t
 
 -- | What a call may do: named effects, and effect variables. A pure call
@@ -143,7 +146,7 @@ mapEffects f = go
         TyApp g x    -> TyApp (go g) (go x)
         TyEff e      -> TyEff (f e)
         TyNoSlot t   -> TyNoSlot (go t)
-        TyMark m t   -> TyMark m (go t)
+        TyView t   -> TyView (go t)
         t            -> t
 
 eraseEffects :: Ord s => Type s -> Type s
@@ -174,7 +177,7 @@ instance TypeLike Type where
         TyApp f x    -> AppView f x
         TyEff e      -> EffView e
         TyNoSlot t   -> viewType t
-        TyMark _ t   -> viewType t
+        TyView t   -> viewType t
         TyKind (TyCon _) t -> LinearView t
         TyKind _ t   -> ConView t
     arrow ps = TyArr ps mempty
@@ -217,25 +220,46 @@ showType t = case viewType t of
     showParams [p] = p
     showParams ps  = "(" ++ intercalate ", " ps ++ ")"
 
+-- | Whether a name is what a pair is called, or more parts than two. It's Core.(,) where
+-- it was written as (a, b), until names are looked up.
+isTupleName :: Int -> String -> Bool
+isTupleName parts c = parts > 1 && c `elem` [name, "Core." <> name]
+    where
+    name = "(" <> replicate (parts - 1) ',' <> ")"
+
 -- | A type as it's written in source: @(Int, Int) -> Int@ takes two
 -- arguments at once, and @Int -> Int -> Int@ takes one, returning a function.
-layoutType :: (TypeLike t, IsString b, Monoid b) => (s -> b) -> t s -> b
+layoutType :: (TypeLike t, IsString b, Monoid b, Show s) => (s -> b) -> t s -> b
 layoutType = layoutTypeAt 0
 
 -- | At precedence 0 (anywhere), 1 (an arrow's parameter, or the head of an
 -- application) or 2 (an application's argument).
-layoutTypeAt :: (TypeLike t, IsString b, Monoid b) => Int -> (s -> b) -> t s -> b
+layoutTypeAt :: (TypeLike t, IsString b, Monoid b, Show s) => Int -> (s -> b) -> t s -> b
 layoutTypeAt p0 name = go p0
     where
     go p t = case viewType t of
         VarView v      -> name v
         ConView c      -> name c
         LinearView c   -> parensIf (p > 1) ("linear " <> name c)
+        AppView _ _
+            | (h, ts) <- applied t, Just mark <- tuple (length ts) h -> parensIf (p > (1 :: Int) && mark) ((if mark then "linear " else "") <> params ts)
         AppView f x    -> parensIf (p > (1 :: Int)) (go 1 f <> argument f x)
         ArrView ps e r -> parensIf (p > 0) (params ps <> layoutArrow name e <> go 0 r)
         EffView e      -> case (S.toList (effectNames e), S.toList (effectVars e)) of
                               ([], [v]) -> name v
                               _         -> layoutEffect name e
+
+    applied t = case viewType t of
+        AppView f x -> let (h, ts) = applied f in (h, ts <> [x])
+        _           -> (t, [])
+
+    -- Whether it's a pair's, or more, and if so whether that's linear.
+    tuple n t = case viewType t of
+        ConView c    | isTuple n c -> Just False
+        LinearView c | isTuple n c -> Just True
+        _                          -> Nothing
+
+    isTuple n = isTupleName n . renderName
 
     -- A type variable's effect is next to it, f{e} a, to say it's kept there.
     argument f x = case (viewType f, viewType x) of
@@ -270,14 +294,17 @@ renderType = layoutType renderName
 renderName :: Show s => s -> String
 renderName = filter (/= '"') . show
 
--- | A type's head constructor and its arguments: List a is (List, [a]).
-splitTyCon :: Type s -> Maybe (s, [Type s])
+-- | A type's head constructor and its arguments: List a is (List, [a]). A linear one is
+-- a type of its own here, so it can have instances of its own: see 'linearName'. One that
+-- could be of either kind has none.
+splitTyCon :: (IsString s, Eq s, Show s) => Type s -> Maybe (s, [Type s])
 splitTyCon = go []
     where
     go args = \case
         TyCon c   -> Just (c, args)
         TyApp f x -> go (x : args) f
         TyNoSlot t  -> go args t
+        TyKind k c | k == linear -> Just (linearName c, args)
         _         -> Nothing
 
 -- | A class constraint: a class, and the type it constrains.

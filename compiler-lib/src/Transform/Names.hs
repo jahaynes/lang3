@@ -58,7 +58,7 @@ specialisationName origName args =
         TyEff _      -> "{}"
         TyNoSlot t   -> mangle t
         TyKind _ t   -> renderName (linearName t)
-        TyMark _ t   -> mangle t
+        TyView t   -> mangle t
         TyArr ps _ r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
 
     spine (TyApp f x) acc = spine f (x : acc)

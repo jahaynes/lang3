@@ -8,7 +8,7 @@ import Transform.Monomorphise.Specialise (specialiseFrom)
 import TypeSystem.CallGraph              (CallGraph (..))
 import TypeSystem.Classes                (ClassEnv, classEnvOf)
 import TypeSystem.Interface              (isGeneric)
-import TypeSystem.Types                  (MType, Type)
+import TypeSystem.Types                  (DataDefn (..), MType, Type)
 import TypeSystem.TypesCallGraph         (buildModuleGraph)
 
 import           Data.Map.Strict (Map)
@@ -20,7 +20,7 @@ monomorphise :: (IsString s, Ord s, Show s)
              => Module (Expr (Type s) s) s
              -> Either s (Module (Expr (MType s) s) s)
 monomorphise md =
-    specialiseFrom (classEnvOf md) mempty isRoot md
+    specialiseFrom (classEnvOf md) (dataDefns md) mempty isRoot md
 
     where
     called = let CallGraph cg = buildModuleGraph md
@@ -32,8 +32,12 @@ monomorphise md =
 
 monomorphiseModule :: (IsString s, Ord s, Show s)
                    => ClassEnv s
+                   -> Map s (DataDefn s)
                    -> Map s (Expr (Type s) s)
                    -> Module (Expr (Type s) s) s
                    -> Either s (Module (Expr (MType s) s) s)
-monomorphiseModule ce importedGenerics =
-    specialiseFrom ce importedGenerics (\(Fun _ e) -> not (isGeneric e))
+monomorphiseModule ce datas importedGenerics =
+    specialiseFrom ce datas importedGenerics (\(Fun _ e) -> not (isGeneric e))
+
+dataDefns :: Ord s => Module a s -> Map s (DataDefn s)
+dataDefns md = M.fromList [ (t, d) | d@(DataDefn t _ _) <- getDataDefns md ]

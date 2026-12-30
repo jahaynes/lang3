@@ -35,7 +35,7 @@ tests = testGroup "Error positions"
             fails ["f x =", "    if x then 1", "    els 2", "main = 1"]
                 "3:5: unexpected `els`: expected `else` or an operator"
         , testCase "a missing bracket" $
-            fails ["main = (1 + 2"] "1:14: unexpected end of input: expected `)` or an operator"
+            fails ["main = (1 + 2"] "1:14: unexpected end of input: expected `)`, `,` or an operator"
         , testCase "a type" $
             fails ["f : Int ->", "f = 1"] "2:1: unexpected `f`: expected `{` or a type"
         , testCase "a pattern" $

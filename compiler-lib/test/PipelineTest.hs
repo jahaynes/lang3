@@ -61,7 +61,7 @@ tests = testGroup "Pipeline"
             Left err -> assertFailure (C8.unpack err)
             Right (NModule fs) ->
                 S.fromList [ n | NFun n _ _ _ _ <- fs, not (fromPrelude n) ] @?=
-                    S.fromList [ "Eq$Main.Box$Core.Eq.==", "Main.Size$Int$Main.size"
+                    S.fromList [ "Copy$Main.Box$Core.Copy.copy", "Copy$linear Main.Box$Core.Copy.copy", "Eq$Main.Box$Core.Eq.==", "Main.Size$Int$Main.size"
                                , "Main.f", "Main.f$0", "Main.main", startPoint ]
 
     , testGroup "main must be an Int or (), or a function from () to one"

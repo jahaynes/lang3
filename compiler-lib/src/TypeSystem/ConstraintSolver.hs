@@ -179,17 +179,19 @@ unifies t1 t2 = Left $ fromString [iii|Unification fail: #{renderShape t1} <-> #
 ordinary :: IsString s => Type s
 ordinary = TyCon "ordinary"
 
--- | What's settled as ordinary, and what nothing says the kind of, is.
-settleKinds :: Eq s => (s -> Bool) -> Type s -> Type s
-settleKinds isLinear = go
+-- | What's settled as ordinary, and what nothing says the kind of, is. The first is
+-- whether a type variable is one that a signature has, for either kind.
+settleKinds :: (IsString s, Eq s) => (s -> Bool) -> Type s -> Type s
+settleKinds given = go
     where
     go = \case
-        TyKind (TyCon k) c | isLinear k -> TyKind (TyCon k) c
+        TyKind k c | k == linear        -> TyKind k c
+        TyKind (TyVar v) c | given v    -> TyKind (TyVar v) c
         TyKind _ c                      -> TyCon c
         TyArr ps e r                    -> TyArr (map go ps) e (go r)
         TyApp f x                       -> TyApp (go f) (go x)
         TyNoSlot t                      -> TyNoSlot (go t)
-        TyMark m t                      -> TyMark m (go t)
+        TyView t                      -> TyView (go t)
         t                               -> t
 
 givenEffect :: Type s -> Bool
@@ -216,7 +218,7 @@ freeInType (TyArr ps _ r)  = foldMap freeInType ps `S.union` freeInType r
 freeInType (t1 `TyApp` t2) = freeInType t1 `S.union` freeInType t2
 freeInType TyEff{}         = S.empty
 freeInType (TyNoSlot t)      = freeInType t
-freeInType (TyMark _ t)      = freeInType t
+freeInType (TyView t)      = freeInType t
 freeInType (TyKind k _)      = freeInType k
 
 -- | While solving, an arrow's effect variable doesn't yet say anything.

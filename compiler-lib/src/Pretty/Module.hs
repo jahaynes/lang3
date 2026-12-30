@@ -14,10 +14,10 @@ import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Char8 as C8
 import           Data.List               (intersperse)
 
-buildModule :: Eq s => (s -> ByteString) -> Module (Expr t s) s -> Builder
-buildModule toBS (Module dds fos tss fds _ _ _ prs _) =
+buildModule :: (Eq s, Show s) => (s -> ByteString) -> Module (Expr t s) s -> Builder
+buildModule toBS (Module dds fos tss fds _ _ _ prs _ ls) =
     mconcat . intersperse "\n\n" $
-           map (buildDataDefn toBS) dds
+           [ (if any (== t) ls then "linear " else "") <> buildDataDefn toBS d | d@(DataDefn t _ _) <- dds ]
         <> map (("foreign " <>) . buildTypeSig toBS) fos
         <> map (("primitive " <>) . buildTypeSig toBS) prs
         <> map funWithSig fds
@@ -38,7 +38,7 @@ buildFun toBS (Fun f e) =
         header = C8.unwords (nameBS (toBS f) : map toBS params) <> " = "
     in B.byteString header <> buildExprAt (BS.length header) toBS body
 
-buildTypeSig :: (s -> ByteString) -> TypeSig s -> Builder
+buildTypeSig :: Show s => (s -> ByteString) -> TypeSig s -> Builder
 buildTypeSig toBS (TypeSig n ctx t) =
     B.byteString (nameBS (toBS n)) <> " : " <> context <> buildType toBS t
     where
@@ -48,7 +48,7 @@ buildTypeSig toBS (TypeSig n ctx t) =
         ps  -> "(" <> mconcat (intersperse ", " (map buildPred ps)) <> ") => "
     buildPred (Pred c ct) = B.byteString (toBS c) <> " " <> layoutTypeAt 2 (B.byteString . toBS) ct
 
-buildDataDefn :: (s -> ByteString) -> DataDefn s -> Builder
+buildDataDefn :: Show s => (s -> ByteString) -> DataDefn s -> Builder
 buildDataDefn toBS (DataDefn n vs dcs) =
     B.byteString (C8.unwords (map toBS (n : vs)))
         <> " = "
@@ -56,5 +56,5 @@ buildDataDefn toBS (DataDefn n vs dcs) =
     where
     dcon (DCon c fs) = mconcat (B.byteString (toBS c) : map (\t -> " " <> layoutTypeAt 2 (B.byteString . toBS) t) fs)
 
-buildType :: (s -> ByteString) -> Type s -> Builder
+buildType :: Show s => (s -> ByteString) -> Type s -> Builder
 buildType toBS = layoutType (B.byteString . toBS)

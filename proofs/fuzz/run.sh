@@ -1,7 +1,8 @@
 #!/bin/bash
 # run.sh NAME FIRSTSEED COUNT: makes COUNT random programs, and runs what the checker
 # accepts, stopping at anything that uses what's been freed. Those are left in
-# faults/, here. NAME is Fuzz. RunOne does the same for programs that it's given.
+# faults/, here. NAME is Fuzz, for arenas, or Linear, for linear types. RunOne does the same
+# for programs that it's given, and Shrink makes one that has a fault smaller.
 #
 # Finding nothing only means much if it finds bugs that are there, so try a change to
 # one of these on a checker with an old bug put back.

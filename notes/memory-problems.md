@@ -6,21 +6,28 @@ of the rules are in `RulesTest`.
 
 ## 1. Only an arena frees anything
 
-Nothing in the standard library is linear yet, so nothing there is freed on its own. What's replaced stays
-until its arena is freed:
+The standard library only uses linear lists, for what it makes on the way to a list or a sort. Nothing else there
+is freed on its own. What's replaced stays until its arena is freed:
 
 | | Bytes that stay |
 |---|---|
 | Each insert into a `Map` that has 100 things in it | about 330 |
-| Each element of a stream, when it's folded | 16 or more |
+| Each element of a stream, when it's folded | 24 for a number that's mapped, and all of a line of input |
 | Each `Map.contains`, or `Set.contains` | 16 |
 
 So a loop that keeps one map, or reads its input as one long stream, needs more memory the longer it
 runs. Until there's more, `copy` what's kept into a new arena now and then. That only works where the
 program's shape allows it, as an arena goes with a block.
 
-The stream's 16 bytes are the `More` that its step gives. Inlining could avoid it, but the arenas that
-`map` uses are only taken out after that (`Optimisation/IdleArenas.hs`), which is too late.
+A stream's step is a function that it's given, which is taken to keep all that it's given. So a stream can't free an
+element before the next, as its step might have kept it. To go through input that's larger than memory, write the loop,
+with an arena for each line:
+
+    count n =
+        @line
+        case getLine @line () of
+            Nothing -> n
+            Just l -> count (n + B.length l)
 
 ### Spare copies in a loop
 
@@ -40,8 +47,8 @@ With a list of 3 as the key, each repeat leaves 72 bytes for the spare copy, as 
 ### What's planned
 
 Linear types did free what's replaced, but what the checker allowed had too many holes. The last version is
-on the branch `pause-linearity`. `proofs/core/` proves a new design for them. The first part of it is in the compiler (see
-`next.md`), but the standard library doesn't use it yet:
+on the branch `pause-linearity`. `proofs/core/` proves a new design for them. Most of it is in the compiler (see
+`next.md`), but there's no linear `Map` yet:
 
 - A `linear Map` would free each node as it's replaced. An ordinary one would still leave them.
 - The spare copies would still stay if the keys are ordinary, and still without a warning.
@@ -58,6 +65,12 @@ The interpreters don't free arenas either. That matters less, as they're for tes
 
 ## 3. Not checked
 
-- **x86-64**: how it allocates and frees what's linear has been assembled, but never run. See `next.md`.
-- **The rules aren't proved.** The proof in `proofs/core/` is of the design that's to replace them. What
-  tests the checker is `stack test`, and the fuzzer in `proofs/fuzz/`, which isn't part of it.
+- **The checker isn't proved, only the rules it follows.** `TypeSystem/Reach.hs` and `TypeSystem/Linear.hs` are
+  written from the rules proved in `proofs/core/`, by hand. What tests that they follow them is `stack test`, and the
+  fuzzers in `proofs/fuzz/`, which aren't part of it: `Fuzz` for arenas, and `Linear` for linear types. On 2026-12-30
+  `Linear` found that something ordinary could be given something linear by `Bx @t x`, or by a constructor used as a
+  function, and never free it. Both are refused now.
+- **The optimisations were written before linear types, and aren't proved.** `Linear` found the inliner leaving out an
+  `open` and not what it frees. An `open` now only goes when the constructor is written where it's opened. With `native`,
+  `Linear` also compares native code with and without each pass, and counts the linear cells left. `Fuzz` doesn't, so
+  the dataflow pass is only fuzzed on programs from `Linear`.

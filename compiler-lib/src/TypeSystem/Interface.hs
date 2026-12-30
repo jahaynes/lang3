@@ -61,6 +61,11 @@ data Interface =
                 -- ^ what every type visible in the module keeps in the types
                 -- it's given, exported or not: a function's type can have one
                 -- that isn't
+              , ifaceData         :: !(Map ByteString (DataDefn ByteString))
+                -- ^ every data type visible in the module, exported or not: to
+                -- drop something linear takes its constructors
+              , ifaceLinears      :: !(Set ByteString)
+                -- ^ those of them that are declared linear
               , ifaceInstances    :: !(Map (ByteString, ByteString) (ByteString, InstanceInfo ByteString))
                 -- ^ every instance visible in the module, by class and head
                 -- constructor, with the module defining it: its own, and
@@ -95,7 +100,7 @@ interfaceOf name exports deps md = do
     let types = M.restrictKeys kinds (S.fromList [ t | DataDefn t _ _ <- getDataDefns md ] `S.intersection` typesOut)
                 `M.union` reexported ifaceTypes typesOut
 
-    ctors <- first renderLocated $ (`M.restrictKeys` consOut) . M.unions <$> traverse (constructorTypes kinds)
+    ctors <- first renderLocated $ (`M.restrictKeys` consOut) . M.unions <$> traverse (constructorTypes (getLinears md) kinds)
                               (getDataDefns md)
 
     let importedGenerics = foldMap ifaceGenerics deps
@@ -114,6 +119,10 @@ interfaceOf name exports deps md = do
 
         -- Checked when the module was.
         slots = fold (slotsOf importedSlots' (getDataDefns md)) `M.union` importedSlots'
+
+        datas = M.fromList [ (t, d) | d@(DataDefn t _ _) <- getDataDefns md ] `M.union` foldMap ifaceData deps
+
+        linears = getLinears md <> foldMap ifaceLinears deps
 
         context n = M.findWithDefault [] n (getContexts md)
 
@@ -143,9 +152,10 @@ interfaceOf name exports deps md = do
         arities = M.restrictKeys (ownArities `M.union` importedArities) (funsOut <> usedByGenerics <> instanceFuns)
 
         hash = fingerprintString (show ( M.toList types, M.toList ctors', M.toList funs, M.toList arities
-                                       , M.toList generics, M.toList classes, M.toList clKinds, M.toList slots, M.toList instances ))
+                                       , M.toList generics, M.toList classes, M.toList clKinds, M.toList slots, M.toList instances
+                                       , M.toList datas, S.toList linears ))
 
-    pure (Interface types ctors' funs arities generics classes clKinds slots instances hash)
+    pure (Interface types ctors' funs arities generics classes clKinds slots datas linears instances hash)
 
 classEnvOfInterface :: Interface -> ClassEnv ByteString
 classEnvOfInterface iface = ClassEnv (ifaceClasses iface) (M.map snd (ifaceInstances iface))

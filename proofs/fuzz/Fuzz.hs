@@ -21,8 +21,7 @@ import System.Timeout
 import System.IO
 import System.IO.Unsafe
 
--- | Z is sealed, of a function.
-data T = I | B | C String [T] | F [(Bool, T)] T | Z T | V String deriving (Eq, Ord, Show)
+data T = I | B | C String [T] | F [(Bool, T)] T | V String deriving (Eq, Ord, Show)
 
 type G = MaybeT (State Word64)
 rnd :: Int -> G Int
@@ -51,7 +50,6 @@ sh = go False where
         C c [] -> c
         C c ts -> par p (unwords (c : map (go True) ts))
         F ps r -> par True (args ps <> " -> " <> go False r)
-        Z t -> par True ("sealed " <> go True t)
     par True s = "(" <> s <> ")"
     par False s = s
     args [] = "()"
@@ -67,7 +65,7 @@ con :: [(String, [String], [T])]
 con = [ ("Nil", ["a"], []), ("Cons", ["a"], [V "a", C "List" [V "a"]]), ("Bx", ["a"], [V "a"]), ("Pr", ["a", "b"], [V "a", V "b"])
       , ("Tb", ["a"], [V "a", B]), ("Th", ["a"], [F [] (V "a")]), ("Fn", ["a", "b"], [F [(False, V "a")] (V "b")]), ("Vw", ["a", "b"], [F [(True, V "a")] (V "b")])
       , ("Se", ["a", "b"], [F [(False, F [(False, V "b"), (True, V "a")] (V "b")), (False, V "b")] (V "b")])
-      , ("Sl", ["a"], [Z (F [(False, I)] (V "a"))])
+      , ("Sl", ["a"], [F [(False, I)] (V "a")])
       , ("Tk", [], [F [] B]), ("Fk", [], [F [(False, I)] I])
       , ("Tl", ["a"], [V "a", C "List" [B]]) ]
 conT :: String -> String
@@ -106,7 +104,6 @@ sub m = \case
     V v -> M.findWithDefault (V v) v m
     C c ts -> C c (map (sub m) ts)
     F ps r -> F [ (k, sub m p) | (k, p) <- ps ] (sub m r)
-    Z t -> Z (sub m t)
     t -> t
 
 match1 :: M.Map String T -> T -> T -> Maybe (M.Map String T)
@@ -115,7 +112,6 @@ match1 m p t = case (p, t) of
              | "?" `isPrefixOf` v -> Just (M.insert v t m)
     (C c xs, C d ys) | c == d, length xs == length ys -> foldM (\m' (x, y) -> match1 m' x y) m (zip xs ys)
     (F ps r, F qs s) | map fst ps == map fst qs -> foldM (\m' (x, y) -> match1 m' x y) m (zip (map snd ps <> [r]) (map snd qs <> [s]))
-    (Z f, Z g) -> match1 m f g
     _ | p == t -> Just m
       | otherwise -> Nothing
 
@@ -129,9 +125,7 @@ ty env d = weighted $
     [ (4, (\t -> C "List" [t]) <$> ty env (d - 1)), (3, (\t -> C "Bx" [t]) <$> ty env (d - 1)), (2, (\t -> C "Tb" [t]) <$> ty env (d - 1))
     , (2, (\t -> C "Th" [t]) <$> ty env (d - 1)), (1, (\t -> C "Tl" [t]) <$> ty env (d - 1)), (2, (\t u -> C "Pr" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
     , (1, (\t u -> C "Fn" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (1, (\t u -> C "Vw" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
-    , (1, (\t u -> C "Se" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (3, fun env (d - 1)), (2, (\t -> C "Sl" [t]) <$> ty env (d - 1))
-    -- Nothing would check this, so it has to be refused: see M2 in RulesTest.
-    , (1, (\c f -> C c [Z f]) <$> pick ["List", "Bx", "Th"] <*> fun env (d - 1)) ]
+    , (1, (\t u -> C "Se" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (3, fun env (d - 1)), (2, (\t -> C "Sl" [t]) <$> ty env (d - 1)) ]
 
 fun :: Env -> Int -> G T
 fun env d = do
@@ -139,14 +133,15 @@ fun env d = do
     F <$> replicateM n (param env d) <*> ty env d
 param :: Env -> Int -> G (Bool, T)
 param env d = do
-    t <- sealable env d
+    t <- ty env d
     v <- chance 35
     pure (v && markable t, t)
--- What a parameter or a result can be.
-sealable :: Env -> Int -> G T
-sealable env d = weighted [ (6, ty env d), (1, Z <$> fun env (max 0 (d - 1))) ]
 markable :: T -> Bool
-markable = \case { I -> False; F _ _ -> False; Z _ -> False; C "Bool" _ -> False; _ -> True }
+markable = \case { I -> False; F _ _ -> False; C "Bool" _ -> False; _ -> True }
+
+-- | What the compiler writes a Copy for.
+copyable :: T -> Bool
+copyable = \case { B -> True; C c ts -> c `elem` ["List", "Bx", "Pr", "Tb", "Tl"] && all (\t -> t == I || copyable t) ts; _ -> False }
 
 isF :: T -> Bool
 isF = \case { F _ _ -> True; _ -> False }
@@ -159,29 +154,33 @@ at env = case arenas env of
 nm :: String -> G String
 nm p = (\n -> p <> show n) <$> rnd 100000
 
+-- | What a parameter's name starts with. One that's only viewed could be of either kind,
+-- so it has to be matched with view.
+viewed :: String -> Bool -> String
+viewed p v = if v then "q" else p
+
 expr :: Env -> Int -> T -> G String
 expr env d t = weighted $
     [ (14, fst <$> pick vs) | not (null vs) ]
-    <> [ (6, callVar) | d > 0 ] <> [ (12, callGlob) | d > 0 ]
+    <> [ (4, (\a e -> "(copy" <> a <> " " <> e <> ")") <$> at env <*> expr env (d - 1) t) | d > 0, copyable t ] <> [ (6, callVar) | d > 0 ] <> [ (12, callGlob) | d > 0 ]
     <> case t of
         I -> [ (2, show <$> rnd 9) ] <> [ (3, (\a b -> "(" <> a <> " + " <> b <> ")") <$> expr env (d - 1) I <*> expr env (d - 1) I) | d > 0 ]
         B -> [ (3, (\n -> show ("s" <> show n)) <$> rnd 9) ] <> [ (6, (\a e -> "(bang" <> a <> " " <> e <> ")") <$> at env <*> expr env (d - 1) B) | d > 0 ]
         C "Bool" [] -> [ (2, (\e -> "(" <> e <> " == 1)") <$> expr env (d - 1) I) ]
         F ps r -> [ (12, lambda ps r) ]
-        Z f -> [ (12, expr env d f) ]
         C _ _ -> [ (if null fs then 1 else 10, build c fs) | (c, vs', fs) <- con, Just m <- [match1 M.empty (C (conT c) [ V ('?' : v) | v <- vs' ]) t]
                                  , let m' = M.fromList [ (drop 1 k, x) | (k, x) <- M.toList m ], fs <- [map (sub m') fs], null fs || d > 0 ]
         _ -> []
     where
-    vs = [ x | x@(_, t') <- vars env, t' == t || t' == Z t ]
+    vs = [ x | x@(_, t') <- vars env, t' == t ]
     build c [] = pure c
     build c fs = do { a <- at env; es <- mapM (expr env (d - 1)) fs; pure ("(" <> unwords ((c <> a) : es) <> ")") }
     lambda ps r = do
-        xs <- mapM (const (nm "x")) ps
+        xs <- mapM (nm . viewed "x" . fst) ps
         e <- expr env { vars = zip xs (map snd ps) <> vars env } (d - 1) r
         pure ("(\\" <> unwords (if null xs then ["_"] else xs) <> ". " <> e <> ")")
     callVar = do
-        (f, ps) <- pick [ (x, ps) | (x, f) <- vars env, F ps r <- [case f of { Z g -> g; g -> g }], r == t ]
+        (f, ps) <- pick [ (x, ps) | (x, f) <- vars env, F ps r <- [f], r == t ]
         a <- at env
         es <- mapM (expr env (d - 1) . snd) ps
         pure ("(" <> unwords ((f <> a) : if null es then ["()"] else es) <> ")")
@@ -207,7 +206,7 @@ through env t = do
     es <- mapM (expr env 3 . sub m . fresh (gvars g) . snd) (gps g)
     pure ("(" <> unwords ((gname g <> a) : es) <> ")")
     where
-    takes = \case { F _ _ -> True; Z _ -> True; C c _ | c `elem` ["Se", "Sl", "Th", "Fn", "Vw"] -> True; C _ ts -> any takes ts; _ -> False }
+    takes = \case { F _ _ -> True; C c _ | c `elem` ["Se", "Sl", "Th", "Fn", "Vw"] -> True; C _ ts -> any takes ts; _ -> False }
 
 type Block = [String]
 ind :: Block -> Block
@@ -249,17 +248,18 @@ block env d t = weighted $
             xs <- mapM (const (nm "y")) fs
             b <- block env { vars = zip xs fs <> vars env } (d - 1) t
             pure ((unwords (c : xs) <> " ->") : ind b)
-        pure (("case " <> v <> " of") : ind (concat alts))) ]
+        looks <- if take 1 v == "q" then pure True else chance 30
+        pure (((if looks then "view " else "case ") <> v <> " of") : ind (concat alts))) ]
 
 preamble :: String
 preamble = unlines
     [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (length)"
     , "Bx a = Bx a", "Pr a b = Pr a b", "Tb a = Tb a Bytes", "Th a = Th (() -> a)", "Fn a b = Fn (a -> b)", "Vw a b = Vw (view a -> b)"
-    , "Se a r = Se (sealed (((r, view a) -> r, r) -> r))", "Tl a = Tl a (List Bytes)", "Sl a = Sl (sealed (Int -> a))", "unsl : Sl a -> a", "unsl s = case s of", "    Sl g -> g 1"
+    , "Se a r = Se (((r, view a) -> r, r) -> r)", "Tl a = Tl a (List Bytes)", "Sl a = Sl (Int -> a)", "unsl : Sl a -> a", "unsl s = case s of", "    Sl g -> g 1"
     , "bang : Bytes -> Bytes", "bang s = s <> \"!\"", "dup2 : (view Bytes, view Bytes) -> Bytes", "dup2 a b = copy a <> copy b", "copyb : view Bytes -> Bytes", "copyb s = copy s"
-    , "shal : view Bx a -> Bx a", "shal b = case b of", "    Bx x -> Bx x", "unbx : view Bx a -> a", "unbx b = case b of", "    Bx x -> x"
-    , "untb : view Tb a -> a", "untb b = case b of", "    Tb x _ -> x", "sndtb : Tb a -> Bytes", "sndtb b = case b of", "    Tb _ x -> x"
-    , "fstpr : view Pr a b -> a", "fstpr b = case b of", "    Pr x _ -> x", "sndpr : Pr a b -> b", "sndpr b = case b of", "    Pr _ x -> x"
+    , "shal : view Bx a -> Bx a", "shal b = view b of", "    Bx x -> Bx x", "unbx : view Bx a -> a", "unbx b = view b of", "    Bx x -> x"
+    , "untb : view Tb a -> a", "untb b = view b of", "    Tb x _ -> x", "sndtb : Tb a -> Bytes", "sndtb b = case b of", "    Tb _ x -> x"
+    , "fstpr : view Pr a b -> a", "fstpr b = view b of", "    Pr x _ -> x", "sndpr : Pr a b -> b", "sndpr b = case b of", "    Pr _ x -> x"
     , "unth : Th a -> a", "unth b = case b of", "    Th g -> g ()", "appfn : (Fn a b, a) -> b", "appfn f x = case f of", "    Fn g -> g x"
     , "appvw : (Vw a b, view a) -> b", "appvw f x = case f of", "    Vw g -> g x"
     , "runse : (Se a r, (r, view a) -> r, r) -> r", "runse s f z = case s of", "    Se g -> g f z"
@@ -287,7 +287,6 @@ touch env t e = case t of
     C "Fn" [a, b] -> do { x <- expr env 2 a; touch env b ("(appfn " <> e <> " " <> x <> ")") }
     C "Vw" [a, b] -> do { x <- expr env 2 a; touch env b ("(appvw " <> e <> " " <> x <> ")") }
     C "Se" [a, b] -> do { f <- expr env 2 (F [(False, b), (True, a)] b); z <- expr env 2 b; touch env b ("(runse " <> e <> " " <> f <> " " <> z <> ")") }
-    Z f -> touch env f e
     F ps r -> do { xs <- mapM (expr env 2 . snd) ps; touch env r ("(" <> unwords (e : if null xs then ["()"] else xs) <> ")") }
     _ -> mzero
     where
@@ -313,10 +312,9 @@ escaper gs name = do
     where
     -- What it gets is made by a function that's given something from the arena.
     keeper g = do
-        seal <- (\c -> if c then Z else id) <$> chance 50
         let a = V "a"
             t = sub (M.fromList [("a", a)]) (snd (head (gps g)))
-            h = seal (F [(False, B)] a)
+            h = F [(False, B)] a
         e <- expr (Env (replicate 3 ("v", B) <> replicate 3 ("(h v)", a) <> [("h", h)]) [] ["a"] [] gs) 5 t
         pure (Glob name ["a"] [] [(False, h)] a, [name <> " : " <> init (drop 1 (sh (F [(False, h)] a))), name <> " h =", "    @t", "    let v = bang @t \"k\"", "    " <> gname g <> " " <> e])
     made = \case { C c _ -> c `elem` ["Th", "Sl", "Fn", "Bx"]; _ -> False }
@@ -342,9 +340,8 @@ digger name = do
 opener :: [Glob] -> String -> G (Glob, [String])
 opener gs name = do
     r <- pick [B, C "List" [B], C "Bx" [B]]
-    z <- (\c -> if c then Z else id) <$> chance 60
     w <- pick ["List", "Bx", "Tb"]
-    let t = C w [z (F [(False, I)] r)]
+    let t = C w [F [(False, I)] r]
         env = Env [("o", t)] [] [] [] gs
     alts <- case w of
         "List" -> (\e -> ["Cons g _ -> g 1", "Nil -> " <> e]) <$> expr env { vars = [] } 1 r
@@ -360,16 +357,15 @@ decl' gs name = do
         env = Env [] [] vs ctx gs
     n <- (+ 1) <$> rnd 3
     -- What others give is likelier, for calls to them.
-    r <- weighted [(2, sealable env 2), (if null vs then 2 else 0, pick (map gret (filter (null . gvars) gs)))]
+    r <- weighted [(2, ty env 2), (if null vs then 2 else 0, pick (map gret (filter (null . gvars) gs)))]
     -- One that takes a function, maybe out of something else, that gives what it does.
     giving <- chance 30
     first <- if not giving then param env 2 else do
         q <- weighted [(3, pure I), (1, ty env 0)]
-        z <- (\c -> if c then Z else id) <$> chance 50
         w <- weighted [(2, pure id), (3, (\c x -> C c [x]) <$> pick ["List", "Bx", "Tb"])]
-        pure (False, w (z (F [(False, q)] r)))
+        pure (False, w (F [(False, q)] r))
     ps <- (first :) <$> replicateM (n - 1) (param env 2)
-    xs <- mapM (const (nm "a")) ps
+    xs <- mapM (nm . viewed "a" . fst) ps
     b <- block env { vars = zip xs (map snd ps) } 4 r
     let sig = name <> " : " <> (if null ctx then "" else "K a => ") <> drop1 (sh (F ps r))
     guard (length (concat b) < 2500)

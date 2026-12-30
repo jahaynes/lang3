@@ -1,0 +1,121 @@
+--- a/TypeSystem/Linear.hs
++++ b/TypeSystem/Linear.hs
+@@ -1,5 +1,6 @@
+ module TypeSystem.Linear ( checkLinear ) where
+ 
++import Planted (bug)
+ import Core.Expression
+ import Core.FreeVars         (freeVars)
+ import Core.Module           (Fun (..), InstanceDefn (..), Module (..), declaredInstance, dropFunction)
+@@ -203,13 +204,13 @@
+         Term (Var n v) -> do
+             gets (M.lookup v) >>= \case
+                 Just (Own t) | not (ordinary t) -> modify' (M.insert v Gone)
+-                Just (Viewed by t) | not (ordinary t) -> refuse (nodePos n) $ case by of
++                Just (Viewed by t) | not (ordinary t), not (bug "Viewed") -> refuse (nodePos n) $ case by of
+                     Just f | not (isLocal t) -> [iii|
+                         #{renderName v} is only viewed here, so it can't be used up: #{renderName f} views it,
+                         until the end of the block that has let view #{renderName f}
+                     |]
+                     _ -> [iii|#{renderName v} is only viewed here, so it can't be used up|]
+-                Just Gone -> usedUp n v
++                Just Gone -> if bug "Again" then pure () else usedUp n v
+                 Just _    -> pure ()
+                 Nothing   -> unless (endsProgram v) (instantiated n v)
+             agrees expected expr
+@@ -236,7 +237,7 @@
+ 
+         Lam n vs b -> do
+             slots <- get
+-            forM_ (S.toList (freeVars expr)) $ \v -> forM_ (M.lookup v slots) $ \slot -> when (holdsLinear slot) $ case slot of
++            forM_ (S.toList (freeVars expr)) $ \v -> forM_ (M.lookup v slots) $ \slot -> when (holdsLinear slot && not (bug "Capture")) $ case slot of
+                 Gone | isLocal expected -> usedUp n v
+                 _    | isLocal expected -> modify' (M.adjust onlyViewed v)
+                 _ -> refuse (firstPos b <|> nodePos n) $ if maybe False isLocal (slotType slot)
+@@ -257,9 +258,9 @@
+             slots <- get
+             let lent = M.filterWithKey (\x slot -> x /= v && owned slot) (M.restrictKeys slots (freeVars e))
+                 t    = TyView (written e)
+-            modify' (M.map (viewedBy v) lent `M.union`)
++            if bug "LetView" then pure () else modify' (M.map (viewedBy v) lent `M.union`)
+             dead <- scoped (nodePos n) [(v, Viewed Nothing t)] (go t e *> go expected body)
+-            modify' (lent `M.union`)
++            if bug "LetView" then pure () else modify' (lent `M.union`)
+             pure dead
+ 
+         Let bs body
+@@ -289,7 +290,7 @@
+                 then forM_ xs $ \x -> unless (ordinary (typeAt x)) $ partial x
+                 else pure ()
+             -- Those that it hasn't been given yet too, as when it's a function's argument.
+-            unless (headIsLinear whole) $ do
++            unless (bug "Contain" || headIsLinear whole) $ do
+                 forM_ xs $ \x -> unless (ordinary (typeAt x)) $ held (firstPos x <|> nodePos n) (typeAt x)
+                 forM_ (drop (length xs) fields) $ \t -> unless (ordinary t) $ held (nodePos n) t
+             zipWithM_ go fields xs
+@@ -342,7 +343,7 @@
+         case [ (pos, left) | (pos, False, left) <- ends ] of
+             []             -> pure True
+             (_, left) : es -> do
+-                forM_ es $ \(pos, left') -> forM_ (differ left left') $ \v ->
++                forM_ es $ \(pos, left') -> forM_ (if bug "Branch" then [] else differ left left') $ \v ->
+                     refuse pos [iii|#{renderName v} is used up on one way through this, but not on another|]
+                 put left
+                 pure False
+@@ -356,7 +357,7 @@
+         forM_ full $ \(p, x) -> when (looks p x) $ case x of
+             Lam {} -> () <$ go p x
+             Term (Var n v) -> gets (M.lookup v) >>= \case
+-                Just Gone                                 -> refuse (nodePos n) [iii|#{renderName v} is viewed by this call, but by then it's been used up|]
++                Just Gone | not (bug "Order")             -> refuse (nodePos n) [iii|#{renderName v} is viewed by this call, but by then it's been used up|]
+                 Just (Viewed _ t) | isLocal t               -> agrees p x
+                 _               | isLocal p               -> () <$ go p x
+                                 | otherwise               -> pure ()
+@@ -389,7 +390,7 @@
+ 
+     held pos t = refuse pos [iii|this is linear, so what it's put in has to be too: #{shown t}|]
+ 
+-    partial x = refuse (firstPos x) [iii|a function that's given only some of its arguments can't hold something linear: #{shown (typeAt x)}|]
++    partial x = if bug "Partial" then pure () else refuse (firstPos x) [iii|a function that's given only some of its arguments can't hold something linear: #{shown (typeAt x)}|]
+ 
+     unnamed x = refuse (firstPos x) [iii|this is only viewed, so nothing would use it up. It needs a name: #{shown (typeAt x)}|]
+ 
+@@ -441,7 +442,7 @@
+         put (M.fromList vs <> outer)
+         dead  <- check
+         ends  <- get
+-        unless dead $ forM_ vs $ \(v, _) -> case M.lookup v ends of
++        unless (dead || bug "Forget") $ forM_ vs $ \(v, _) -> case M.lookup v ends of
+             Just (Own t) | not (ordinary t) -> refuse pos [iii|#{renderName v} isn't used up, and it's linear: #{shown t}|]
+             _ -> pure ()
+         let names = S.fromList (map fst vs)
+@@ -458,7 +459,7 @@
+         PVar v       -> pure [(v, if how == Owning then Own t else Viewed Nothing t)]
+         PViewed      -> pure []
+         PWild        -> do
+-            unless (how == Viewing || ordinary t) $
++            unless (bug "Wild" || how == Viewing || ordinary t) $
+                 refuse pos [iii|_ can't be for something linear, as nothing would use it up: #{shown t}|]
+             pure []
+         PDataCon c ps -> parts c ps
+@@ -477,9 +478,9 @@
+             let g = withoutMarks (tidy s)
+             case matchInstantiation (S.fromList (typeVarsInOrder g)) g t of
+                 Right su -> do
+-                    forM_ [ (a, x) | (a, x) <- M.toList su, a `S.notMember` anyIn sigs asked, not (ordinary x) ] $ \(a, x) ->
++                    forM_ [ (a, x) | not (bug "NotAny"), (a, x) <- M.toList su, a `S.notMember` anyIn sigs asked, not (ordinary x) ] $ \(a, x) ->
+                         refuse (nodePos n) [iii|#{renderName v}'s type variable #{renderName a} is only for what's ordinary, and this is linear, or might be: #{shown x}|]
+-                    forM_ [ (c, x) | Pred c (TyVar a) <- asked, Just x <- [M.lookup a su], not (provides sigs ctx c x) ] $ \(c, x) ->
++                    forM_ [ (c, x) | not (bug "NotDrop"), Pred c (TyVar a) <- asked, Just x <- [M.lookup a su], not (provides sigs ctx c x) ] $ \(c, x) ->
+                         refuse (nodePos n) $ if c == "Drop"
+                             then [iii|#{renderName v} needs Drop, and this can't be dropped, so it has to be used up: #{shown x}|]
+                             else [iii|#{renderName v} needs #{renderName c}, and this has an instance only for what's ordinary: #{shown x}|]
+@@ -499,7 +500,7 @@
+ 
+     agrees expected e = do
+         t <- marked e
+-        unless (agree anys expected t) $ refuse (firstPos e)
++        unless (bug "Marks" || agree anys expected t) $ refuse (firstPos e)
+             "this function has to say view for just the same linear parameters as the type that's wanted here"
+ 
+     -- An expression's type, with the marks that are known of it. Anything else has none.

@@ -65,6 +65,7 @@ library
                       TypeSystem.Class
                       TypeSystem.Classes
                       TypeSystem.Common
+                      TypeSystem.Copies
                       TypeSystem.ConstraintSolver
                       TypeSystem.Effects
                       TypeSystem.InferExpression
@@ -74,10 +75,6 @@ library
                       TypeSystem.Linear
                       TypeSystem.Marks
                       TypeSystem.Reach
-                      TypeSystem.Reach.Calls
-                      TypeSystem.Reach.Parts
-                      TypeSystem.Reach.Promises
-                      TypeSystem.Reach.Value
                       TypeSystem.Recursion
                       TypeSystem.RecursiveValues
                       TypeSystem.Signatures

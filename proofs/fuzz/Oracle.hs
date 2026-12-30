@@ -1,11 +1,13 @@
 {-# LANGUAGE LambdaCase, OverloadedStrings #-}
--- | Runs the compiler's ANF with every object's arena tracked. Any use of a freed
--- object (matching on it, calling it, reading its bytes) is a fault.
+-- | Runs the compiler's ANF with every object's arena tracked, and every linear cell. Any
+-- use of a freed object (matching on it, calling it, reading its bytes) is a fault, and so
+-- is a linear cell that's left when the program ends, and a File that's dropped.
 module Oracle (Outcome (..), run) where
 
 import Core.Expression
 import Core.Module (boolConstructor, startPoint)
 import Transform.Anf
+import TypeSystem.Types (MType (..))
 
 import Control.Exception
 import Control.Monad
@@ -26,15 +28,16 @@ data Stop = SFault String | SFail String | SFuel deriving Show
 instance Exception Stop
 
 data Loc = Static | Loc !Int   -- its arena
+         | Cell !Int           -- a linear one, which is on its own
 data V = VI !Int | VW !Word | VB Loc ByteString | VD ByteString Loc [V] | VF Loc (NFun0) (M.Map ByteString V) | VH ByteString
 data NFun0 = NFun0 ByteString [ByteString] (NE)
 
-run :: Int -> NModule t ByteString -> IO Outcome
+run :: Int -> NModule (MType ByteString) ByteString -> IO Outcome
 run fuel0 (NModule fs0) = do
     fuel <- newIORef fuel0; cur <- newIORef (0 :: Int); next <- newIORef (1 :: Int)
-    deadA <- newIORef IS.empty; out <- newIORef []
+    deadA <- newIORef IS.empty; live <- newIORef IS.empty; cells <- newIORef (0 :: Int); out <- newIORef []
     let
-      funs = M.fromList [ (n, (fvs, NFun0 n ps (strip b))) | NFun n _ fvs ps b <- fs0 ]
+      funs = M.fromList [ (n, (fvs, NFun0 n ps ((if "Core.Drop.drop" `B.isPrefixOf` n then finished else id) (strip b)))) | NFun n _ fvs ps b <- fs0 ]
       tick = do { k <- readIORef fuel; when (k <= 0) (throwIO SFuel); writeIORef fuel (k - 1) }
       new = do { a <- readIORef cur; alive "allocating" a; pure (Loc a) }
       alive what a = do { d <- readIORef deadA; when (a `IS.member` d) (throwIO (SFault (what <> " in a freed arena"))) }
@@ -43,10 +46,15 @@ run fuel0 (NModule fs0) = do
           Loc a -> do
               da <- readIORef deadA
               when (a `IS.member` da) $ throwIO (SFault (what <> ": its arena was freed"))
+          Cell c -> do
+              cs <- readIORef live
+              when (c `IS.notMember` cs) $ throwIO (SFault (what <> ": it was linear, and has been freed"))
+      newCell = do { c <- readIORef cells; writeIORef cells (c + 1); modifyIORef' live (IS.insert c); pure (Cell c) }
       call tops (NFun0 n ps b) env args
           | length ps /= length args = throwIO (SFail ("arity " <> C8.unpack n))
           | otherwise = tick >> go tops (M.union (M.fromList (zip ps args)) env) b
       go tops env = \case
+          Bad why -> throwIO (SFault why)
           A a -> pure (atom tops env a)
           L n e b -> do { v <- go tops env e; go tops (M.insert n v env) b }
           R bs b -> do
@@ -60,7 +68,7 @@ run fuel0 (NModule fs0) = do
           Clo m f -> case M.lookup f funs of
               Just (_, fun) -> do { l <- if M.null m then pure Static else new; pure (VF l fun (M.map (\x -> look tops env x) m)) }
               Nothing -> throwIO (SFail "clo")
-          Con c xs -> do { l <- new; pure (VD c l (map (atom tops env) xs)) }
+          Con lin c xs -> do { l <- if lin then newCell else new; pure (VD c l (map (atom tops env) xs)) }
           Bin op a b -> binop op (atom tops env a) (atom tops env b)
           App0 f xs -> do
               tick
@@ -77,20 +85,24 @@ run fuel0 (NModule fs0) = do
               pick _ [] = throwIO (SFail "no match")
               pick v ((p, e) : rest) = match p v >>= \case
                   Nothing -> pick v rest
-                  Just bs -> go tops (M.union (M.fromList bs) env) e
+                  Just (bs, opened) -> do
+                      modifyIORef' live (`IS.difference` IS.fromList opened)
+                      go tops (M.union (M.fromList bs) env) e
+      -- What it binds, and the cells that it opens, which are freed once it's all matched.
       match p v = case p of
-          PWild -> pure (Just [])
-          PVar x -> pure (Just [(x, v)])
-          PLitInt n | VI m <- v -> pure (if n == m then Just [] else Nothing)
-          PLitWord n | VW m <- v -> pure (if n == m then Just [] else Nothing)
+          PWild -> pure (Just ([], []))
+          PVar x -> pure (Just ([(x, v)], []))
+          PLitInt n | VI m <- v -> pure (if n == m then Just ([], []) else Nothing)
+          PLitWord n | VW m <- v -> pure (if n == m then Just ([], []) else Nothing)
           PDataCon c ps -> con c ps v
+          POpen c ps -> con c ps v >>= \r -> pure (case v of { VD _ (Cell k) _ -> (\(bs, os) -> (bs, k : os)) <$> r; _ -> r })
           _ -> pure Nothing
       con c ps = \case
           VD d l xs -> do
               touch "matching" l
               if c /= d || length ps /= length xs then pure Nothing else do
                   rs <- zipWithM match ps xs
-                  pure (concat <$> sequence rs)
+                  pure (mconcat <$> sequence rs)
           _ -> throwIO (SFail "matched a non-constructor")
       bool b = pure (VD (boolConstructor b) Static [])
       binop op a b = case (a, b) of
@@ -154,16 +166,23 @@ run fuel0 (NModule fs0) = do
                 Just (_, f) -> call lazyTops f M.empty [] >>= evaluate >> pure ()
                 Nothing -> throwIO (SFail "no start"))
     case r of
-        Right () -> Fine . reverse <$> readIORef out
+        Right () -> readIORef live >>= \cs -> if IS.null cs then Fine . reverse <$> readIORef out else pure (Fault ("never freed: " <> show (IS.size cs) <> " linear"))
         Left (SFault s) -> pure (Fault s)
         Left (SFail s) -> pure (Stopped s)
         Left SFuel -> pure Timeout
 
-data NE = A (Atom () ByteString) | C CE | L ByteString NE NE | R [(ByteString, NE)] NE
-data CE = App0 (Atom () ByteString) [Atom () ByteString] | Clo (M.Map ByteString ByteString) ByteString | Con ByteString [Atom () ByteString]
+data NE = A (Atom () ByteString) | C CE | L ByteString NE NE | R [(ByteString, NE)] NE | Bad String
+data CE = App0 (Atom () ByteString) [Atom () ByteString] | Clo (M.Map ByteString ByteString) ByteString | Con Bool ByteString [Atom () ByteString]
         | Case0 (Atom () ByteString) [(Pattern ByteString, NE)] | Bin Op (Atom () ByteString) (Atom () ByteString)
 
-strip :: NExpr t ByteString -> NE
+-- | What drop does, which can't be to open a File: that has to be closed.
+finished :: NE -> NE
+finished = \case
+    L v e b -> L v (finished e) (finished b)
+    C (Case0 s as) -> C (Case0 s [ (p, case p of { POpen "Main.File" _ -> Bad "dropped: a File"; _ -> finished e }) | (p, e) <- as ])
+    e -> e
+
+strip :: NExpr (MType ByteString) ByteString -> NE
 strip = \case
     AExpr a -> A (at a)
     NTerminate a -> A (at a)
@@ -172,10 +191,15 @@ strip = \case
     CExpr c -> C $ case c of
         CApp _ f xs -> App0 (at f) (map at xs)
         CMkClo _ m f -> Clo m f
-        CDataCon _ n xs -> Con n (map at (toList xs))
+        CDataCon t n xs -> Con (isLinear t) n (map at (toList xs))
         CCase _ s as -> Case0 (at s) [ (p, strip e) | (p, e) <- as ]
         CBinOp _ op a b -> Bin op (at a) (at b)
     where
+    isLinear = \case
+        MTyApp f _ -> isLinear f
+        MTyArr _ r -> isLinear r
+        MTyCon c   -> "linear " `B.isPrefixOf` c
+
     at :: Atom t ByteString -> Atom () ByteString
     at = \case
         ACon _ c -> ACon () c
