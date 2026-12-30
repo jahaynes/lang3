@@ -1,6 +1,6 @@
 module Optimisation.IdleArenas ( withoutIdleArenas ) where
 
-import Core.Expression (Term (..))
+import Core.Expression (Pattern (..), Term (..))
 import Transform.Anf   (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..))
 
 import           Data.ByteString (ByteString)
@@ -57,14 +57,19 @@ freeless tmp = go
         e@AExpr {}      -> e
         e@NTerminate {} -> e
 
--- | Whether it certainly allocates nothing. A call might.
+-- | Whether it certainly allocates nothing, and frees nothing. A call might.
 quiet :: E t -> Bool
 quiet = \case
     AExpr _                -> True
     CExpr (CBinOp {})      -> True
-    CExpr (CCase _ _ alts) -> all (quiet . snd) alts
+    CExpr (CCase _ _ alts) -> and [ not (opens p) && quiet e | (p, e) <- alts ]
     NLet _ _ e b           -> quiet e && quiet b
     _                      -> False
+    where
+    opens = \case
+        POpen _ _     -> True
+        PDataCon _ ps -> any opens ps
+        _             -> False
 
 alternatives :: (E t -> E t) -> CExpr t ByteString -> CExpr t ByteString
 alternatives f = \case

@@ -4,8 +4,8 @@ module TypeSystem.InferModule ( Imported (..)
                               , inferModuleWith
                               ) where
 
-import Core.Expression             (Expr (..), Term (..), hole)
-import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), declaredInstance, entryPoint, withoutMarksIn)
+import Core.Expression             (Expr (..), Term (..), hole, withoutViews)
+import Core.Module                 (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), TypeSig (..), declaredInstance, entryPoint, mapBodies, withoutMarksIn)
 import Core.Position               (Declared (..), Located (..), Pos, Positions, locate, locateDeclared, renderLocated, renderPos,
                                     unlocated)
 import TypeSystem.CallGraph        (CallGraph (..), createPlan)
@@ -27,7 +27,7 @@ import TypeSystem.TypesCallGraph   (buildModuleGraph)
 import           Control.Monad                    (foldM, forM_, mapAndUnzipM, unless, when)
 import           Control.Monad.Trans.Class        (lift)
 import           Control.Monad.Trans.State.Strict (evalStateT, mapStateT)
-import           Data.Bifunctor                   (first)
+import           Data.Bifunctor                   (bimap)
 import           Data.ByteString                  (ByteString)
 import           Data.Char                        (isAlphaNum)
 import           Data.Containers.ListUtils        (nubOrd)
@@ -57,7 +57,7 @@ import           Data.String.Interpolate          (iii)
 -- variables are implicitly quantified.
 inferModule :: Module (Expr Pos ByteString) ByteString
             -> Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString)
-inferModule = first renderLocated . inferModuleWith mempty
+inferModule = bimap renderLocated (mapBodies withoutViews) . inferModuleWith mempty
 
 data Imported s =
     Imported { importedEnv         :: !(Env s)
@@ -279,6 +279,8 @@ checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t 
     ci <- maybe (failS [iii|unknown class #{renderName c} in instance #{described}|]) pure
                 (M.lookup c (ceClasses ce))
 
+    when (isLinear t) $ failS [iii|instance #{described}: a linear type can't have an instance yet|]
+
     (k, vs) <- case splitTyCon t of
         Just (k, args) | Just vs <- traverse asVar args, length (nubOrd vs) == length vs -> pure (k, vs)
         _ -> failS [iii|
@@ -322,6 +324,11 @@ checkInstance tyKinds clKinds ownClasses ownTypes ce defn@(InstanceDefn ctx c t 
 
     where
     described = renderPred (Pred c t)
+
+    isLinear = \case
+        TyKind _ _ -> True
+        TyApp f _  -> isLinear f
+        _          -> False
 
     asVar = \case
         TyVar v                                              -> Just v
@@ -390,7 +397,14 @@ dataDefnToType kinds env (DataDefn typeName params dcons) =
 
     where
     declared = S.fromList params
-    resultTy = foldl TyApp (TyCon typeName) (zipWith param params (maybe [] parameterKinds (M.lookup typeName kinds) <> repeat Star))
+    -- It can be of either kind, unless there's never anything in it.
+    whole = if all null [ fields | DCon _ fields <- dcons ] then TyCon typeName else TyKind (TyVar kindVar) typeName
+
+    inEither = if whole == TyCon typeName then id else withItself (TyVar kindVar) typeName
+
+    kindVar = "kind$"
+
+    resultTy = foldl TyApp whole (zipWith param params (maybe [] parameterKinds (M.lookup typeName kinds) <> repeat Star))
 
     param v = \case
         KEffect -> TyEff (Effect mempty (S.singleton v))
@@ -399,7 +413,7 @@ dataDefnToType kinds env (DataDefn typeName params dcons) =
     go (DCon dc fields) =
         let escaping = foldMap freeInType fields S.\\ declared
         in if S.null escaping
-            then (dc, Forall params [] (tyArr fields resultTy)) <$ do
+            then (dc, Forall (params <> [ kindVar | whole /= TyCon typeName ]) [] (tyArr (map inEither fields) resultTy)) <$ do
                 forM_ (filter (`S.notMember` declared) (concatMap effectVarsOf fields)) undeclared
                 forM_ (filter ((> 1) . S.size . effectVars) (concatMap effectsOf fields)) severalVars
             else failS [iii|
@@ -516,7 +530,7 @@ solve slots who rigid members own cs = do
 
     effects <- solveEffects who rigid inputs (within <> noSlot)
 
-    let solved = mapEffects effects . substituteType su
+    let solved = mapEffects effects . settleKinds (== "linear") . substituteType su
 
     forM_ (map solved own) $ \t -> do
         let shown = M.fromListWith (<>) (S.toList (keeps slots t))

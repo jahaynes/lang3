@@ -29,6 +29,7 @@ emitAssembly prog = do
     funs <- traverse (function ctx) (M.elems (programFunctions prog))
     pure . toLazyByteString $ mconcat
         [ ".build_version macos, 11, 0\n"
+        , ".ifndef L3_DEBUG\n.equ L3_DEBUG, 0\n.endif\n.ifndef L3_POISON\n.equ L3_POISON, 0\n.endif\n"
         , ".text\n"
         , ".globl _l3_start\n.p2align 2\n_l3_start:\n"
         , ins "mov sp, x0"
@@ -113,6 +114,33 @@ instr out = \case
         , ins "bl _l3_out_of_memory"
         , "1:\n"
         ]
+    AllocLinear d n      -> pure $ mconcat
+        [ linearHeap
+        , op2 "ldr" (reg d) (field scratch n)
+        , ins [i|cbz #{reg d}, 1f|]
+        , op2 "ldr" (reg scratch') (field d 0)
+        , op2 "str" (reg scratch') (field scratch n)
+        , ins "b 2f"
+        , "1:\n"
+        , op2 "ldr" (reg d) (field scratch 0)
+        , op3 "add" (reg scratch') (reg d) [i|\##{8 * n}|]
+        , op2 "str" (reg scratch') (field scratch 0)
+        , op2 "ldr" (reg scratch) (field scratch 1)
+        , op2 "cmp" (reg scratch') (reg scratch)
+        , ins "b.ls 2f"
+        , ins "bl _l3_out_of_memory"
+        , "2:\n"
+        ]
+    Free s n             -> pure $ mconcat
+        [ linearHeap
+        , op2 "ldr" (reg scratch') (field scratch n)
+        , op2 "str" (reg scratch') (field s 0)
+        , op2 "str" (reg s) (field scratch n)
+        , ".if L3_POISON + L3_DEBUG\n"
+        , loadInt scratch' (-0x5A5A5A5A5A5A5A5B)
+        , foldMap (\o -> op2 "str" (reg scratch') (field s o)) [1 .. n - 1]
+        , ".endif\n"
+        ]
     WriteHeap d o s      -> pure (memory "str" s (reg d) o)
     ReadHeap d s o       -> pure (memory "ldr" d (reg s) o)
     HostArg k s          -> pure (memory "str" s "sp" k)
@@ -121,6 +149,13 @@ instr out = \case
     ArgIn d k            -> pure (loadAddr scratch "args" <> memory "ldr" d (reg scratch) k)
     Spill k s            -> pure (memory "str" s "sp" (out + k))
     Reload d k           -> pure (memory "ldr" d "sp" (out + k))
+
+-- | Its address, in scratch. See 'CodeGen.Arena.linearSizes'.
+linearHeap :: Builder
+linearHeap = op2 "adrp" (reg scratch) "_l3_linear@PAGE" <> op3 "add" (reg scratch) (reg scratch) "_l3_linear@PAGEOFF"
+
+field :: Reg -> Int -> Builder
+field r o = [i|[#{reg r}, \##{8 * o}]|]
 
 terminator :: Ctx -> Maybe Label -> Terminator Reg Label -> Builder
 terminator ctx next = \case

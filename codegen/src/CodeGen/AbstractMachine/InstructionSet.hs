@@ -38,6 +38,10 @@ data Instr l
     | LoadFunAddr !R !l
     | Call !R !(Callee l) ![R]
     | Alloc !R !Int
+    | AllocLinear !R !Int
+      -- ^ not in an arena: it's there until it's freed
+    | Free !R !Int
+      -- ^ what AllocLinear made, of as many words
     | WriteHeap !R !Int !R
     | ReadHeap !R !R !Int
     | Host !(Maybe R) !HostFunction ![R]

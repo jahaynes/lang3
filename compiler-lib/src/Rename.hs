@@ -362,6 +362,7 @@ renameType env = go
         TyApp f x    -> TyApp <$> go f <*> go x
         TyEff e      -> pure (TyEff e)
         TyNoSlot t   -> TyNoSlot <$> go t
+        TyKind k t   -> TyKind k <$> resolve env Types t
         TyMark m t   -> TyMark m <$> go t
 
 renamePred :: Env -> Pred ByteString -> Either (Located ByteString) (Pred ByteString)

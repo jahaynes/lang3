@@ -247,7 +247,8 @@ data TypeAtom = One (Type ByteString)
 -- type.
 parseTypeAtom :: Parser ParseState TypeAtom
 parseTypeAtom = notAtLineStart
-    (   (One . TyVar <$> parseLowerStart)
+    (   (One . TyKind linear <$> (token (TLowerStart "linear") *> parseConName))
+    <|> (One . TyVar <$> parseLowerStart)
     <|> (One . TyCon <$> parseConName)
     <|> (One (TyCon (builtin unitConstructor)) <$ parseUnit)
     <|> (One . TyEff <$> parseEffects)

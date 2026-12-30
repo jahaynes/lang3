@@ -1,6 +1,9 @@
 module TypeSystem.Reach ( Node (..)
                         , Reached (..)
+                        , arenaMark
                         , checkReach
+                        , firstPos
+                        , typeAt
                         ) where
 
 import Core.Expression
@@ -99,7 +102,15 @@ relevant sigs t e = hasMarks t || any interesting (S.toList (freeVars e)) || con
     -- What's matched can have a function that needs promises kept.
     matches = \case
         PDataCon c ps -> promises c || any matches ps
+        POpen c ps    -> promises c || any matches ps
+        PView c ps    -> promises c || any matches ps
         _             -> False
+
+-- | f, of f @tmp.
+arenaMark :: Expr t Name -> Maybe (Expr t Name)
+arenaMark = \case
+    App _ (Term (Var _ a)) [_, f] | a == at -> Just f
+    _                                       -> Nothing
 
 at, new :: Name
 at  = "Core.Allocator." <> arenaAt
@@ -311,6 +322,8 @@ value env expected = \case
 
     matched t v = \case
         PVar x        -> [(x, v)]
+        PView c ps    -> matched t v (PDataCon c ps)
+        POpen c ps    -> matched t v (PDataCon c ps)
         PDataCon c ps ->
             let Scheme _ ct     = constructor c
                 (fields, whole) = fromMaybe ([], ct) (arrowOf (plain ct))

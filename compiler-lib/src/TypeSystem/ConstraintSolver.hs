@@ -1,6 +1,8 @@
 module TypeSystem.ConstraintSolver ( Constraint (..)
                                    , compose
                                    , freeInType
+                                   , ordinary
+                                   , settleKinds
                                    , solveGroup
                                    , unifies
                                    ) where
@@ -158,6 +160,13 @@ unifies (TyEff e) (TyEff e') = unifyMany (effectVar e) (effectVar e')
 
 unifies (TyNoSlot t1) (TyNoSlot t2) = unifies t1 t2
 
+-- One whose kind isn't known yet is whichever the other is.
+unifies (TyKind k c) (TyKind k' c') | c == c' = unifies k k'
+unifies (TyKind k@(TyVar _) c) (TyCon c') | c == c' = unifies k ordinary
+unifies (TyCon c') (TyKind k@(TyVar _) c) | c == c' = unifies k ordinary
+unifies (TyKind (TyCon k) c) (TyCon c') | c == c', TyCon k == ordinary = pure (Subst mempty)
+unifies (TyCon c') (TyKind (TyCon k) c) | c == c', TyCon k == ordinary = pure (Subst mempty)
+
 -- f{e} at a type with no slot. That e is {} is for whoever has the f's type
 -- scheme to say: see 'Keeps'.
 unifies (TyApp (TyVar f) (TyEff _)) t | not (givenEffect t) = f `bind` TyNoSlot t
@@ -166,6 +175,22 @@ unifies t (TyApp (TyVar f) (TyEff _)) | not (givenEffect t) = f `bind` TyNoSlot 
 unifies (TyApp f1 x1) (TyApp f2 x2) = unifyMany [f1, x1] [f2, x2]
 
 unifies t1 t2 = Left $ fromString [iii|Unification fail: #{renderShape t1} <-> #{renderShape t2}|]
+
+ordinary :: IsString s => Type s
+ordinary = TyCon "ordinary"
+
+-- | What's settled as ordinary, and what nothing says the kind of, is.
+settleKinds :: Eq s => (s -> Bool) -> Type s -> Type s
+settleKinds isLinear = go
+    where
+    go = \case
+        TyKind (TyCon k) c | isLinear k -> TyKind (TyCon k) c
+        TyKind _ c                      -> TyCon c
+        TyArr ps e r                    -> TyArr (map go ps) e (go r)
+        TyApp f x                       -> TyApp (go f) (go x)
+        TyNoSlot t                      -> TyNoSlot (go t)
+        TyMark m t                      -> TyMark m (go t)
+        t                               -> t
 
 givenEffect :: Type s -> Bool
 givenEffect = \case
@@ -192,6 +217,7 @@ freeInType (t1 `TyApp` t2) = freeInType t1 `S.union` freeInType t2
 freeInType TyEff{}         = S.empty
 freeInType (TyNoSlot t)      = freeInType t
 freeInType (TyMark _ t)      = freeInType t
+freeInType (TyKind k _)      = freeInType k
 
 -- | While solving, an arrow's effect variable doesn't yet say anything.
 renderShape :: (Ord s, Show s) => Type s -> String

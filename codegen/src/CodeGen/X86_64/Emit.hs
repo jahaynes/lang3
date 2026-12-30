@@ -2,6 +2,7 @@ module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
+import CodeGen.Arena                          (linearSizes)
 import CodeGen.Assembly                       (Placed (..), argArea, comparison, hostArgArea, ins, inverse, mangle, placed, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
 import CodeGen.RegisterMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Program (..), Reg (..), Terminator (..))
@@ -26,6 +27,7 @@ emitAssembly prog = do
     funs <- traverse (function ctx) (M.elems (programFunctions prog))
     pure . toLazyByteString $ mconcat
         [ ".intel_syntax noprefix\n"
+        , ".ifndef L3_DEBUG\n.equ L3_DEBUG, 0\n.endif\n.ifndef L3_POISON\n.equ L3_POISON, 0\n.endif\n"
         , ".text\n"
         , runtime (sym (programEntry prog))
         , mconcat funs
@@ -37,6 +39,7 @@ emitAssembly prog = do
         , mconcat (zipWith static [0 ..] (programStatics prog))
         , ".bss\n.balign 8\n"
         , "l3_hp: .zero 8\nl3_heap_end: .zero 8\nl3_arena_in_use: .zero 8\n"
+        , [i|l3_linear: .zero #{8 * linearSizes}\n|]
         , "l3_args: .zero ", intDec (8 * max 1 (argArea prog)), "\n"
         , ".section .note.GNU-stack, \"\", @progbits\n"
         ]
@@ -105,6 +108,30 @@ instr = \case
         , ins "ja l3_out_of_memory"
         , op2 "mov" "qword ptr [rip + l3_hp]" (reg scratch)
         ]
+    AllocLinear d n      -> pure $ mconcat
+        [ op2 "mov" (reg d) (linearHeap n)
+        , op2 "test" (reg d) (reg d)
+        , ins "jz 1f"
+        , op2 "mov" (reg scratch) (field d 0)
+        , op2 "mov" (linearHeap n) (reg scratch)
+        , ins "jmp 2f"
+        , "1:\n"
+        , op2 "mov" (reg d) (linearHeap 0)
+        , op2 "lea" (reg scratch) [i|[#{reg d} + #{8 * n}]|]
+        , op2 "cmp" (reg scratch) (linearHeap 1)
+        , ins "ja l3_out_of_memory"
+        , op2 "mov" (linearHeap 0) (reg scratch)
+        , "2:\n"
+        ]
+    Free s n             -> pure $ mconcat
+        [ op2 "mov" (reg scratch) (linearHeap n)
+        , op2 "mov" (field s 0) (reg scratch)
+        , op2 "mov" (linearHeap n) (reg s)
+        , ".if L3_POISON + L3_DEBUG\n"
+        , op2 "movabs" (reg scratch) "0xA5A5A5A5A5A5A5A5"
+        , foldMap (\o -> op2 "mov" (field s o) (reg scratch)) [1 .. n - 1]
+        , ".endif\n"
+        ]
     WriteHeap d o s      -> pure (op2 "mov" (field d o) (reg s))
     ReadHeap d s o       -> pure (op2 "mov" (reg d) (field s o))
     HostArg k s          -> pure (op2 "mov" [i|qword ptr [rsp + #{8 * k}]|] (reg s))
@@ -113,6 +140,10 @@ instr = \case
     ArgIn d k            -> pure (op2 "mov" (reg d) (arg k))
     Spill k s            -> pure (op2 "mov" (slot k) (reg s))
     Reload d k           -> pure (op2 "mov" (reg d) (slot k))
+
+-- | See 'linearSizes'.
+linearHeap :: Int -> Builder
+linearHeap k = [i|qword ptr [rip + l3_linear + #{8 * k}]|]
 
 terminator :: Ctx -> Maybe Label -> Terminator Reg Label -> Builder
 terminator ctx next = \case

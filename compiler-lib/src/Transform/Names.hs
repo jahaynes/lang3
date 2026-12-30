@@ -15,7 +15,7 @@ module Transform.Names ( anfTemp
                        , withRenames
                        ) where
 
-import TypeSystem.Types (Type (..), renderName)
+import TypeSystem.Types (Type (..), linearName, renderName)
 
 import           Control.Monad.Trans.RWS.Strict (RWST, asks, local)
 import           Data.ByteString                (ByteString)
@@ -57,6 +57,7 @@ specialisationName origName args =
                         in mangle f ++ "(" ++ intercalate "_" (map mangle xs) ++ ")"
         TyEff _      -> "{}"
         TyNoSlot t   -> mangle t
+        TyKind _ t   -> renderName (linearName t)
         TyMark _ t   -> mangle t
         TyArr ps _ r -> "(" ++ intercalate "_" (map mangle ps) ++ "->" ++ mangle r ++ ")"
 

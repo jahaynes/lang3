@@ -18,6 +18,7 @@ import qualified Transform.NamesTest
 import qualified TypeSystem.CheckProgramTest
 import qualified TypeSystem.EffectsTest
 import qualified TypeSystem.InferTest
+import qualified TypeSystem.LinearTest
 import qualified TypeSystem.ReachTest
 import qualified TypeSystem.RulesTest
 
@@ -29,6 +30,7 @@ main = defaultMain $ testGroup "compiler-lib"
     , Parse.ModuleTest.tests
     , LoaderTest.tests
     , TypeSystem.InferTest.tests
+    , TypeSystem.LinearTest.tests
     , TypeSystem.ReachTest.tests
     , TypeSystem.RulesTest.tests
     , TypeSystem.EffectsTest.tests

@@ -3,13 +3,14 @@ module TypeSystem.CheckProgram ( CheckedModule (..)
                                , inferProgram
                                ) where
 
-import Core.Expression        (Expr)
-import Core.Module            (Module, ModuleName, inImportOrder, unqualifyOwn)
+import Core.Expression        (Expr, withoutViews)
+import Core.Module            (Module, ModuleName, inImportOrder, mapBodies, unqualifyOwn)
 import Core.Position          (renderLocated)
 import Loader                 (LoadedModule (..))
 import Transform.Arenas       (withoutArenas)
 import TypeSystem.InferModule (inferModuleWith)
 import TypeSystem.Interface   (Interface, imported, interfaceOf)
+import TypeSystem.Linear      (checkLinear)
 import TypeSystem.Marks       (checkMarks)
 import TypeSystem.Reach       (checkReach)
 import TypeSystem.Signatures  (Signatures, signaturesOf)
@@ -36,7 +37,8 @@ checkProgram = inImportOrder "checked" (\m -> (lmName m, lmImports m)) $
         let known = foldMap (snd . snd) named :: Signatures
             sigs  = signaturesOf known md inferred <> known
         reached  <- named' (checkReach sigs md inferred)
-        let typed = withoutArenas reached inferred
+        named' (checkLinear sigs reached)
+        let typed = mapBodies withoutViews (withoutArenas reached inferred)
         iface <- interfaceOf name exports deps typed
         pure ((iface, sigs), CheckedModule name imports deps iface typed)
 

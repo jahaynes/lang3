@@ -9,7 +9,7 @@ import Core.FreeVars               (freeVars)
 import Core.Position               (Located (..), Pos, locate, unlocated)
 import TypeSystem.Class
 import TypeSystem.Common
-import TypeSystem.ConstraintSolver (Constraint (..))
+import TypeSystem.ConstraintSolver (Constraint (..), ordinary)
 import TypeSystem.Effects
 import TypeSystem.Types
 
@@ -201,15 +201,36 @@ inferPattern _ PWild = do
     tv <- freshTVar
     pure ([], tv, mempty)
 
-inferPattern env (PDataCon c ps) = do
+inferPattern env (PDataCon c ps) = inferMatch (Just ordinary) env c ps
+inferPattern env (POpen c ps)    = inferMatch (Just linear) env c ps
+inferPattern env (PView c ps)    = inferMatch Nothing env c ps
+
+-- | A constructor doesn't say which kind of data it's of: how it's matched can.
+inferMatch :: (IsString s, Ord s, Show s) => Maybe (Type s)
+           -> Env s
+           -> s
+           -> [Pattern s]
+           -> Infer s ( [Constraint s]
+                      , Type s
+                      , Env s )
+inferMatch kind env c ps = do
     subs <- mapM (inferPattern env) ps
     let (css, ts, bindingss) = unzip3 subs
-    (openCs, ct)     <- instantiateCon Contravariant c =<< lookupCon env c
+    (kindCs, (openCs, ct)) <- fmap (\r@(_, t) -> ([ Equal k k' | Just k <- [kind], Just k' <- [kindOf t] ], r))
+                                  . instantiateCon Contravariant c =<< lookupCon env c
     (fieldCs, resTy) <- constructorApp c ct ts
     bindings         <- mergeBindings "a pattern" bindingss
-    pure ( openCs ++ concat css ++ fieldCs
+    pure ( kindCs ++ openCs ++ concat css ++ fieldCs
          , resTy
          , bindings )
+
+-- | What says which kind of data a constructor makes, given its type.
+kindOf :: Type s -> Maybe (Type s)
+kindOf = \case
+    TyArr _ _ r -> kindOf r
+    TyApp f _   -> kindOf f
+    TyKind k _  -> Just k
+    _           -> Nothing
 
 -- | The variables bound by a constructor pattern's sub-patterns, or by a
 -- function's parameters. A variable may only be bound once in either.

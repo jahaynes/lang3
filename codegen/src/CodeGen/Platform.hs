@@ -59,7 +59,7 @@ buildExecutable mode platform files libraries out prog = do
     build lib numbered = do
         asm <- except (platformAssembly platform prog)
         liftIO (BL.writeFile asmFile asm)
-        tool (platformAssembler platform) ["-o", objFile, asmFile]
+        tool (platformAssembler platform) (concat [ platformDefine platform "L3_DEBUG" 1 | mode == Debug ] <> ["-o", objFile, asmFile])
         objects <- traverse (object lib) numbered
         defined <- S.unions <$> traverse definedSymbols objects
         case [ f | f <- hostFunctions prog, (platformSymbolPrefix platform <> hostSymbol f) `S.notMember` defined ] of

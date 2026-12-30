@@ -134,7 +134,7 @@ rightAssoc operand symbol = do
     (symbol <*> pure x <*> rightAssoc operand symbol) <|> pure x
 
 parseApply :: Parser ParseState (Expr Pos ByteString)
-parseApply = parseCase <|> parseApp <?> "an expression"
+parseApply = parseCase <|> parseView <|> parseOpen <|> parseApp <?> "an expression"
 
     where
     parseApp = do
@@ -175,6 +175,32 @@ parseCase = do
     scrut     <- token TCase *> parseExpr <* token TOf
     (a, alts) <- parseAlternatives1 parseAlt
     pure $ Case pos scrut (a : alts)
+
+-- | view e of ... leaves e as it is, whichever kind of data it is.
+parseView :: Parser ParseState (Expr Pos ByteString)
+parseView = matching (token TView) PView "view"
+
+-- | open e of ... uses up something linear. It's an ordinary name anywhere else.
+parseOpen :: Parser ParseState (Expr Pos ByteString)
+parseOpen = matching (token (TLowerStart "open")) POpen "open"
+
+-- | How it's matched goes all the way down.
+matching :: Parser ParseState () -> (ByteString -> [Pattern ByteString] -> Pattern ByteString) -> ByteString -> Parser ParseState (Expr Pos ByteString)
+matching keyword constructor name = do
+    pos       <- here
+    scrut     <- keyword *> parseExpr <* token TOf
+    (a, alts) <- parseAlternatives1 parseAlt
+    if any (isCon . fst) (a : alts)
+        then pure (Case pos scrut [ (whole p, e) | (p, e) <- a : alts ])
+        else because (name <> " has to have a pattern with a constructor")
+    where
+    whole = \case
+        PDataCon c ps -> constructor c (map whole ps)
+        p             -> p
+
+    isCon = \case
+        PDataCon _ _ -> True
+        _            -> False
 
 parsePattern :: Parser ParseState (Pattern ByteString)
 parsePattern = conApp <|> parseAtomicPattern <?> "a pattern"

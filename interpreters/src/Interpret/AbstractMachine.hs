@@ -96,6 +96,13 @@ runAbstractMachine maxCalls prog = enter start (entryAddr prog)
         Alloc d n        ->
             let (m', addr) = alloc m n
             in pure (set m' d addr)
+        AllocLinear d n  -> step m (Alloc d n)
+        -- Its address isn't used again, so anything that still needs it fails.
+        Free s n         -> do
+            addr <- reg m s
+            if all (`IM.member` heap m) [addr .. addr + n - 1]
+                then pure m { heap = foldr IM.delete (heap m) [addr .. addr + n - 1] }
+                else failWith [i|#{addr} is freed, but isn't allocated|]
         WriteHeap d o s  -> do
             addr <- (+ o) <$> reg m d
             v    <- reg m s

@@ -56,6 +56,7 @@ unqualifyMain md =
         TyEff e      -> TyEff e
         TyNoSlot t   -> TyNoSlot (ty t)
         TyMark m t   -> TyMark m (ty t)
+        TyKind k t   -> TyKind (ty k) (u t)
 
     expr = \case
         Term tm        -> Term (term tm)

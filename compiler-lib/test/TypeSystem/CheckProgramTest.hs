@@ -51,10 +51,10 @@ tests = testGroup "CheckProgram"
                     [ ("A.k",    "forall a0 b0. (a0, b0) -> a0")
                     , ("A.flip", "forall a0 b0 c0. ((a0, b0) -> c0, b0, a0) -> c0") ]
 
-        , testCase "constructors have their type schemes" $
+        , testCase "constructors have their type schemes, which are also of whether they're linear" $
             ifaceOf [("A", "T a = C a Int | D")] "A" >>= \iface ->
                 fmap render (ifaceConstructors iface) @?= M.fromList
-                    [ ("A.C", "forall a0. (a0, Int) -> A.T a0"), ("A.D", "forall a0. A.T a0") ]
+                    [ ("A.C", "forall a0 b0. (a0, Int) -> A.T a0"), ("A.D", "forall a0 b0. A.T a0") ]
 
         , testCase "arities count a definition's parameters, not its type's" $
             ifaceOf [("A", "f x y = x + y\ng = f\nh = 1")] "A" >>= \iface ->
@@ -63,7 +63,7 @@ tests = testGroup "CheckProgram"
         , testCase "hold what the module re-exports" $
             ifaceOf [("A", "id x = x\nf n = n + 1\nT a = C a"), ("B", "import A\nexport (id, T(..))")] "B" >>= \iface -> do
                 fmap render (ifaceFunctions iface)    @?= M.fromList [("A.id", "forall a0. a0 -> a0")]
-                fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0. a0 -> A.T a0")]
+                fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0 b0. a0 -> A.T a0")]
                 ifaceTypes iface                      @?= M.fromList [("A.T", KArr Star Star)]
                 ifaceArities iface                    @?= M.fromList (("A.id", 1) : coreArities)
                 M.keys (ifaceGenerics iface)          @?= "A.id" : coreGenerics

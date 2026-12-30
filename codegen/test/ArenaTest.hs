@@ -184,6 +184,28 @@ tests = testGroup "Arenas"
                      (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "200000\nyes\n"
         ]
 
+    , testGroup "what's linear is freed once it's opened"
+
+        [ testCase "by a sort, which has nothing left" $
+            prints (linear <> "main () =\n    putLine (if inOrder 0 (sort (build 2000 7 Nil)) then \"yes\" else \"no\")\n    putLine (I.toDecimal (A.linearHeld ()))") "" "yes\n0\n"
+
+        , testCase "and what isn't opened yet is there" $
+            prints (linear <> "main () =\n    let xs = reverse (build 100 7 Nil)\n    putLine (I.toDecimal (A.linearHeld ()))\n    putLine (if free xs then \"wrong\" else I.toDecimal (A.linearHeld ()))") "" "2400\n0\n"
+
+        , testCase "so its cells are used again" $
+            prints (linear <> "again : (Int, linear List Int) -> linear List Int\nagain n xs = if n == 0 then xs else again (n - 1) (reverse xs)\nmain () =\n    let xs = again 100000 (build 1000 7 Nil)\n    putLine (if free xs then \"wrong\" else \"done\")\n    putLine (I.toDecimal (A.linearHeld ()))") "" "done\n0\n"
+
+        , testCase "and not one that a later alternative needs" $
+            prints (linear <> "f : linear List Int -> Int\nf xs = open xs of\n    Cons 1 (Cons 2 (Cons 3 rest)) -> if free rest then 0 else 1\n    Cons 1 (Cons b rest) -> if free rest then 0 else b\n    Cons a rest -> if free rest then 0 else a * 100\n    Nil -> 7\nmain () =\n    putLine (I.toDecimal (f (Cons 1 (Cons 2 (Cons 4 Nil)))))\n    putLine (I.toDecimal (f (Cons 5 Nil) + f Nil))\n    putLine (I.toDecimal (A.linearHeld ()))") "" "2\n507\n0\n"
+
+        , testCase "with elements in an arena" $
+            prints (linear <> "join : (Bytes, linear List Bytes) -> Bytes\njoin s xs = open xs of\n    Nil -> s\n    Cons x rest -> join (s <> x) rest\nmain () =\n    @tmp\n    putLine (join @tmp \"\" (reverse (Cons ((<>) @tmp \"c\" \"d\") (Cons \"b\" (Cons \"a\" Nil)))))\n    putLine (I.toDecimal (A.linearHeld ()))") "" "abcd\n0\n"
+
+        , testCase "but only 62 fields fit" $
+            load Release mempty ("Big = Big" <> C8.replicate 1 ' ' <> C8.unwords (replicate 63 "Int") <> "\nbig : () -> linear Big\nbig () = Big " <> C8.unwords (replicate 63 "1") <> "\nmain () =\n    let b = big ()\n    open b of\n        Big " <> C8.unwords [ C8.pack ('x' : show n) | n <- [1 .. 63 :: Int] ] <> " -> putLine (I.toDecimal x1)")
+                >>= either (\e -> e @?= "Main.Big has too many fields to be linear: the most is 62") (const (assertFailure "accepted"))
+        ]
+
     , testCase "assertEmpty can't pass on WebAssembly, as nothing's freed" $
         wasmGives "main () =\n    A.assertEmpty ()\n    putLine \"empty\""
                   (ExitFailure 1, "", "assertEmpty: this can't be checked here, as nothing is freed yet on WebAssembly or in the interpreters\n")
@@ -194,6 +216,67 @@ tests = testGroup "Arenas"
     where
     build  = "build : (Int, List Int) -> List Int\nbuild n acc = if n == 0 then acc else build (n - 1) (Cons (n * 7919 - n * 7919 / 101 * 101) acc)\n"
     sorted = "inOrder : List Int -> Bool\ninOrder xs = case xs of\n    Cons x (Cons y t) -> x <= y && inOrder (Cons y t)\n    _ -> True\n"
+
+    linear = C8.unlines
+        [ "reverseOnto : (linear List a, linear List a) -> linear List a"
+        , "reverseOnto done xs = open xs of"
+        , "    Nil -> done"
+        , "    Cons x rest -> reverseOnto (Cons x done) rest"
+        , ""
+        , "reverse : linear List a -> linear List a"
+        , "reverse xs = reverseOnto Nil xs"
+        , ""
+        , "merge : (linear List Int, linear List Int, linear List Int) -> linear List Int"
+        , "merge done xs ys = open xs of"
+        , "    Nil -> reverseOnto ys done"
+        , "    Cons x xs2 -> open ys of"
+        , "        Nil -> reverseOnto (Cons x xs2) done"
+        , "        Cons y ys2 ->"
+        , "            if x <= y then merge (Cons x done) xs2 (Cons y ys2)"
+        , "            else merge (Cons y done) (Cons x xs2) ys2"
+        , ""
+        , "Halves = Halves (linear List Int) (linear List Int)"
+        , ""
+        , "split : (linear List Int, linear List Int, linear List Int) -> linear Halves"
+        , "split xs a b = open xs of"
+        , "    Nil -> Halves a b"
+        , "    Cons x rest -> split rest (Cons x b) a"
+        , ""
+        , "sort : linear List Int -> linear List Int"
+        , "sort xs ="
+        , "    if short xs then xs else"
+        , "        open split xs Nil Nil of"
+        , "            Halves a b -> merge Nil (sort a) (sort b)"
+        , ""
+        , "short : view linear List Int -> Bool"
+        , "short xs = view xs of"
+        , "    Cons x rest -> isEmpty rest"
+        , "    Nil -> True"
+        , ""
+        , "isEmpty : view linear List Int -> Bool"
+        , "isEmpty xs = view xs of"
+        , "    Nil -> True"
+        , "    Cons y rest -> False"
+        , ""
+        , "sum : (Int, view linear List Int) -> Int"
+        , "sum acc xs = view xs of"
+        , "    Nil -> acc"
+        , "    Cons x rest -> sum (acc * 31 / 7 + x - acc * 2) rest"
+        , ""
+        , "inOrder : (Int, linear List Int) -> Bool"
+        , "inOrder least xs = open xs of"
+        , "    Nil -> True"
+        , "    Cons x rest -> if least <= x then inOrder x rest else free rest"
+        , ""
+        , "free : linear List a -> Bool"
+        , "free xs = open xs of"
+        , "    Nil -> False"
+        , "    Cons x rest -> free rest"
+        , ""
+        , "build : (Int, Int, linear List Int) -> linear List Int"
+        , "build n seed xs ="
+        , "    if n == 0 then xs"
+        , "    else build (n - 1) (seed * 1103 + 12345 - (seed * 1103 + 12345) / 65536 * 65536) (Cons seed xs)" ]
 
     -- A hundred cells of three words, and no more.
     long = C8.replicate 100 '-'
@@ -215,7 +298,7 @@ platform :: Platform
 platform = fromMaybe linuxX86_64 thisPlatform
 
 imports :: ByteString
-imports = "import Algorithms.Sort.Merge qualified as M\nimport Collections.List (List(..)) qualified as L\nimport Collections.Map (Map) qualified as M2\nimport Collections.Set (Set) qualified as T\nimport Collections.Stream qualified as S\nimport Core.Allocator qualified as A (assertEmpty, bytesHeld)\nimport Core.Allocator qualified as R (arenaAt, arenaEnter, arenaFree, arenaLeave, arenaNew)\nimport Core.Int qualified as I\nimport String.UTF8.IO qualified as U\n"
+imports = "import Algorithms.Sort.Merge qualified as M\nimport Collections.List (List(..)) qualified as L\nimport Collections.Map (Map) qualified as M2\nimport Collections.Set (Set) qualified as T\nimport Collections.Stream qualified as S\nimport Core.Allocator qualified as A (assertEmpty, bytesHeld, linearHeld)\nimport Core.Allocator qualified as R (arenaAt, arenaEnter, arenaFree, arenaLeave, arenaNew)\nimport Core.Int qualified as I\nimport String.UTF8.IO qualified as U\n"
 
 printsIn :: Mode -> ByteString -> ByteString -> ByteString -> Assertion
 printsIn mode src input output = forM_ [allOptimisations, mempty] (\optimisations -> printsAs mode optimisations [] src input output)

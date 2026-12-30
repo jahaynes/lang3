@@ -9,7 +9,7 @@ import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, matchIns
 import TypeSystem.ConstraintSolver (freeInType)
 import TypeSystem.Interface        (isGeneric)
 import Transform.Names             (specialisationName)
-import TypeSystem.Types            (MType (..), Type (..), eraseEffects, renderName, typeInt)
+import TypeSystem.Types            (MType (..), Type (..), eraseEffects, linearName, renderName, typeInt)
 
 import           Control.Monad.Trans.Class    (lift)
 import           Control.Monad.Trans.RWS.CPS  (RWST, ask, asks, evalRWST, get, put, tell)
@@ -66,6 +66,7 @@ monoType (TyArr ps _ r) = MTyArr <$> traverse monoType ps <*> monoType r
 monoType (TyApp f x)    = MTyApp <$> monoType f <*> monoType x
 monoType (TyEff _)      = pure (MTyCon "{}")
 monoType (TyNoSlot t)     = monoType t
+monoType (TyKind _ t)   = pure (MTyCon (linearName t))
 monoType (TyMark _ t)   = monoType t
 
 type Mono s = RWST -- Reader: the classes and instances, and the generic

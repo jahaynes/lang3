@@ -75,6 +75,7 @@ typeKinds positions imported dataDefns = foldM group (imported <> builtins) (cre
 
     typeNames = \case
         TyCon c      -> [c]
+        TyKind _ c   -> [c]
         TyArr ps _ r -> concatMap typeNames (r : ps)
         TyApp f x    -> typeNames f <> typeNames x
         TyNoSlot t   -> typeNames t
@@ -131,6 +132,7 @@ fitSlots types = go
     -- If its head says: a variable's kind depends on what's around it.
     kindOf = \case
         TyCon c    -> M.lookup c types
+        TyKind _ c -> M.lookup c types
         TyApp f _  | Just (KArr _ k) <- kindOf f -> Just k
         TyNoSlot t -> KArr KEffect <$> kindOf t
         _          -> Nothing
@@ -251,6 +253,7 @@ check cons context whole expected = go [] whole
                 a function type is used as a type of kind #{render su expected} in #{context}
             |]
         TyVar v -> varKind v >>= applied [iii|type variable #{renderName v}|] args
+        TyKind _ c -> go args (TyCon c)
         TyCon c -> maybe (failK [iii|unknown type #{renderName c} in #{context}|])
                          (applied [iii|type #{renderName c}|] args)
                          (M.lookup c cons)

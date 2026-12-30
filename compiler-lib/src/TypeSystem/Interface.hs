@@ -19,7 +19,7 @@ import Core.Position               (renderLocated)
 import TypeSystem.InferModule      (Imported (..), constructorTypes)
 import TypeSystem.Kinds            (Kind, classKinds, typeKinds)
 import TypeSystem.Slots            (Slots, slotsOf)
-import TypeSystem.Types            (DCon (..), DataDefn (..), Polytype (..), Type (..), renderName)
+import TypeSystem.Types            (DataDefn (..), Polytype (..), Type (..), renderName)
 
 import           Data.ByteString         (ByteString)
 import           Data.Bifunctor          (first)
@@ -95,9 +95,8 @@ interfaceOf name exports deps md = do
     let types = M.restrictKeys kinds (S.fromList [ t | DataDefn t _ _ <- getDataDefns md ] `S.intersection` typesOut)
                 `M.union` reexported ifaceTypes typesOut
 
-    ctors <- first renderLocated $ M.unions <$> traverse (constructorTypes kinds)
-                              [ DataDefn t ps [ dc | dc@(DCon c _) <- dcs, c `S.member` consOut ]
-                              | DataDefn t ps dcs <- getDataDefns md ]
+    ctors <- first renderLocated $ (`M.restrictKeys` consOut) . M.unions <$> traverse (constructorTypes kinds)
+                              (getDataDefns md)
 
     let importedGenerics = foldMap ifaceGenerics deps
 

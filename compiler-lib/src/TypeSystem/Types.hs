@@ -15,6 +15,8 @@ module TypeSystem.Types ( DataDefn (..)
                         , layoutEffect
                         , layoutType
                         , layoutTypeAt
+                        , linear
+                        , linearName
                         , mapEffects
                         , withoutMarks
                         , renderEffect
@@ -22,6 +24,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , renderType
                         , splitTyCon
                         , tyApp
+                        , withItself
                         , tyArr
                         , typeBool
                         , typeInt
@@ -36,7 +39,7 @@ import TypeSystem.Class (LitTypes (..))
 import           Data.List   (intercalate, intersperse)
 import           Data.Set    (Set)
 import qualified Data.Set as S
-import           Data.String (IsString)
+import           Data.String (IsString (..))
 
 -- | Type application is curried: @Either a b@ is
 -- @TyApp (TyApp (TyCon "Either") a) b@, and 'TyCon' is always nullary.
@@ -60,7 +63,41 @@ data Type s = TyVar s
             | TyMark !Mark !(Type s)
               -- ^ What a signature promises about memory. Only 'TypeSystem.Marks'
               -- and 'TypeSystem.Reach' see these: see 'withoutMarks'.
+            | TyKind !(Type s) !s
+              -- ^ A data type, and which kind of it: 'linear', or a type variable
+              -- if that's still to be found out. One that's ordinary is only a
+              -- 'TyCon'. In both kinds it has the same constructors.
                 deriving (Eq, Ord)
+
+linear :: IsString s => Type s
+linear = TyCon "linear"
+
+-- | In a data type's fields, what has the type itself in it is of the same kind as the
+-- whole: a linear Tree's children are in a linear List. What it's of is left alone, so a
+-- linear List (List Int) has ordinary lists in it.
+withItself :: Eq s => Type s -> s -> Type s -> Type s
+withItself kind self = go False
+    where
+    -- Whether it's what something is of, that has the type in it.
+    go around t = case t of
+        TyCon c | around || c == self -> TyKind kind c
+        TyApp f x | around || mentions f || mentions x -> TyApp (go True f) (go False x)
+        TyArr ps e r -> TyArr (map (go False) ps) e (go False r)
+        TyNoSlot t'  -> TyNoSlot (go around t')
+        TyMark m t'  -> TyMark m (go around t')
+        _            -> t
+
+    mentions = \case
+        TyCon c      -> c == self
+        TyApp f x    -> mentions f || mentions x
+        TyArr ps _ r -> any mentions (r : ps)
+        TyNoSlot t   -> mentions t
+        TyMark _ t   -> mentions t
+        _            -> False
+
+-- | What a linear one is called where types are only names.
+linearName :: (IsString s, Show s) => s -> s
+linearName t = fromString ("linear " <> renderName t)
 
 data Mark
     = View
@@ -123,6 +160,7 @@ data TypeView s t = VarView s
                   | ArrView [t] (Effect s) t
                   | AppView t t
                   | EffView (Effect s)
+                  | LinearView s
 
 class TypeLike t where
     viewType :: t s -> TypeView s (t s)
@@ -137,6 +175,8 @@ instance TypeLike Type where
         TyEff e      -> EffView e
         TyNoSlot t   -> viewType t
         TyMark _ t   -> viewType t
+        TyKind (TyCon _) t -> LinearView t
+        TyKind _ t   -> ConView t
     arrow ps = TyArr ps mempty
 
 instance TypeLike MType where
@@ -172,6 +212,7 @@ showType t = case viewType t of
     ArrView ps e r -> "(" ++ showParams (map showType ps) ++ layoutArrow show e ++ showType r ++ ")"
     AppView f x    -> "(" ++ showType f ++ " " ++ showType x ++ ")"
     EffView e      -> layoutEffect show e
+    LinearView c   -> "linear " ++ show c
     where
     showParams [p] = p
     showParams ps  = "(" ++ intercalate ", " ps ++ ")"
@@ -189,6 +230,7 @@ layoutTypeAt p0 name = go p0
     go p t = case viewType t of
         VarView v      -> name v
         ConView c      -> name c
+        LinearView c   -> parensIf (p > 1) ("linear " <> name c)
         AppView f x    -> parensIf (p > (1 :: Int)) (go 1 f <> argument f x)
         ArrView ps e r -> parensIf (p > 0) (params ps <> layoutArrow name e <> go 0 r)
         EffView e      -> case (S.toList (effectNames e), S.toList (effectVars e)) of

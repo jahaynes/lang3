@@ -171,7 +171,9 @@ instruction statics shared facts = \case
     StrBin d op a b  -> computes d (StrArith op (value a) (value b)) (StrBin d op (use a) (use b))
 
     Alloc d n        -> let known = new d in (known { objects = S.insert d (objects known) }, Alloc d n)
-
+    -- It could be where something was that's been freed.
+    AllocLinear d n  -> (new d, AllocLinear d n)
+    Free s n         -> (facts, Free (use s) n)
 
     ReadHeap d s o   -> case at (value s) o of
         Just v  -> is d v
@@ -382,6 +384,7 @@ removeDead f = f { funBlocks = map sweep blocks }
     hasEffect = \case
         Call{}              -> True
         Host{}              -> True
+        Free{}              -> True
         Bin _ sign op _ _   -> canFail sign op
         WriteHeap d _ _     -> d `S.notMember` new
         _                   -> False
@@ -403,6 +406,7 @@ withoutOverwritten = snd . foldr step (S.empty, [])
         ReadHeap d _ o -> (S.filter (\(d', o') -> o' /= o && d' /= d) replaced, x : rest)
         Call{}         -> (S.empty, x : rest)
         Host{}         -> (S.empty, x : rest)
+        Free{}         -> (S.empty, x : rest)
         _              -> (maybe id (\d -> S.filter ((/= d) . fst)) (defined x) replaced, x : rest)
 
 -- * Sinking
@@ -513,6 +517,8 @@ defined = \case
     LoadFunAddr d _ -> Just d
     Call d _ _      -> Just d
     Alloc d _       -> Just d
+    AllocLinear d _ -> Just d
+    Free{}          -> Nothing
     WriteHeap{}     -> Nothing
     ReadHeap d _ _  -> Just d
     Host d _ _      -> d
@@ -525,6 +531,7 @@ uses = \case
     Call _ f xs     -> calleeUses f <> xs
     WriteHeap d _ s -> [d, s]
     ReadHeap _ s _  -> [s]
+    Free s _        -> [s]
     Host _ _ xs     -> xs
     _               -> []
 

@@ -116,6 +116,18 @@ WEAK int64_t l3_host_Core_Allocator_bytesHeld(int64_t unit)
     return l3_hp - (char *)(l3_arena_in_use + 1);
 }
 
+/* How many bytes linear things have: those given out, without the ones that
+   have been freed since. */
+WEAK int64_t l3_host_Core_Allocator_linearHeld(int64_t unit)
+{
+    (void)unit;
+    int64_t held = l3_linear[0] - (l3_linear[1] - L3_REGION + sizeof(l3_arena));
+    for (int n = 2; n < L3_LINEAR_SIZES; n++)
+        for (char *p = l3_linear[n]; p; p = *(char **)p)
+            held -= 8 * n;
+    return held;
+}
+
 WEAK void l3_host_Core_IO_putLine(const l3_bytes *s)
 {
     fwrite(s->bytes, 1, (size_t)s->length, stdout);

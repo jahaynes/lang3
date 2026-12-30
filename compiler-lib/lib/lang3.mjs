@@ -197,6 +197,7 @@ function coreHost(heap, runtime) {
             arenaLeave: () => undefined,
             arenaFree: () => undefined,
             bytesHeld: () => -1n,
+            linearHeld: () => -1n,
         },
         "Core.Error": {
             fail: p => { throw new L3Error(heap.text(p)) },

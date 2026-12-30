@@ -65,6 +65,8 @@ instr = \case
     LoadFunAddr d l  -> [i|loadfun #{reg d} #{renderLabel l}|]
     Call d f xs      -> [i|call #{reg d} #{callee f xs}|]
     Alloc d n        -> [i|alloc #{reg d} #{n}|]
+    AllocLinear d n  -> [i|alloc linear #{reg d} #{n}|]
+    Free s n         -> [i|free #{reg s} #{n}|]
     WriteHeap d o s  -> [i|write #{reg d}[#{o}] #{reg s}|]
     ReadHeap d s o   -> [i|read #{reg d} #{reg s}[#{o}]|]
     Host d f xs      -> [i|host #{foldMap ((<> " ") . reg) d}#{hostName f}(#{intercalate ", " (map reg xs)})|]

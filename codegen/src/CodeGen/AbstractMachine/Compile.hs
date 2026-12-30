@@ -3,6 +3,7 @@ module CodeGen.AbstractMachine.Compile ( compileUnits
                                        ) where
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..))
+import CodeGen.Arena                          (linearSizes)
 import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
 import Core.Expression                        (Op (And, Equals, Minus, NotEquals, Or), Pattern (..), Term (..))
 import Core.Module                            (ModuleName, boolConstructor, startPoint, unitConstructor)
@@ -314,11 +315,16 @@ valueC = \case
                 fillClosure cr f er
                 pure cr
 
-    CDataCon _ c xs -> do
+    CDataCon t c xs -> do
         xs' <- traverse atom (toList xs)
         con <- constructor c (length xs')
         r   <- freshReg
-        emit (Alloc r (1 + length xs'))
+        if linearType t
+            then do
+                unless (1 + length xs' < linearSizes) $
+                    failWith [i|#{renderName c} has too many fields to be linear: the most is #{linearSizes - 2}|]
+                emit (AllocLinear r (1 + length xs'))
+            else emit (Alloc r (1 + length xs'))
         writeTag r con
         writeFields r xs'
         pure r
@@ -468,6 +474,13 @@ fillClosure cr f er = do
     emit (LoadFunAddr fp (Fun f))
     emit (WriteHeap cr 0 fp)
     emit (WriteHeap cr 1 er)
+
+-- | What's linear isn't in an arena, and opening it frees it.
+linearType :: Ty -> Bool
+linearType = \case
+    MTyCon c   -> "linear " `C8.isPrefixOf` c
+    MTyApp t _ -> linearType t
+    _          -> False
 
 writeTag :: R -> Con -> Compile ()
 writeTag r con = do
@@ -664,11 +677,15 @@ irrefutable cons ruledOut = \case
     PWild         -> True
     PVar{}        -> True
     PDataCon c ps -> maybe False (onlyOneLeft ruledOut) (M.lookup c cons) && all (irrefutable cons S.empty) ps
+    POpen c ps    -> irrefutable cons ruledOut (PDataCon c ps)
+    PView c ps    -> irrefutable cons ruledOut (PDataCon c ps)
     _             -> False
 
 rulesOut :: Map Name Con -> Pattern Name -> Set Int
 rulesOut cons = \case
     PDataCon c ps | all (irrefutable cons S.empty) ps -> foldMap (S.singleton . conTag) (M.lookup c cons)
+    POpen c ps                                        -> rulesOut cons (PDataCon c ps)
+    PView c ps                                        -> rulesOut cons (PDataCon c ps)
     _                                                 -> S.empty
 
 -- | Whether a constructor is the only one of its type that isn't ruled out.
@@ -676,45 +693,51 @@ onlyOneLeft :: Set Int -> Con -> Bool
 onlyOneLeft ruledOut con = S.fromList [0 .. conCount con - 1] S.\\ ruledOut == S.singleton (conTag con)
 
 match :: R -> Set Int -> Pattern Name -> Label -> Compile () -> Compile ()
-match r0 ruledOut0 pat0 failLbl = go r0 ruledOut0 pat0
+match r0 ruledOut0 pat0 failLbl body0 = go r0 ruledOut0 pat0 [] (\opened -> mapM_ (emit . uncurry Free) opened >> body0)
     where
-    go r ruledOut pat next = case pat of
+    -- What's opened is only freed once all of it has matched, as the next
+    -- alternative would need it otherwise.
+    go r ruledOut pat opened next = case pat of
 
-        PWild -> next
+        PWild -> next opened
 
-        PVar v -> bind v r >> next
+        PVar v -> bind v r >> next opened
+
+        POpen c ps -> go r ruledOut (PDataCon c ps) (opened <> [ (r, 1 + length ps) | not (null ps) ]) next
+
+        PView c ps -> go r ruledOut (PDataCon c ps) opened next
 
         PLitInt n -> do
             l <- freshReg
             emit (Mov l n)
-            testEq r l next
+            testEq r l (next opened)
 
         PLitWord n -> do
             l <- freshReg
             emit (Mov l (fromIntegral n))
-            testEq r l next
+            testEq r l (next opened)
 
         PDataCon c ps -> do
             con <- constructor c (length ps)
             if onlyOneLeft ruledOut con
-                then fields ps 1
+                then fields ps 1 opened
                 else do
                     l <- freshReg
                     emit (Mov l (conTag con))
                     case conRep con of
-                        Immediate -> testEq r l next
+                        Immediate -> testEq r l (next opened)
                         _ -> do
                             t <- freshReg
                             emit (ReadHeap t r 0)
-                            testEq t l (fields ps 1)
+                            testEq t l (fields ps 1 opened)
 
         where
-        fields [] _ = next
-        fields (PWild : ps) off = fields ps (off + 1)
-        fields (p : ps) off = do
+        fields [] _ freed = next freed
+        fields (PWild : ps) off freed = fields ps (off + 1) freed
+        fields (p : ps) off freed = do
             f <- freshReg
             emit (ReadHeap f r off)
-            go f S.empty p (fields ps (off + 1))
+            go f S.empty p freed (fields ps (off + 1))
 
     testEq a b k = do
         c  <- freshReg

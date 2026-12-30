@@ -38,6 +38,7 @@ keeps slots = go
     go t = case spine t [] of
         (TyArr ps _ r, _) -> foldMap go ps <> go r
         (TyNoSlot k, args)  -> S.fromList [ (TyNoSlot k, e) | TyEff e : _ <- [args] ] <> go (foldl TyApp k (drop 1 args))
+        (TyKind _ c, args) -> go (foldl TyApp (TyCon c) args)
         (TyCon c, args)   -> foldMap (inside args) (M.lookup c slots) <> foldMap go args
         (h, args)         -> applied h args <> foldMap go args
 

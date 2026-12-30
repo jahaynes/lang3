@@ -10,6 +10,7 @@
 
 char     *l3_hp, *l3_heap_end;
 l3_arena *l3_arena_in_use;
+char     *l3_linear[L3_LINEAR_SIZES];
 
 /* In the program: runs it on this stack, and passes its result to l3_halt. */
 _Noreturn void l3_start(char *stack_top);
@@ -83,6 +84,9 @@ int main(void)
     l3_arena_in_use = l3_new_arena();
     l3_hp           = l3_arena_in_use->hp;
     l3_heap_end     = l3_arena_in_use->end;
+    l3_arena *linear = l3_new_arena();
+    l3_linear[0]     = linear->hp;
+    l3_linear[1]     = linear->end;
     char *stack = l3_region();
     mprotect(stack, (size_t)getpagesize(), PROT_NONE);
     l3_start(stack + L3_REGION);

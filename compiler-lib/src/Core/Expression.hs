@@ -6,6 +6,7 @@ module Core.Expression ( Expr (..)
                        , hole
                        , lambdaParams
                        , patternVars
+                       , withoutViews
                        , shortCircuitsOn
                        , takesArguments
                        , traversePatternCons
@@ -72,6 +73,11 @@ data Pattern s
     | PLitWord !Word
     | PVar !s
     | PDataCon !s ![Pattern s]
+    | PView !s ![Pattern s]
+      -- ^ like PDataCon, of either kind of data type. After checking there are none
+    | POpen !s ![Pattern s]
+      -- ^ like PDataCon, of something linear. Once all of the pattern has matched,
+      -- the object is freed
     | PWild
         deriving (Eq, Show)
 
@@ -79,13 +85,36 @@ patternVars :: Pattern s -> [s]
 patternVars = \case
     PVar v        -> [v]
     PDataCon _ ps -> concatMap patternVars ps
+    POpen _ ps    -> concatMap patternVars ps
+    PView _ ps    -> concatMap patternVars ps
     _             -> []
+
+-- | A match that only views is like any other once it's been checked.
+withoutViews :: Expr t s -> Expr t s
+withoutViews = go
+    where
+    f = \case
+        PView c ps    -> PDataCon c (map f ps)
+        PDataCon c ps -> PDataCon c (map f ps)
+        POpen c ps    -> POpen c (map f ps)
+        p             -> p
+
+    go = \case
+        Term t         -> Term t
+        App t g xs     -> App t (go g) (map go xs)
+        Lam t vs b     -> Lam t vs (go b)
+        Let bs b       -> Let [ (t, n, go e) | (t, n, e) <- bs ] (go b)
+        DataCon t c xs -> DataCon t c (map go xs)
+        Case t s alts  -> Case t (go s) [ (f p, go e) | (p, e) <- alts ]
+        BinOp t op a b -> BinOp t op (go a) (go b)
 
 traversePatternCons :: Applicative f => (s -> f s) -> Pattern s -> f (Pattern s)
 traversePatternCons onCon = go
     where
     go = \case
         PDataCon c ps -> PDataCon <$> onCon c <*> traverse go ps
+        POpen c ps    -> POpen <$> onCon c <*> traverse go ps
+        PView c ps    -> PView <$> onCon c <*> traverse go ps
         PVar v        -> pure (PVar v)
         PLitInt n     -> pure (PLitInt n)
         PLitWord n    -> pure (PLitWord n)

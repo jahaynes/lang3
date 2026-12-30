@@ -152,6 +152,9 @@ match pat v =
         (PDataCon c ps,  VData d xs)
             | c == d && length ps == length xs ->
                 concat <$> sequence (zipWith match ps xs)
+        -- Nothing is freed here, but the machines do free it.
+        (POpen c ps,     _)        -> match (PDataCon c ps) v
+        (PView c ps,     _)        -> match (PDataCon c ps) v
         _ -> Nothing
 
 firstMatch :: (Ord s, IsString s, Show s)

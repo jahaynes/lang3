@@ -73,6 +73,7 @@ substituteType         s (t1 `TyApp` t2) = substituteType s t1 `tyApp` substitut
 substituteType         s (TyEff e)       = TyEff (substituteEffect s e)
 substituteType         s (TyNoSlot t)      = TyNoSlot (substituteType s t)
 substituteType         s (TyMark m t)      = TyMark m (substituteType s t)
+substituteType         s (TyKind k t)      = TyKind (substituteType s k) t
 
 -- | Leave each 'TyNoSlot' that's given an effect as it is, to see what effect
 -- that is.
@@ -102,7 +103,7 @@ instantiateQual (Forall as ps t) = do
     pure ( [ Pred c (substituteType s ct) | Pred c ct <- ps ]
          , substituteType s t )
 
--- | A type's type variables, then its effect variables, each in order of
+-- | A type's type variables, then its effects' and kinds', each in order of
 -- appearance.
 typeVarsInOrder :: Ord s => Type s -> [s]
 typeVarsInOrder t = varsInOrder [t]
@@ -118,6 +119,7 @@ varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
         TyEff _      -> []
         TyNoSlot t   -> typeVars t
         TyMark _ t   -> typeVars t
+        TyKind _ _   -> []
 
     effects = \case
         TyArr ps e r -> concatMap effects ps <> S.toList (effectVars e) <> effects r
@@ -125,6 +127,7 @@ varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
         TyEff e      -> S.toList (effectVars e)
         TyNoSlot t   -> effects t
         TyMark _ t   -> effects t
+        TyKind k _   -> typeVars k
         _            -> []
 
 canonicalNames :: (IsString s, Ord s) => [s] -> Map s s
@@ -188,6 +191,9 @@ matchInstantiation qs generalised concrete = go generalised concrete
 
     go (TyCon c) (TyCon c')
         | c == c' = pure mempty
+
+    go (TyKind k c) (TyKind k' c')
+        | c == c' = go k k'
 
     go (TyNoSlot t) (TyNoSlot t') = go t t'
 

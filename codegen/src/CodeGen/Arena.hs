@@ -4,6 +4,7 @@ module CodeGen.Arena ( definitions
                      , end
                      , headerWords
                      , hp
+                     , linearSizes
                      , next
                      , regionBytes
                      ) where
@@ -18,6 +19,12 @@ end         = 1
 next        = 2
 headerWords = 3
 
+-- | What's linear has a heap of its own. l3_linear has where it's been given out up to,
+-- where it ends, and then the first of the freed objects of each size, in words, from 2
+-- up: each has the next in its first word. This is how many words that is: lang3.h has it too.
+linearSizes :: Int
+linearSizes = 64
+
 -- | For the runtime's assembly, in bytes.
 definitions :: [(String, Int)]
-definitions = [ (name, 8 * at) | (name, at) <- [("arena_hp", hp), ("arena_end", end), ("arena_next", next), ("arena_size", headerWords)] ]
+definitions = [ ("arena_region", regionBytes) ] <> [ (name, 8 * at) | (name, at) <- [("arena_hp", hp), ("arena_end", end), ("arena_next", next), ("arena_size", headerWords), ("linear_size", linearSizes)] ]

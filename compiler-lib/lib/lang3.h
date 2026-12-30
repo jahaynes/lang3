@@ -39,6 +39,11 @@ typedef struct l3_arena {
 
 extern l3_arena *l3_arena_in_use;
 
+/* The heap for what's linear: see linearSizes in CodeGen/Arena.hs. */
+enum { L3_LINEAR_SIZES = 64 };
+
+extern char *l3_linear[L3_LINEAR_SIZES];
+
 char     *l3_region(void);
 l3_arena *l3_new_arena(void);
 

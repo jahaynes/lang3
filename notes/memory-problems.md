@@ -1,12 +1,13 @@
 # Memory problems
 
-What's wrong or missing in arenas, most important first. As of 2026-12-29, on Linux x86-64. Examples of
-the rules are in `RulesTest`.
+What's wrong or missing in arenas, most important first. All of it is about today's compiler, and not the
+design in `proofs/core/`, except where that's named. As of 2026-12-30, on Linux x86-64 unless it says. Examples
+of the rules are in `RulesTest`.
 
 ## 1. Only an arena frees anything
 
-There are no linear types, so nothing is freed on its own. What's replaced stays until its arena is
-freed:
+Nothing in the standard library is linear yet, so nothing there is freed on its own. What's replaced stays
+until its arena is freed:
 
 | | Bytes that stay |
 |---|---|
@@ -21,8 +22,29 @@ program's shape allows it, as an arena goes with a block.
 The stream's 16 bytes are the `More` that its step gives. Inlining could avoid it, but the arenas that
 `map` uses are only taken out after that (`Optimisation/IdleArenas.hs`), which is too late.
 
-Linear types did free these, but what the checker allowed had too many holes. The last version is
-on the branch `pause-linearity`.
+### Spare copies in a loop
+
+If a loop makes each key in its own arena, the checker refuses to put the key in a map outside unless it's
+copied. But the copy is made in the map's arena, and stays there even if the map has that key already:
+
+    step m =
+        @tmp
+        let k = L.reverse @tmp (key @tmp ())
+        M.insertWith (+) (copy k) 1 m
+
+With a list of 3 as the key, each repeat leaves 72 bytes for the spare copy, as well as the map's own nodes
+(measured on arm64 macOS). Nothing warns of it. To avoid it, copy only a key that's new:
+
+        if M.contains @tmp k m then M.adjust (\v. v + 1) k m else M.insert (copy k) 1 m
+
+### What's planned
+
+Linear types did free what's replaced, but what the checker allowed had too many holes. The last version is
+on the branch `pause-linearity`. `proofs/core/` proves a new design for them. The first part of it is in the compiler (see
+`next.md`), but the standard library doesn't use it yet:
+
+- A `linear Map` would free each node as it's replaced. An ordinary one would still leave them.
+- The spare copies would still stay if the keys are ordinary, and still without a warning.
 
 ## 2. Wasm never frees anything
 
@@ -36,6 +58,6 @@ The interpreters don't free arenas either. That matters less, as they're for tes
 
 ## 3. Not checked
 
-- **arm64**: the tests haven't been run there since linear types went. See `next.md`.
+- **x86-64**: how it allocates and frees what's linear has been assembled, but never run. See `next.md`.
 - **The rules aren't proved.** The proof in `proofs/core/` is of the design that's to replace them. What
   tests the checker is `stack test`, and the fuzzer in `proofs/fuzz/`, which isn't part of it.

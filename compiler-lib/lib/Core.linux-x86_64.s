@@ -245,6 +245,29 @@ l3_host_Core_Allocator_bytesHeld:
     sub rax, arena_size
     ret
 
+# How many bytes linear things have: those given out, without the ones that
+# have been freed since.
+.weak l3_host_Core_Allocator_linearHeld
+l3_host_Core_Allocator_linearHeld:
+    mov rax, qword ptr [rip + l3_linear]
+    sub rax, qword ptr [rip + l3_linear + 8]
+    add rax, arena_region - arena_size
+    lea rdx, [rip + l3_linear]
+    mov ecx, 16
+1:
+    mov r8, qword ptr [rdx + rcx]
+2:
+    test r8, r8
+    jz 3f
+    sub rax, rcx
+    mov r8, qword ptr [r8]
+    jmp 2b
+3:
+    add rcx, 8
+    cmp rcx, linear_size
+    jb 1b
+    ret
+
 .section .rodata
 .balign 8
 end_of_input:

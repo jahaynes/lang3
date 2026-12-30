@@ -6,8 +6,10 @@ module TypeSystem.Signatures ( Name
                              , hasMarks
                              , isVar
                              , matching
+                             , overlay
                              , plain
                              , signaturesOf
+                             , tidy
                              ) where
 
 import Core.Expression
@@ -103,9 +105,22 @@ hasMarks = \case
     TyNoSlot t   -> hasMarks t
     _            -> False
 
--- | Without effects, which nothing here depends on, or slots that aren't there.
+-- | Without effects, which nothing here depends on, or slots that aren't there. Something
+-- linear is taken for something ordinary, that could be in an arena: that only refuses more.
 plain :: Ty -> Ty
-plain = go . eraseEffects
+plain = asOrdinary . tidy
+    where
+    asOrdinary = \case
+        TyArr ps e r -> TyArr (map asOrdinary ps) e (asOrdinary r)
+        TyApp f x    -> TyApp (asOrdinary f) (asOrdinary x)
+        TyNoSlot t   -> TyNoSlot (asOrdinary t)
+        TyMark m t   -> TyMark m (asOrdinary t)
+        TyKind _ t   -> TyCon t
+        t            -> t
+
+-- | The same, but for what's linear, which still is.
+tidy :: Ty -> Ty
+tidy = go . eraseEffects
     where
     go = \case
         TyArr ps e r -> TyArr (map go ps) e (go r)
@@ -141,9 +156,9 @@ arrowOf = \case
 
 matching :: Ty -> Ty -> Subst Name
 matching general t =
-    Subst (either (const mempty) id (matchInstantiation (S.fromList (typeVarsInOrder general')) general' (eraseEffects (withoutMarks t))))
+    Subst (either (const mempty) id (matchInstantiation (S.fromList (typeVarsInOrder general')) general' (plain (withoutMarks t))))
     where
-    general' = eraseEffects (withoutMarks general)
+    general' = plain (withoutMarks general)
 
 isVar :: Ty -> Bool
 isVar = \case
