@@ -3,24 +3,42 @@
   Nothing is proved of this, and nothing has to be: if it's wrong, the checker
   refuses what it gives.
 
-  What has to be written: a type for each top level, `view` on a lambda's parameter, and
-  `loc` on a lambda that captures a view.
+  What has to be written: a type for each top level and each class's method. A lambda says
+  which parameters it views, and that it may capture views, only where that isn't known
+  from the type of what it's given to.
 -/
 import Check
 namespace Core
 
+/-- How something is matched. `open` uses it up, and what was in it is owned. `view` leaves
+    it, and what's in it is viewed. `either` is `view` for a view, and otherwise `open`. -/
+inductive How | «open» | view | either
+  deriving BEq
+
 inductive Src
-  | v (x : String) | n (z : Int) | add (a b : Src) | say (e : Src)
+  | v (x : String) | n (z : Int) | arith (minus : Bool) (a b : Src) | say (e : Src)
   | call (k : Option String) (f : Src) (xs : List Src)
-  | lam (loc : Bool) (ps : List (Bool × String)) (b : Src)
+  /-- What isn't said is `none`. `loc` is that it may capture views. -/
+  | lam (loc : Option Bool) (ps : List (Option Bool × String)) (b : Src)
   | con (c : String) (xs : List Src)
-  | case (e : Src) (c : String) (xs : List String) (t : Src) (c' : String) (ys : List String) (f : Src)
+  | case (how : How) (e : Src) (c : String) (xs : List String) (t : Src) (c' : String) (ys : List String) (f : Src)
   | ifz (e t f : Src) | lett (x : String) (e b : Src)
   | arena (a : String) (b : Src) | lend (x : String) (b : Src)
   | drop (x : String) | copy (e : Src) | error
   deriving Inhabited
 
-/-- `effs` has one for each argument, and says which are effects. `finish` is a linear type that can't be dropped. -/
+/-- The arenas that it names, and doesn't make. -/
+partial def Src.names : Src → List String
+  | .arith _ a b | .lett _ a b => a.names ++ b.names
+  | .say e | .copy e | .lam _ _ e | .lend _ e => e.names
+  | .call k f xs => k.toList ++ f.names ++ xs.flatMap names
+  | .con _ xs => xs.flatMap names
+  | .case _ e _ _ t _ _ f | .ifz e t f => e.names ++ t.names ++ f.names
+  | .arena a b => b.names.filter (· != a)
+  | .v _ | .n _ | .drop _ | .error => []
+
+/-- `effs` has one for each argument, and says which are effects. In the fields, type variable
+    0 is the first of the types, and effect variable 0 the first of the effects. `finish` is a linear type that can't be dropped. -/
 structure SData where
   effs : List Bool := []
   lin : Bool := false
@@ -30,9 +48,11 @@ structure SData where
   c' : String
   f : Ty
 
+/-- `preds` is the classes that it asks for, other than Drop, Dup and Copy. -/
 structure SFun where
   name : String
   caps : List (Nat × Cap) := []
+  preds : List Pred := []
   ps : Ty
   ε : Eff := []
   r : Ty
@@ -40,12 +60,75 @@ structure SFun where
   body : Src
   deriving Inhabited
 
+structure SMethod where
+  name : String
+  caps : List (Nat × Cap) := []
+  preds : List Pred := []
+  ps : Ty
+  ε : Eff := []
+  r : Ty
+
+/-- Type variable 0 is what the class is of, in each of its methods. `supers` is the classes
+    that it extends, and `scaps` is which of Drop, Dup and Copy. -/
+structure SClass where
+  name : String
+  supers : List Nat := []
+  scaps : List Cap := []
+  methods : List SMethod
+
+/-- `for` is only what it's called here. Its methods are in the class's order, and have
+    no types or marks of their own. -/
+structure SInst where
+  cls : Nat
+  «for» : String
+  caps : List (Nat × Cap) := []
+  preds : List Pred := []
+  head : Ty
+  methods : List (List String × Src)
+
+structure Source where
+  datas : List SData
+  classes : List SClass := []
+  insts : List SInst := []
+  funs : List SFun
+
+/-- Adds what each class extends to what a signature asks for: `Ord a =>` is `(Ord a, Eq a) =>`.
+    Drop, Dup and Copy can only be asked of type variables, so `Num (f a) =>` doesn't add one. -/
+partial def Source.expand (S : Source) : Source :=
+  let rec preds (seen : List Pred) : List Pred → List Pred
+    | [] => seen
+    | p :: ps => if seen.contains p then preds seen ps else
+      preds (seen ++ [p]) (ps ++ ((S.classes[p.1]?.map (·.supers)).getD []).map (·, p.2))
+  let caps (cs : List (Nat × Cap)) (ps : List Pred) := cs ++ ps.flatMap fun
+    | (c, .var a) => ((S.classes[c]?.map (·.scaps)).getD []).map (a, ·)
+    | _ => []
+  { S with
+    funs := S.funs.map fun F => let ps := preds [] F.preds; { F with preds := ps, caps := caps F.caps ps }
+    insts := S.insts.map fun I => let ps := preds [] I.preds; { I with preds := ps, caps := caps I.caps ps }
+    classes := S.classes.map fun C => { C with methods := C.methods.map fun M =>
+      let ps := preds [] M.preds; { M with preds := ps, caps := caps M.caps ps } } }
+
+/-- The core counts a data type's arguments from the last. -/
+def SData.flip (d : SData) (t : Ty) : Ty :=
+  let n := (d.effs.filter (!·)).length
+  let m := (d.effs.filter id).length
+  t.sub (fun a => .var (n - 1 - a)) (fun e => [.var (m - 1 - e)])
+
+/-- The compiler works out each data type's own classes: as many as its fields allow. -/
+def declare (ds : List SData) : List Decl :=
+  let first := ds.map fun d => Decl.mk d.lin
+    (if d.lin then (if d.finish then [.flat] else [.drop, .copy, .flat]) else [.dup, .drop, .copy]) (d.flip d.t) (d.flip d.f)
+  let again (xs : List Decl) := xs.map fun d =>
+    let can := d.can.filter fun c => has (dataOf xs) c (fun _ _ => true) d.t && has (dataOf xs) c (fun _ _ => true) d.f
+    { d with can }
+  (List.range (4 * ds.length + 1)).foldl (fun xs _ => again xs) first
+
 /-! ## Names -/
 
 inductive ITm
-  | var (i : Nat) | lit (z : Int) | add (i j : Nat) | say (i : Nat) | glob (g : Nat)
-  | lam (ms : List Bool) (mask : List Bool) (b : ITm)
-  | locl (ms : List Bool) (mask : List Bool) (b c : ITm)
+  | var (i : Nat) | lit (z : Int) | arith (minus : Bool) (i j : Nat) | say (i : Nat) | glob (g : Nat) | meth (c m : Nat)
+  | lam (k : Nat) (ms : List Bool) (mask : List Bool) (b : ITm)
+  | locl (k : Nat) (ms : List Bool) (mask : List Bool) (b c : ITm)
   | app (k : Option Nat) (f : Nat) (xs : List Nat)
   | con (d : Nat) (tag : Bool) (xs : List Nat)
   | case (own : Bool) (d : Nat) (i n m : Nat) (t f : ITm)
@@ -55,9 +138,9 @@ inductive ITm
 
 def ITm.uses (x : Nat) : ITm → Bool
   | .var i | .say i | .drop i | .copy i => i == x
-  | .add i j => i == x || j == x
-  | .lam ms _ b => b.uses (x + ms.length + 1)
-  | .locl ms _ b c => b.uses (x + ms.length + 1) || c.uses (x + 1)
+  | .arith _ i j => i == x || j == x
+  | .lam _ ms _ b => b.uses (x + ms.length + 1)
+  | .locl _ ms _ b c => b.uses (x + ms.length + 1) || c.uses (x + 1)
   | .app _ f xs => f == x || xs.contains x
   | .con _ _ xs => xs.contains x
   | .case _ _ i n m t f => i == x || t.uses (x + n) || f.uses (x + m)
@@ -67,82 +150,137 @@ def ITm.uses (x : Nat) : ITm → Bool
   | .lend i b => i == x || b.uses x
   | _ => false
 
-/-- Variables, and whether each is viewed; then arenas. -/
+/-- `ty` is what's known of its type before inference, which is only what's been written. -/
+structure Var where
+  name : String
+  view : Bool
+  ty : Option Ty := none
+
 structure Scope where
-  vars : List (String × Bool)
+  vars : List Var
   arenas : List String := []
 
 abbrev M := StateT Nat (Except String)
 def idx (sc : Scope) (x : String) : M Nat :=
-  match sc.vars.findIdx? (·.1 == x) with | some i => pure i | none => throw s!"no {x}"
+  match sc.vars.findIdx? (·.name == x) with | some i => pure i | none => throw s!"no {x}"
 def fresh : M Nat := do let n ← get; set (n + 1); pure n
 
+def Ty.toList : Ty → List (Bool × Ty)
+  | .arg v t r => (v, t) :: r.toList
+  | _ => []
+
+def spine : List (Bool × Ty) → Ty := List.foldr (fun (v, t) r => .arg v t r) .nil
+
 section
-variable (ds : List SData) (fs : List SFun)
+variable (S : Source) (D : Data)
 
 def conOf (c : String) : M (Nat × Bool) :=
-  match ds.findIdx? (·.c == c), ds.findIdx? (·.c' == c) with
+  match S.datas.findIdx? (·.c == c), S.datas.findIdx? (·.c' == c) with
   | some d, _ => pure (d, true)
   | _, some d => pure (d, false)
   | _, _ => throw s!"no {c}"
 
+def methOf (x : String) : Option (Nat × Nat) :=
+  S.classes.zipIdx.findSome? fun (c, i) => (c.methods.findIdx? (·.name == x)).map (i, ·)
+
+/-- What's been written of a function's type. -/
+def written (sc : Scope) : Src → Option Ty
+  | .v x => match sc.vars.find? (·.name == x), S.funs.find? (·.name == x), methOf S x with
+    | some y, _, _ => y.ty
+    | _, some F, _ => some (.arr false F.ps F.ε F.r)
+    | _, _, some (c, m) => S.classes[c]?.bind (·.methods[m]?) |>.map fun m => .arr false m.ps m.ε m.r
+    | _, _, _ => none
+  | _ => none
+
+/-- A lambda's marks: what it says, or else what's wanted of it, or else none. -/
+def marks (want : Option Ty) (loc : Option Bool) (ps : List (Option Bool × String)) : Bool × List Var × Option Ty :=
+  let (l, ts, r) := match want with
+    | some (.arr l ts _ r) => (l, ts.toList, some r)
+    | _ => (false, [], none)
+  (loc.getD l, ps.zipIdx.map fun ((v, x), i) => ⟨x, v.getD ((ts[i]?.map (·.1)).getD false), ts[i]?.map (·.2)⟩, r)
+
+/-- `want` is the type that something should have, as far as it's been written. -/
+abbrev Want := Option Ty
+
 mutual
-partial def bind (sc : Scope) (x : String) (e : Src) (k : Scope → M ITm) : M ITm := do
+partial def bind (sc : Scope) (x : String) (want : Want) (e : Src) (k : Scope → M ITm) : M ITm := do
   match e with
-  | .lam true ps b => do
-    let b ← lamBody sc true ps b
-    let c ← k { sc with vars := (x, true) :: sc.vars }
-    pure (.locl (ps.map (·.1)) ((List.range sc.vars.length).map fun i => b.uses (i + ps.length + 1)) b c)
-  | _ => do
-    let e ← expr sc e
-    let c ← k { sc with vars := (x, false) :: sc.vars }
-    pure (.lett e c)
+  | .lam l ps b =>
+    let (l, vs, r) := marks want l ps
+    if l then do
+      let (n, b) ← lamBody sc true vs r b
+      let c ← k { sc with vars := ⟨x, true, want⟩ :: sc.vars }
+      return .locl n (vs.map (·.view)) (captured sc vs b) b c
+  | _ => pure ()
+  let e ← expr sc want e
+  let c ← k { sc with vars := ⟨x, false, want⟩ :: sc.vars }
+  pure (.lett e c)
 
-partial def lamBody (sc : Scope) (loc : Bool) (ps : List (Bool × String)) (b : Src) : M ITm :=
-  expr { sc with vars := ps.map (fun (v, x) => (x, v)) ++ ("rec", loc) :: sc.vars } b
+partial def captured (sc : Scope) (vs : List Var) (b : ITm) : List Bool :=
+  (List.range sc.vars.length).map fun i => b.uses (i + vs.length + 1)
 
-partial def atom (sc : Scope) (e : Src) (k : Scope → String → M ITm) : M ITm := do
-  let temp := do let x := s!"%{← fresh}"; bind sc x e (k · x)
+/-- With how many of the arenas it can name: up to the innermost that it does. -/
+partial def lamBody (sc : Scope) (loc : Bool) (vs : List Var) (want : Want) (b : Src) : M (Nat × ITm) := do
+  let used := b.names
+  let arenas := (sc.arenas.reverse.dropWhile (!used.contains ·)).reverse
+  pure (arenas.length, ← expr { vars := vs ++ ⟨"rec", loc, none⟩ :: sc.vars, arenas } want b)
+
+partial def atom (sc : Scope) (want : Want) (e : Src) (k : Scope → String → M ITm) : M ITm := do
+  let temp := do let x := s!"%{← fresh}"; bind sc x want e (k · x)
   match e with
-  | .v x => if sc.vars.any (·.1 == x) then k sc x else temp
+  | .v x => if sc.vars.any (·.name == x) then k sc x else temp
   | _ => temp
 
-partial def atoms (sc : Scope) (es : List Src) (k : Scope → List String → M ITm) : M ITm :=
+partial def atoms (sc : Scope) (es : List (Src × Want)) (k : Scope → List String → M ITm) : M ITm :=
   match es with
   | [] => k sc []
-  | e :: es => atom sc e fun sc x => atoms sc es fun sc xs => k sc (x :: xs)
+  | (e, t) :: es => atom sc t e fun sc x => atoms sc es fun sc xs => k sc (x :: xs)
 
-partial def expr (sc : Scope) : Src → M ITm
-  | .v x => match sc.vars.findIdx? (·.1 == x), fs.findIdx? (·.name == x) with
-    | some i, _ => pure (.var i)
-    | _, some g => pure (.glob g)
-    | _, _ => throw s!"no {x}"
+partial def expr (sc : Scope) (want : Want) : Src → M ITm
+  | .v x => match sc.vars.findIdx? (·.name == x), S.funs.findIdx? (·.name == x), methOf S x with
+    | some i, _, _ => pure (.var i)
+    | _, some g, _ => pure (.glob g)
+    | _, _, some (c, m) => pure (.meth c m)
+    | _, _, _ => throw s!"no {x}"
   | .n z => pure (.lit z)
-  | .add a b => atoms sc [a, b] fun sc xs => do
-    match ← xs.mapM (idx sc) with | [i, j] => pure (.add i j) | _ => throw "add"
-  | .say e => atom sc e fun sc x => do pure (.say (← idx sc x))
-  | .call k f xs => atoms sc (f :: xs) fun sc ys => do
+  | .arith o a b => atoms sc [(a, none), (b, none)] fun sc xs => do
+    match ← xs.mapM (idx sc) with | [i, j] => pure (.arith o i j) | _ => throw "arith"
+  | .say e => atom sc none e fun sc x => do pure (.say (← idx sc x))
+  | .call k f xs =>
+    let ts := match written S sc f with | some (.arr _ ps _ _) => ps.toList | _ => []
+    atoms sc ((f, none) :: xs.zipIdx.map fun (x, i) => (x, ts[i]?.map (·.2))) fun sc ys => do
     let k ← match k with
       | none => pure none
-      | some a => match sc.arenas.findIdx? (· == a) with | some i => pure (some i) | none => throw s!"no @{a}"
+      | some a => match sc.arenas.reverse.findIdx? (· == a) with | some i => pure (some (sc.arenas.length - 1 - i)) | none => throw s!"no @{a}"
     match ← ys.mapM (idx sc) with | f :: xs => pure (.app k f xs) | _ => throw "call"
-  | .lam _ ps b => do
-    let b ← lamBody sc false ps b
-    pure (.lam (ps.map (·.1)) ((List.range sc.vars.length).map fun i => b.uses (i + ps.length + 1)) b)
-  | .con c xs => atoms sc xs fun sc xs => do let (d, t) ← conOf ds c; pure (.con d t (← xs.mapM (idx sc)))
-  | .case e c xs t _ ys f => atom sc e fun sc x => do
+  | .lam l ps b => do
+    let (_, vs, r) := marks want l ps
+    let (n, b) ← lamBody sc false vs r b
+    pure (.lam n (vs.map (·.view)) (captured sc vs b) b)
+  | .con c xs => do
+    let (d, t) ← conOf S c
+    let ts := (D.fields d t).toList
+    atoms sc (xs.zipIdx.map fun (x, i) => (x, ts[i]?.map (·.2))) fun sc xs => do pure (.con d t (← xs.mapM (idx sc)))
+  | .case how e c xs t _ ys f => atom sc none e fun sc x => do
     let i ← idx sc x
-    let v := (sc.vars[i]?.map (·.2)).getD false
-    let (d, tag) ← conOf ds c
-    let t ← expr { sc with vars := xs.map (·, v) ++ sc.vars } t
-    let f ← expr { sc with vars := ys.map (·, v) ++ sc.vars } f
-    pure (if tag then .case (!v) d i xs.length ys.length t f else .case (!v) d i ys.length xs.length f t)
-  | .ifz e t f => atom sc e fun sc x => do pure (.ifz (← idx sc x) (← expr sc t) (← expr sc f))
-  | .lett x e b => bind sc x e fun sc => expr sc b
-  | .arena a b => do pure (.arena (← expr { sc with arenas := sc.arenas ++ [a] } b))
-  | .lend x b => do pure (.lend (← idx sc x) (← expr { sc with vars := sc.vars.map fun (y, v) => (y, v || y == x) } b))
+    let viewed := (sc.vars[i]?.map (·.view)).getD false
+    let v := how == .view || (how == .either && viewed)
+    let (d, tag) ← conOf S c
+    -- To view something that's owned, it's lent for as long as the match is.
+    let lend := v && !viewed
+    let sc := if lend then { sc with vars := sc.vars.modify i ({ · with view := true }) } else sc
+    let t ← expr { sc with vars := xs.map (⟨·, v, none⟩) ++ sc.vars } want t
+    let f ← expr { sc with vars := ys.map (⟨·, v, none⟩) ++ sc.vars } want f
+    let m : ITm := if tag then .case (!v) d i xs.length ys.length t f else .case (!v) d i ys.length xs.length f t
+    pure (if lend then .lend i m else m)
+  | .ifz e t f => atom sc none e fun sc x => do pure (.ifz (← idx sc x) (← expr sc want t) (← expr sc want f))
+  | .lett x e b => bind sc x none e fun sc => expr sc want b
+  | .arena a b => do pure (.arena (← expr { sc with arenas := sc.arenas ++ [a] } want b))
+  | .lend x b => do
+    let i ← idx sc x
+    pure (.lend i (← expr { sc with vars := sc.vars.modify i ({ · with view := true }) } want b))
   | .drop x => do pure (.drop (← idx sc x))
-  | .copy e => atom sc e fun sc x => do pure (.copy (← idx sc x))
+  | .copy e => atom sc none e fun sc x => do pure (.copy (← idx sc x))
   | .error => pure .error
 end
 
@@ -165,16 +303,17 @@ def leq (a b : Eff) : I Unit := modify fun s => { s with within := (a, b) :: s.w
 
 partial def zonk (s : List (Nat × Ty)) : Ty → Ty
   | .var a => match s.lookup a with | some t => zonk s t | none => .var a
-  | .data d a => .data d (zonk s a)
+  | .app f t => .app (zonk s f) (zonk s t)
+  | .eapp f e => .eapp (zonk s f) e
   | .arr l p e r => .arr l (zonk s p) e (zonk s r)
   | .arg v t r => .arg v (zonk s t) (zonk s r)
-  | .earg e r => .earg e (zonk s r)
   | t => t
 def now (t : Ty) : I Ty := do pure (zonk (← get).sub t)
 
 def occurs (a : Nat) : Ty → Bool
   | .var b => a == b
-  | .data _ t | .earg _ t => occurs a t
+  | .app f t => occurs a f || occurs a t
+  | .eapp f _ => occurs a f
   | .arr _ p _ r => occurs a p || occurs a r
   | .arg _ t r => occurs a t || occurs a r
   | _ => false
@@ -191,11 +330,12 @@ partial def unify (a b : Ty) : I Unit := do
     if a < meta0 then throw s!"type variable {a} isn't a {repr t}"
     else if occurs a t then throw "infinite type"
     else modify fun s => { s with sub := (a, t) :: s.sub }
-  | .data d a, .data d' b => if d == d' then unify a b else throw "different data types"
+  | .con d, .con d' => if d == d' then pure () else throw "different data types"
+  | .app f t, .app f' t' => unify f f'; unify t t'
+  | .eapp f e, .eapp f' e' => unify f f'; leq e e'; leq e' e
   | .arr l p e r, .arr l' p' e' r' =>
     if l != l' then throw "local, and not" else unify p p'; leq e e'; leq e' e; unify r r'
   | .arg v t r, .arg v' t' r' => if v != v' then throw "view, and not" else unify t t'; unify r r'
-  | .earg e r, .earg e' r' => leq e e'; leq e' e; unify r r'
   | a, b => throw s!"{repr a} isn't {repr b}"
 
 /-- What's used can do less than what's wanted. -/
@@ -204,17 +344,16 @@ def fits (a b : Ty) : I Unit := do
   | .arr _ p e r, .arr _ p' e' r' => unify p p'; leq e e'; unify r r'
   | a, b => unify a b
 
-def Ty.toList : Ty → List (Bool × Ty)
-  | .arg v t r => (v, t) :: r.toList
-  | _ => []
+/-- A data type, of what's to be found out. -/
+def newData (d : Nat) : I Ty :=
+  ((S.datas[d]?.map (·.effs)).getD []).foldlM (fun t e => do if e then pure (.eapp t (← newE)) else pure (.app t (← newT))) (.con d)
 
-def spine : List (Bool × Ty) → Ty := List.foldr (fun (v, t) r => .arg v t r) .nil
-
-def newArgs (d : Nat) : I Ty :=
-  ((ds[d]?.map (·.effs)).getD []).foldrM (fun e r => do if e then pure (.earg (← newE) r) else pure (.arg false (← newT) r)) .nil
-
-def fieldsOf (d : Nat) (tag : Bool) (args : Ty) : Ty :=
-  ((ds[d]?.map fun (x : SData) => if tag then x.t else x.f).getD Ty.nil).sub args.nth args.enth
+/-- A signature, at types that are to be found out. -/
+def instantiate (ps : Ty) (ε : Eff) (r : Ty) : I (Ty × List Ty × List Eff) := do
+  let ts ← (List.range 8).mapM fun _ => newT
+  let es ← (List.range 8).mapM fun _ => newE
+  let s := Ty.sub (tyAt ts) (effAt es)
+  pure (.arr false (s ps) (esub (effAt es) ε) (s r), ts, es)
 
 def give (Γ : List Ty) (xs : List Nat) (ps : Ty) : I Unit := do
   let ps := ps.toList
@@ -229,27 +368,29 @@ partial def infer (Γ : List Ty) (ε : Eff) : ITm → I (Ty × ATm)
       pure (.arr false p e' r, .var i (.arr false p e' r))
     | t => pure (t, .var i t)
   | .lit z => pure (.int, .lit z)
-  | .add i j => do unify (Γ.getD i .nil) .int; unify (Γ.getD j .nil) .int; pure (.int, .add i j)
+  | .arith o i j => do unify (Γ.getD i .nil) .int; unify (Γ.getD j .nil) .int; pure (.int, .arith o i j)
   | .say i => do unify (Γ.getD i .nil) .int; leq [.io] ε; pure (.int, .say i)
   | .glob g => do
-    let some G := fs[g]? | throw "glob"
-    let ts ← (List.range 8).mapM fun _ => newT
-    let es ← (List.range 8).mapM fun _ => newE
-    let s := Ty.sub (ts.getD · .int) (es.getD · [])
-    pure (.arr false (s G.ps) (esub (es.getD · []) G.ε) (s G.r), .glob g ts es)
-  | .lam ms m b => do
+    let some F := S.funs[g]? | throw "glob"
+    let (t, ts, es) ← instantiate F.ps F.ε F.r
+    pure (t, .glob g ts es .nil)
+  | .meth c m => do
+    let some M := S.classes[c]?.bind (·.methods[m]?) | throw "method"
+    let (t, ts, es) ← instantiate M.ps M.ε M.r
+    pure (t, .meth c .nil m ts es .nil)
+  | .lam k ms m b => do
     let ps := spine (← ms.mapM fun v => do pure (v, ← newT))
     let e ← newE; let r ← newT
     let (r', b) ← infer (ps.toList.map (·.2) ++ .arr false ps e r :: Γ) e b
     unify r' r
-    pure (.arr false ps e r, .lam ps e r m b)
-  | .locl ms m b c => do
+    pure (.arr false ps e r, .lam k ps e r m b)
+  | .locl k ms m b c => do
     let ps := spine (← ms.mapM fun v => do pure (v, ← newT))
     let e ← newE; let r ← newT
     let (r', b) ← infer (ps.toList.map (·.2) ++ .arr true ps e r :: Γ) e b
     unify r' r
     let (t, c) ← infer (.arr true ps e r :: Γ) ε c
-    pure (t, .locl ps e r m b c)
+    pure (t, .locl k ps e r m b c)
   | .app k f xs => do
     match ← now (Γ.getD f .int) with
     | .arr _ ps e r => do give Γ xs ps; leq e ε; pure (r, .app k f xs)
@@ -259,19 +400,19 @@ partial def infer (Γ : List Ty) (ε : Eff) : ITm → I (Ty × ATm)
       unify t (.arr false ps e r); leq e ε
       pure (r, .app k f xs)
   | .con d tag xs => do
-    let args ← newArgs ds d
-    give Γ xs (fieldsOf ds d tag args)
-    pure (.data d args, .con d ((ds[d]?.map (·.lin)).getD false) tag args xs)
+    let t ← newData S d
+    give Γ xs (D.fieldsAt d tag t)
+    pure (t, .con d (D.lin d) tag t xs)
   | .case o d i n m t f => do
-    let args ← newArgs ds d
-    unify (Γ.getD i .int) (.data d args)
-    let a := (fieldsOf ds d true args).toList.map (·.2)
-    let b := (fieldsOf ds d false args).toList.map (·.2)
+    let s ← newData S d
+    unify (Γ.getD i .int) s
+    let a := (D.fieldsAt d true s).toList.map (·.2)
+    let b := (D.fieldsAt d false s).toList.map (·.2)
     if a.length != n || b.length != m then throw "wrong number of fields"
     let (r, t) ← infer (a ++ Γ) ε t
     let (r', f) ← infer (b ++ Γ) ε f
     unify r r'
-    pure (r, .case o i t f)
+    pure (r, .case o d s i [] [] t f)
   | .ifz i t f => do
     unify (Γ.getD i .nil) .int
     let (r, t) ← infer Γ ε t
@@ -281,7 +422,7 @@ partial def infer (Γ : List Ty) (ε : Eff) : ITm → I (Ty × ATm)
   | .lett e b => do
     let (t, e) ← infer Γ ε e
     let (r, b) ← infer (t :: Γ) ε b
-    pure (r, .lett e b)
+    pure (r, .lett false t e b)
   | .arena b => do let (t, b) ← infer Γ ε b; pure (t, .arena b)
   | .lend i b => do let (t, b) ← infer Γ ε b; pure (t, .lend i b)
   | .drop i => pure (.int, .drop i)
@@ -304,61 +445,116 @@ partial def solve (cs : List (Eff × Eff)) (s : List (Nat × Eff)) : List (Nat �
     | _, some a => (a, norm ((s.lookup a).getD [] ++ more)) :: s.filter (·.1 != a)
   if s'.all (fun (a, e) => s.lookup a == some e) then s else solve cs s'
 
-partial def ATm.mapTy (f : Ty → Ty) (g : Eff → Eff) : ATm → ATm
-  | .var i t => .var i (f t)
-  | .glob i ts es => .glob i (ts.map f) (es.map g)
-  | .lam p e r m b => .lam (f p) (g e) (f r) m (b.mapTy f g)
-  | .locl p e r m b c => .locl (f p) (g e) (f r) m (b.mapTy f g) (c.mapTy f g)
-  | .con d l t a xs => .con d l t (f a) xs
-  | .case o i a b => .case o i (a.mapTy f g) (b.mapTy f g)
-  | .ifz i a b => .ifz i (a.mapTy f g) (b.mapTy f g)
-  | .lett a b => .lett (a.mapTy f g) (b.mapTy f g)
-  | .arena b => .arena (b.mapTy f g)
-  | .lend i b => .lend i (b.mapTy f g)
-  | .error t => .error (f t)
-  | e => e
+/-! ## Instances -/
 
-def inferFun (F : SFun) : Except String AGlobal := do
-  let vs := (F.args.zip F.ps.toList).map fun (x, v, _) => (x, v)
-  let (b, _) ← (expr ds fs { vars := vs } F.body).run 0
-  let ((_, a), s) ← ((do
-    let (t, a) ← infer ds fs (F.ps.toList.map (·.2)) F.ε b
-    unify t F.r
-    pure (t, a)) : I _).run {}
+/-- What an instance's variables have to be for its head to be this. -/
+partial def match' (s : List (Nat × Ty) × List (Nat × Eff)) : Ty → Ty → Option (List (Nat × Ty) × List (Nat × Eff))
+  | .var a, t => match s.1.lookup a with
+    | some t' => if t == t' then some s else none
+    | none => some ((a, t) :: s.1, s.2)
+  | .con d, .con d' => if d == d' then some s else none
+  | .app f t, .app f' t' => do match' (← match' s f f') t t'
+  | .eapp f [.var a], .eapp f' e => do
+    let s ← match' s f f'
+    match s.2.lookup a with
+    | some e' => if e == e' then some s else none
+    | none => some (s.1, (a, e) :: s.2)
+  | .arr l p e r, .arr l' p' e' r' => if l == l' && e == e' then do match' (← match' s p p') r r' else none
+  | .arg v t r, .arg v' t' r' => if v == v' then do match' (← match' s t t') r r' else none
+  | a, b => if a == b then some s else none
+
+partial def resolve (Ψ : List Pred) (p : Pred) : Except String ADict := do
+  if let some i := Ψ.findIdx? (· == p) then return .param i
+  for (I, k) in S.insts.zipIdx do
+    if I.cls == p.1 then
+      if let some (ts, es) := match' ([], []) I.head p.2 then
+        let ts := (List.range 8).map fun a => (ts.lookup a).getD .int
+        let es := (List.range 8).map fun a => (es.lookup a).getD []
+        let ds ← (I.preds.map (psub (tyAt ts) (effAt es))).mapM (resolve Ψ)
+        return .inst k ts es (ds.foldr .cons .nil)
+  throw s!"no {(S.classes[p.1]?.map (·.name)).getD "class"} for {repr p.2}"
+
+/-- Puts in what was found out, and from that, each dictionary. -/
+partial def finish (Ψ : List Pred) (Δ : Caps) (f : Ty → Ty) (g : Eff → Eff) : ATm → Except String ATm
+  | .var i t => pure (.var i (f t))
+  | .glob i ts es _ => do
+    let (ts, es) := (ts.map f, es.map g)
+    let ps := (S.funs[i]?.map (·.preds)).getD []
+    pure (.glob i ts es (← dicts ts es ps))
+  | .meth c _ m ts es _ => do
+    let (ts, es) := (ts.map f, es.map g)
+    let ps := ((S.classes[c]?.bind (·.methods[m]?)).map (·.preds)).getD []
+    pure (.meth c (← resolve S Ψ (c, tyAt ts 0)) m ts es (← dicts ts es ps))
+  | .lam k p e r m b => do pure (.lam k (f p) (g e) (f r) m (← finish Ψ Δ f g b))
+  | .locl k p e r m b c => do pure (.locl k (f p) (g e) (f r) m (← finish Ψ Δ f g b) (← finish Ψ Δ f g c))
+  | .con d l t a xs => pure (.con d l t (f a) xs)
+  | .case o d s i _ _ a b => do
+    let flat (tag : Bool) := (D.fieldsAt d tag (f s)).toList.map fun (_, t) => has D .flat Δ t
+    pure (.case o d (f s) i (flat true) (flat false) (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
+  | .ifz i a b => do pure (.ifz i (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
+  | .lett _ t a b => do pure (.lett (has D .flat Δ (f t)) (f t) (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
+  | .arena b => do pure (.arena (← finish Ψ Δ f g b))
+  | .lend i b => do pure (.lend i (← finish Ψ Δ f g b))
+  | .error t => pure (.error (f t))
+  | e => pure e
+where
+  dicts ts es ps := do
+    let ds ← (ps.map (psub (tyAt ts) (effAt es))).mapM (resolve S Ψ)
+    pure (ds.foldr ADict.cons ADict.nil)
+
+/-! ## All of it -/
+
+def inferBody (σ : Scheme) (args : List String) (body : Src) : Except String ATm := do
+  if args.length != σ.ps.toList.length then throw "wrong number of parameters"
+  let vs := (args.zip σ.ps.toList).map fun (x, v, t) => Var.mk x v (some t)
+  let (b, _) ← (expr S D { vars := vs } (some σ.r) body).run 0
+  let (a, s) ← ((do
+    let (t, a) ← infer S D (σ.ps.toList.map (·.2)) σ.ε b
+    unify t σ.r
+    pure a) : I _).run {}
   let sol := solve s.within []
   let eff (e : Eff) : Eff := norm (e.flatMap fun | .var x => if x ≥ meta0 then (sol.lookup x).getD [] else [.var x] | x => [x])
   let ty (t : Ty) : Ty := (zonk s.sub t).sub (fun x => if x ≥ meta0 then .int else .var x) (fun x => eff [.var x])
-  pure ⟨F.name, F.caps, F.ps, F.ε, F.r, a.mapTy ty eff⟩
-
-/-- The compiler works out each data type's classes: as many as its fields allow. -/
-def declare : List Decl :=
-  let first := ds.map fun d => Decl.mk d.lin
-    (if d.lin then (if d.finish then [.flat] else [.drop, .copy, .flat]) else [.dup, .drop, .copy]) d.t d.f
-  let again (xs : List Decl) := xs.map fun d =>
-    let can := d.can.filter fun c => has (dataOf xs) c (fun _ _ => true) d.t && has (dataOf xs) c (fun _ _ => true) d.f
-    { d with can }
-  (List.range (4 * ds.length + 1)).foldl (fun xs _ => again xs) first
+  finish S D σ.preds σ.caps ty eff a
 
 inductive Verdict | accepted | untyped (why : String) | refused (who : List String)
   deriving Repr, BEq
 
-def compile : Except String (List AGlobal) := fs.mapM fun F =>
-  match inferFun ds fs F with | .ok g => .ok g | .error e => .error s!"{F.name}: {e}"
+def SMethod.scheme (m : SMethod) : AScheme := ⟨m.caps, m.preds, m.ps, m.ε, m.r⟩
+def SInst.name (I : SInst) : String := s!"{(S.classes[I.cls]?.map (·.name)).getD "?"} {I.for}"
+
+def compile : Except String AProg := do
+  let S := S.expand
+  let D := dataOf (declare S.datas)
+  let named {α : Type} (x : String) : Except String α → Except String α | .error e => .error s!"{x}: {e}" | r => r
+  let globs ← S.funs.mapM fun F => do
+    let σ : AScheme := ⟨F.caps, F.preds, F.ps, F.ε, F.r⟩
+    pure (σ, ← named F.name (inferBody S D σ.erase F.args F.body))
+  let insts ← S.insts.mapM fun I => do
+    let I' : AInst := ⟨I.cls, I.caps, I.preds, I.head, [], []⟩
+    let ms := (S.classes[I.cls]?.map (·.methods)).getD []
+    let supers ← named (I.name S) (((S.classes[I.cls]?.map (·.supers)).getD []).mapM fun c => resolve S I.preds (c, I.head))
+    if ms.length != I.methods.length then throw s!"{I.name S}: not the class's methods"
+    let body ← (ms.zip I.methods).mapM fun (m, args, b) => named (I.name S) (inferBody S D (I'.erase.method m.scheme.erase) args b)
+    pure { I' with body, supers }
+  pure ⟨globs, S.classes.map fun C => ⟨C.supers, C.scaps, C.methods.map SMethod.scheme⟩, insts⟩
 
 def verdict : Verdict :=
-  match compile ds fs with
+  match compile S with
   | .error e => .untyped e
-  | .ok gs =>
-    let D := dataOf (declare ds)
-    if accepts (declare ds) gs then .accepted else .refused ((gs.filter fun g => !g.ok D gs).map (·.name))
+  | .ok A =>
+    let D := dataOf (declare S.datas)
+    if accepts (declare S.datas) A then .accepted else .refused (
+      ((S.funs.zip A.globs).filter fun (_, σ, b) => !sigB D A σ.erase b).map (·.1.name) ++
+      ((S.insts.zip A.insts).filter fun (_, I) => !instB D A I).map (·.1.name S))
 
 /-- What running it does, whether it's accepted or not. -/
 def runMain (main : String) : String :=
-  match compile ds fs with
+  match compile S with
   | .error e => e
-  | .ok gs => match gs.find? (·.name == main) with
+  | .ok A => match (S.funs.zip A.globs).find? (·.1.name == main) with
     | none => "no main"
-    | some G => match eval (progOf gs) 2000 .start 0 [] .nil G.body.erase with
+    | some (_, _, b) => match eval (progOf A) 2000 .start 0 [] .nil .nil b.erase with
       | .timeout => "timeout"
       | .fault => "fault"
       | .abort l => s!"error, said {l.reverse}"

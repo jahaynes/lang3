@@ -20,14 +20,20 @@ def fn (ps : Ty) (r : Ty) (ε : Eff := []) : Ty := .arr false ps ε r
 /-- One that may have views in it, so it's always a `w`. -/
 def lfn (ps : Ty) (r : Ty) (ε : Eff := []) : Ty := .arr true ps ε r
 
-def List' (t : Ty) : Ty := .data 0 (o t)
-def Maybe (t : Ty) : Ty := .data 1 (o t)
-def Pair (s t : Ty) : Ty := .data 2 (o s (o t))
-def File : Ty := .data 3 .nil
-def Buf : Ty := .data 4 .nil
-def LList (t : Ty) : Ty := .data 5 (o t)
-def Gen (ε : Eff) (t : Ty) : Ty := .data 6 (.earg ε (o t))
-def Cell : Ty := .data 7 .nil
+/-- A type constructor's argument: `f # a`. -/
+infixl:65 " # " => Ty.app
+def ListC : Ty := .con 0
+def MaybeC : Ty := .con 1
+def PairC : Ty := .con 2
+def LListC : Ty := .con 5
+def List' (t : Ty) : Ty := ListC # t
+def Maybe (t : Ty) : Ty := MaybeC # t
+def Pair (s t : Ty) : Ty := PairC # s # t
+def File : Ty := .con 3
+def Buf : Ty := .con 4
+def LList (t : Ty) : Ty := LListC # t
+def Gen (ε : Eff) (t : Ty) : Ty := .eapp (.con 6) ε # t
+def Cell : Ty := .con 7
 
 def datas : List SData := [
   { effs := [false], c := "Nil", t := .nil, c' := "Cons", f := o a (o (List' a)) },
@@ -52,8 +58,9 @@ def callAt (k f : String) (xs : List Src) : Src := .call (some k) f xs
 def nil : Src := .con "Nil" []
 def cons (x y : Src) : Src := .con "Cons" [x, y]
 def list (xs : List Int) : Src := xs.foldr (fun x r => cons (.n x) r) nil
-def lam (xs : List String) (t : Src) : Src := .lam false (xs.map (false, ·)) t
-def caseList (s : Src) (n : Src) (x xt : String) (t : Src) : Src := .case s "Nil" [] n "Cons" [x, xt] t
+/-- With its marks left out: they come from what it's given to. -/
+def lam (xs : List String) (t : Src) : Src := .lam none (xs.map (none, ·)) t
+def caseList (s : Src) (n : Src) (x xt : String) (t : Src) : Src := .case .either s "Nil" [] n "Cons" [x, xt] t
 def seq (xs : List Src) (r : Src) : Src := xs.foldr (fun x r => .lett "_" x r) r
 
 /-! ## A small library -/
@@ -72,37 +79,96 @@ def lib : List SFun := [
       (.ifz (call "f" ["x"]) (.lett "_" (.drop "x") (call "filter" ["f", "xt"])) (cons "x" (call "filter" ["f", "xt"]))) },
   { name := "swap", ps := o a (o b), r := Pair b a, args := ["x", "y"], body := .con "Pair" ["y", "x"] },
   { name := "length", ps := w (List' a), r := .int, args := ["xs"],
-    body := caseList "xs" 0 "x" "xt" (.add 1 (call "length" ["xt"])) },
+    body := caseList "xs" 0 "x" "xt" (.arith false 1 (call "length" ["xt"])) },
   { name := "first", caps := [(0, .dup)], ps := w (List' a), r := Maybe a, args := ["xs"],
     body := caseList "xs" (.con "Nothing" []) "x" "xt" (.con "Just" ["x"]) },
   -- files
   { name := "open", ps := o .int, ε := IO, r := File, args := ["path"], body := .lett "_" (.say "path") (.con "File" ["path"]) },
   { name := "size", ps := w File, ε := IO, r := .int, args := ["h"],
-    body := .case "h" "File" ["n"] (.lett "_" (.say 100) "n") "NoFile" [] 0 },
+    body := .case .either "h" "File" ["n"] (.lett "_" (.say 100) "n") "NoFile" [] 0 },
   { name := "close", ps := o File, ε := IO, r := .int, args := ["h"],
-    body := .case "h" "File" ["n"] (.say (.n (-1))) "NoFile" [] 0 },
+    body := .case .either "h" "File" ["n"] (.say (.n (-1))) "NoFile" [] 0 },
   { name := "bracket", ps := o (fn .nil a e) (o (fn (o a) .int e) (w (lfn (w a) b e))), ε := e, r := b, args := ["open", "close", "use"],
     body := .lett "h" (call "open" []) (.lett "x" (call "use" ["h"]) (.lett "_" (call "close" ["h"]) "x")) },
   -- linear lists
   { name := "fromList", ps := o (List' a), r := LList a, args := ["xs"],
     body := caseList "xs" (.con "LNil" []) "x" "xt" (.con "LCons" ["x", call "fromList" ["xt"]]) },
   { name := "lsum", ps := w (LList .int), r := .int, args := ["xs"],
-    body := .case "xs" "LNil" [] 0 "LCons" ["x", "xt"] (.add "x" (call "lsum" ["xt"])) } ]
+    body := .case .either "xs" "LNil" [] 0 "LCons" ["x", "xt"] (.arith false "x" (call "lsum" ["xt"])) } ]
+
+/-! Classes, and some instances. `Eq a` and `Functor f` in a signature are `eq a` and
+    `functor f` here. -/
+
+def eq (t : Ty) : Pred := (0, t)
+def functor (f : Ty) : Pred := (1, f)
+def monoid (t : Ty) : Pred := (2, t)
+def ord (t : Ty) : Pred := (3, t)
+def num (t : Ty) : Pred := (4, t)
+def chain (f : Ty) : Pred := (5, f)
+
+def classes : List SClass := [
+  -- It views what it compares, so there can be one for something linear. 0 is that they're the same.
+  { name := "Eq", methods := [{ name := "eq", ps := w a (w a), r := .int }] },
+  -- fmap : (a ->e b) -> f a ->e f b
+  { name := "Functor", methods := [{ name := "fmap", ps := o (fn (o b) c e) (o (a # b)), ε := e, r := a # c }] },
+  { name := "Monoid", methods := [{ name := "empty", ps := .nil, r := a }, { name := "append", ps := o a (o a), r := a }] },
+  -- class Eq a => Ord a. 0 is that the first is less.
+  { name := "Ord", supers := [0], methods := [{ name := "lt", ps := w a (w a), r := .int }] },
+  -- class (Eq a, Dup a) => Num a
+  { name := "Num", supers := [0], scaps := [.dup], methods := [{ name := "plus", ps := o a (o a), r := a }] },
+  -- class Functor f => Chain f, with chain : f a -> (a ->e f b) ->e f b
+  { name := "Chain", supers := [1], methods := [{ name := "chain", ps := o (a # b) (o (fn (o b) (a # c) e)), ε := e, r := a # c }] }]
+
+/-- Both of these lists, or neither, and so on along them. -/
+def eqLists (nil cons : String) : List String × Src := (["xs", "ys"],
+  .case .either "xs" nil [] (.case .either "ys" nil [] 0 cons ["_y", "_yt"] 1)
+    cons ["x", "xt"] (.case .either "ys" nil [] 1 cons ["y", "yt"] (.ifz (call "eq" ["x", "y"]) (call "eq" ["xt", "yt"]) 1)))
+
+/-- As words are ordered. It asks for `Ord a`, and uses the `Eq a` that comes with it. -/
+def ltLists (nil cons : String) : List String × Src := (["xs", "ys"],
+  .case .either "xs" nil [] (.case .either "ys" nil [] 1 cons ["_y", "_yt"] 0)
+    cons ["x", "xt"] (.case .either "ys" nil [] 1 cons ["y", "yt"]
+      (.ifz (call "lt" ["x", "y"]) 0 (.ifz (call "eq" ["x", "y"]) (call "lt" ["xt", "yt"]) 1))))
+
+/-- None of these have marks: they're the class's. -/
+def insts : List SInst := [
+  { cls := 0, «for» := "Int", head := .int, methods := [(["x", "y"], .arith true "x" "y")] },
+  { cls := 0, «for» := "List", preds := [eq a], head := List' a, methods := [eqLists "Nil" "Cons"] },
+  { cls := 0, «for» := "LList", preds := [eq a], head := LList a, methods := [eqLists "LNil" "LCons"] },
+  { cls := 1, «for» := "List", head := ListC, methods := [(["f", "xs"], call "map" ["f", "xs"])] },
+  { cls := 1, «for» := "Maybe", head := MaybeC, methods := [(["f", "m"],
+      .case .either "m" "Nothing" [] (.con "Nothing" []) "Just" ["x"] (.con "Just" [call "f" ["x"]]))] },
+  -- of one of its two arguments
+  { cls := 1, «for» := "Pair", head := PairC # a, methods := [(["f", "p"],
+      .case .either "p" "Pair" ["x", "y"] (.con "Pair" ["x", call "f" ["y"]]) "NoPair" [] (.con "NoPair" []))] },
+  -- a linear list: each cell is freed as it's gone through
+  { cls := 1, «for» := "LList", head := LListC, methods := [(["f", "xs"],
+      .case .either "xs" "LNil" [] (.con "LNil" []) "LCons" ["x", "xt"] (.con "LCons" [call "f" ["x"], call "fmap" ["f", "xt"]]))] },
+  { cls := 2, «for» := "Int", head := .int, methods := [([], 0), (["x", "y"], .arith false "x" "y")] },
+  { cls := 2, «for» := "List", head := List' a, methods := [([], nil), (["xs", "ys"], call "revOnto" [call "reverse" ["xs"], "ys"])] },
+  -- for numbers from 0 up
+  { cls := 3, «for» := "Int", head := .int, methods := [(["x", "y"], .ifz "y" 1 (.ifz "x" 0 (call "lt" [.arith true "x" 1, .arith true "y" 1])))] },
+  { cls := 3, «for» := "List", preds := [ord a], head := List' a, methods := [ltLists "Nil" "Cons"] },
+  { cls := 3, «for» := "LList", preds := [ord a], head := LList a, methods := [ltLists "LNil" "LCons"] },
+  { cls := 4, «for» := "Int", head := .int, methods := [(["x", "y"], .arith false "x" "y")] },
+  { cls := 5, «for» := "Maybe", head := MaybeC, methods := [(["m", "f"],
+      .case .either "m" "Nothing" [] (.con "Nothing" []) "Just" ["x"] (call "f" ["x"]))] }]
 
 def main (t : Src) (r : Ty := .int) (ε : Eff := IO) : SFun := { name := "main", ps := .nil, ε, r, args := [], body := t }
 
-def ok (fs : List SFun) : Bool := verdict datas (lib ++ fs) == .accepted
-/-- The checker refuses it, and it's this function that it refuses. -/
-def refused (who : String) (fs : List SFun) : Bool := verdict datas (lib ++ fs) == .refused [who]
+def source (fs : List SFun) (is : List SInst) : Source := { datas, classes, insts := insts ++ is, funs := lib ++ fs }
+def ok (fs : List SFun) (is : List SInst := []) : Bool := verdict (source fs is) == .accepted
+/-- The checker refuses it, and it's this function, or this instance, that it refuses. -/
+def refused (who : String) (fs : List SFun) (is : List SInst := []) : Bool := verdict (source fs is) == .refused [who]
 /-- Inference does. -/
-def untyped (fs : List SFun) : Bool := match verdict datas (lib ++ fs) with | .untyped _ => true | _ => false
-def runs (fs : List SFun) : String := runMain datas (lib ++ fs) "main"
+def untyped (fs : List SFun) (is : List SInst := []) : Bool := match verdict (source fs is) with | .untyped _ => true | _ => false
+def runs (fs : List SFun) (is : List SInst := []) : String := runMain (source fs is) "main"
 
 #guard ok []
 
 /-! ## Arenas -/
 
-def add : Src := lam ["x", "y"] (.add "x" "y")
+def add : Src := lam ["x", "y"] (.arith false "x" "y")
 def total : SFun := {
   name := "total", ps := o (List' .int), r := .int, args := ["xs"],
   body := .arena "tmp" (call "foldl" [add, 0, callAt "tmp" "reverse" ["xs"]]) }
@@ -122,7 +188,7 @@ def gen : SFun := {
 #guard refused "gen" [{ gen with caps := [(0, .dup)] }]
 
 /-- A closure can use an arena that it's in. -/
-def inside : SFun := main (.arena "tmp" (call "foldl" [lam ["z", "x"] (.add "z" (call "length" [callAt "tmp" "reverse" [cons "x" nil]])), 0, list [5, 6]]))
+def inside : SFun := main (.arena "tmp" (call "foldl" [lam ["z", "x"] (.arith false "z" (call "length" [callAt "tmp" "reverse" [cons "x" nil]])), 0, list [5, 6]]))
 #guard ok [inside]
 #guard runs [inside] == "2, said [], holds 0"
 
@@ -131,20 +197,107 @@ def leak : SFun := { reversed with name := "leak", body := .arena "tmp" (callAt 
 #guard runs [leak, main (call "length" [call "leak" [list [1, 2]]])] == "fault"
 /-- Hidden in something else, in a function, or in something linear. -/
 def hidden : SFun := { leak with name := "hidden", r := Maybe (List' .int), body := .arena "tmp" (.con "Just" [callAt "tmp" "reverse" ["xs"]]) }
-def hiddenFn : SFun := { leak with name := "hiddenFn", r := fn (o .int) .int, body := .arena "tmp" (.lett "ys" (callAt "tmp" "reverse" ["xs"]) (lam ["k"] (.add "k" (call "length" ["ys"])))) }
+def hiddenFn : SFun := { leak with name := "hiddenFn", r := fn (o .int) .int, body := .arena "tmp" (.lett "ys" (callAt "tmp" "reverse" ["xs"]) (lam ["k"] (.arith false "k" (call "length" ["ys"])))) }
 def hiddenLin : SFun := { leak with name := "hiddenLin", r := Buf, body := .arena "tmp" (.con "Buf" [callAt "tmp" "reverse" ["xs"]]) }
 #guard refused "hidden" [hidden]
 #guard refused "hiddenFn" [hiddenFn]
 #guard runs [hiddenFn, main (.lett "g" (call "hiddenFn" [list [1]]) (call "g" [1]))] == "fault"
 #guard refused "hiddenLin" [hiddenLin]
 /-- Something linear with nothing ordinary in it can leave. -/
-def cellOut : SFun := main (.lett "c" (.arena "tmp" (.con "Cell" [call "length" [callAt "tmp" "reverse" [list [1, 2]]]])) (.case "c" "Cell" ["n"] "n" "NoCell" [] 0))
+def cellOut : SFun := main (.lett "c" (.arena "tmp" (.con "Cell" [call "length" [callAt "tmp" "reverse" [list [1, 2]]]])) (.case .either "c" "Cell" ["n"] "n" "NoCell" [] 0))
 #guard ok [cellOut]
 #guard runs [cellOut] == "2, said [], holds 0"
-/-- Refused, though it's safe: the function isn't in the arena, but its type doesn't say so. -/
-def adder : SFun := {
-  name := "adder", ps := o .int, r := fn (o .int) .int, args := ["n"], body := .arena "tmp" (lam ["k"] (.add "k" "n")) }
-#guard refused "adder" [adder]
+/-- What was there before the block can leave it, and so can what a call gives, if it was
+    given nothing from the block. Neither needs a copy, so this does for any type. -/
+def passes (e : Src) : SFun := {
+  name := "passes", ps := o (List' a), r := List' a, args := ["xs"],
+  body := .arena "tmp" (.lett "n" (call "length" [callAt "tmp" "reverse" [list [1, 2]]]) (.ifz "n" (.con "Nil" []) e)) }
+#guard refused "passes" [passes "xs"] -- one way through, xs isn't used, and it might be linear
+def passes' (e : Src) : SFun := { passes e with name := "passes'", body := .arena "tmp" (.lett "n" (call "length" [callAt "tmp" "reverse" [list [1, 2]]]) e) }
+#guard ok [passes' "xs"]
+#guard ok [passes' (call "reverse" ["xs"])]
+#guard refused "passes'" [passes' (callAt "tmp" "reverse" ["xs"])]
+#guard refused "passes'" [passes' (.lett "ys" (callAt "tmp" "reverse" ["xs"]) (call "reverse" ["ys"]))]
+/-- A function can leave a block if what it captures can, and it doesn't name the block's arena. -/
+def fnOut (body : Src) : SFun := {
+  name := "fnOut", ps := o (List' .int), r := fn (o .int) .int, args := ["xs"], body := .arena "tmp" body }
+def useFn : SFun := main (.lett "f" (call "fnOut" [list [1, 2]]) (call "f" [5]))
+def addLen (ys : Src) : Src := lam ["k"] (.arith false "k" (call "length" [ys]))
+#guard ok [fnOut (lam ["k"] "k"), useFn]
+#guard ok [fnOut (addLen "xs"), useFn]
+#guard runs [fnOut (addLen "xs"), useFn] == "7, said [], holds 0"
+#guard ok [fnOut (.lett "ys" (call "reverse" ["xs"]) (addLen "ys")), useFn]
+#guard ok [fnOut (.lett "f" (addLen "xs") (lam ["k"] (call "f" ["k"]))), useFn]
+#guard refused "fnOut" [fnOut (.lett "ys" (callAt "tmp" "reverse" ["xs"]) (addLen "ys")), useFn]
+#guard runs [fnOut (.lett "ys" (callAt "tmp" "reverse" ["xs"]) (addLen "ys")), useFn] == "fault"
+-- What it was made with was a function, that captures something in the arena.
+#guard refused "fnOut" [fnOut (.lett "ys" (callAt "tmp" "reverse" ["xs"]) (.lett "f" (addLen "ys") (lam ["k"] (call "f" ["k"])))), useFn]
+-- It captures nothing of the arena's, but it uses the arena when it's called.
+#guard refused "fnOut" [fnOut (lam ["k"] (.arith false "k" (call "length" [callAt "tmp" "reverse" [list [3]]]))), useFn]
+#guard runs [fnOut (lam ["k"] (.arith false "k" (call "length" [callAt "tmp" "reverse" [list [3]]]))), useFn] == "fault"
+#guard refused "fnOut" [fnOut (lam ["k"] (.lett "g" (lam [] (call "length" [callAt "tmp" "reverse" [list [3]]])) (call "g" []))), useFn]
+-- An arena of its own makes no difference, even one of the same name.
+#guard ok [fnOut (lam ["k"] (.arena "tmp" (.arith false "k" (call "length" [callAt "tmp" "reverse" [list [3]]])))), useFn]
+#guard runs [fnOut (lam ["k"] (.arena "tmp" (.arith false "k" (call "length" [callAt "tmp" "reverse" [list [3]]])))), useFn] == "6, said [], holds 0"
+/-- It can leave the inner block and not the outer one. So can what's made by a call in the outer one. -/
+def twoBlocks (r : Src) : SFun := main (.arena "a" (.lett "f" (.arena "b" r) (call "f" [5])))
+#guard ok [twoBlocks (addLen (callAt "a" "reverse" [list [1, 2]]))]
+#guard runs [twoBlocks (addLen (callAt "a" "reverse" [list [1, 2]]))] == "7, said [], holds 0"
+#guard refused "main" [twoBlocks (addLen (callAt "b" "reverse" [list [1, 2]]))]
+def innerOut (k : String) : SFun := main (.arena "a" (.lett "xs" (list [1, 2]) (call "length" [.arena "b" (callAt k "reverse" ["xs"])])))
+#guard ok [innerOut "a"]
+#guard runs [innerOut "a"] == "2, said [], holds 0"
+#guard refused "main" [innerOut "b"]
+#guard runs [innerOut "b"] == "fault"
+/-- A local function's answer can leave too, if the function could. -/
+def localOut (ys : Src) : SFun := { leak with
+  name := "localOut", body := .arena "tmp" (.lett "ys" ys (.lett "f" (.lam true [(none, "z")] (cons "z" "ys")) (call "f" [1]))) }
+#guard ok [localOut "xs"]
+#guard refused "localOut" [localOut (callAt "tmp" "reverse" ["xs"])]
+#guard runs [localOut (callAt "tmp" "reverse" ["xs"]), main (call "length" [call "localOut" [list [1, 2]]])] == "fault"
+/-- A function made by a call is where the call was. -/
+def add2 : SFun := { name := "add2", ps := o .int, r := fn (o .int) .int, args := ["n"], body := lam ["k"] (.arith false "k" "n") }
+#guard ok [add2, fnOut (call "add2" [3]), useFn]
+#guard runs [add2, fnOut (call "add2" [3]), useFn] == "8, said [], holds 0"
+#guard refused "fnOut" [add2, fnOut (callAt "tmp" "add2" [3]), useFn]
+#guard runs [add2, fnOut (callAt "tmp" "add2" [3]), useFn] == "fault"
+/-- An Int that was in something in the arena isn't in the arena itself. -/
+def headOut (t : Src) : SFun := fnOut (caseList (callAt "tmp" "reverse" ["xs"]) (lam ["k"] "k") "x" "_xt" t)
+#guard ok [headOut (lam ["k"] (.arith false "k" "x")), useFn]
+#guard runs [headOut (lam ["k"] (.arith false "k" "x")), useFn] == "7, said [], holds 0"
+-- The rest of the list is.
+#guard refused "fnOut" [headOut (addLen "_xt"), useFn]
+#guard runs [headOut (addLen "_xt"), useFn] == "fault"
+/-- It goes by each field, at the type that it's matched at, whichever way it's matched. -/
+def pairOut (how : How) (t : Src) : SFun := fnOut (.lett "p" (.con "Pair" [call "length" ["xs"], callAt "tmp" "reverse" ["xs"]])
+  (.case how "p" "Pair" ["n", "ys"] t "NoPair" [] (lam ["k"] "k")))
+#guard [How.open, .view, .either].all fun h => ok [pairOut h (lam ["k"] (.arith false "k" "n")), useFn]
+#guard runs [pairOut .view (lam ["k"] (.arith false "k" "n")), useFn] == "7, said [], holds 0"
+#guard [How.open, .view, .either].all fun h => refused "fnOut" [pairOut h (addLen "ys"), useFn]
+#guard runs [pairOut .view (addLen "ys"), useFn] == "fault"
+/-- A match inside a match, and something that isn't a function. -/
+def nestedOut (e : Src) : SFun := { leak with
+  name := "nestedOut", body := .arena "tmp" (caseList (callAt "tmp" "reverse" ["xs"]) nil "x" "xt" (caseList "xt" nil "y" "_yt" e)) }
+#guard ok [nestedOut (cons "x" (cons "y" "xs"))]
+#guard runs [nestedOut (cons "x" (cons "y" "xs")), main (call "length" [call "nestedOut" [list [1, 2]]])] == "4, said [], holds 0"
+#guard refused "nestedOut" [nestedOut (cons "x" "_yt")]
+/-- A type variable's type might be in the arena, whatever classes it has. A copy isn't. -/
+def genOut (e : Src) : SFun := {
+  name := "genOut", caps := [(0, .copy), (0, .dup)], ps := o (List' a), r := Maybe a, args := ["xs"],
+  body := .arena "tmp" (caseList (.copy "xs") (.con "Nothing" []) "x" "_xt" e) }
+def genTmp (e : Src) : SFun := { genOut e with body := .arena "tmp" (caseList (callAt "tmp" "copied" ["xs"]) (.con "Nothing" []) "x" "_xt" e) }
+def copiedF : SFun := { name := "copied", caps := [(0, .copy), (0, .dup)], ps := o (List' a), r := List' a, args := ["xs"], body := .copy "xs" }
+#guard ok [genOut (.con "Just" ["x"])]
+#guard refused "genOut" [copiedF, genTmp (.con "Just" ["x"])]
+#guard ok [copiedF, genTmp (.con "Just" [.copy "x"])]
+#guard runs [copiedF, genTmp (.con "Just" ["x"]), main (.case .either (call "genOut" [cons (list [1, 2]) nil]) "Nothing" [] 0 "Just" ["l"] (call "length" ["l"]))] == "fault"
+/-- The same with nothing around it needs no rule at all. -/
+def adder (b : Src → Src) : SFun := {
+  name := "adder", ps := o .int, r := fn (o .int) .int, args := ["n"], body := b (lam ["k"] (.arith false "k" "n")) }
+def adds : SFun := main (.lett "f" (call "adder" [3]) (call "f" [4]))
+#guard ok [adder id, adds]
+#guard ok [adder (.arena "tmp"), adds]
+#guard runs [adder (.arena "tmp"), adds] == "7, said [], holds 0"
 
 /-- Holes that there were in Reach.hs: what a function gives has what it was given in it. -/
 def twiceF : SFun := {
@@ -193,13 +346,84 @@ def lists : SFun := main (.lett "l" (call "fromList" [list [1, 2, 3]]) (.lett "m
 -- But not one of files.
 #guard refused "main" [main (.lett "l" (.con "LCons" [call "open" [1], .con "LNil" []]) (.drop "l"))]
 
+/-! ## Something linear with something ordinary in it -/
+
+/-- What's in it is in an arena, and the cell that holds it is freed by hand. -/
+def buf (t : Src) : SFun := main (.lett "b" (.con "Buf" [list [1, 2]]) t)
+def sumBuf (how : How) (x : Src) (t : Src := call "foldl" [add, 0, "xs"]) : Src := .case how x "Buf" ["xs"] t "NoBuf" [] 0
+#guard ok [buf (sumBuf .open "b")]
+#guard runs [buf (sumBuf .open "b")] == "3, said [], holds 0"
+#guard ok [buf (.lett "n" (sumBuf .view "b") (seq [.drop "b"] "n"))]
+#guard runs [buf (.lett "n" (sumBuf .view "b") (seq [.drop "b"] "n"))] == "3, said [], holds 0"
+#guard refused "main" [buf 0]
+#guard runs [buf 0] == "0, said [], holds 1"
+/-- The ordinary part is still there once the cell isn't, even if it was only viewed. -/
+def outlives : SFun := buf (.lett "ys" (sumBuf .view "b" "xs" |> fun | .case h x c xs t c' ys _ => .case h x c xs t c' ys nil | t => t) (seq [.drop "b"] (call "length" ["ys"])))
+#guard ok [outlives]
+#guard runs [outlives] == "2, said [], holds 0"
+/-- It can leave a block if what's in it can. A copy has both parts copied. -/
+def bufOut (e : Src) : SFun := { leak with name := "bufOut", r := Buf, body := .arena "tmp" e }
+def useBuf : SFun := main (.lett "b" (call "bufOut" [list [1, 2]]) (sumBuf .open "b"))
+#guard ok [bufOut (.con "Buf" [call "reverse" ["xs"]]), useBuf]
+#guard runs [bufOut (.con "Buf" [call "reverse" ["xs"]]), useBuf] == "3, said [], holds 0"
+def copied : Src := .lett "b" (.con "Buf" [callAt "tmp" "reverse" ["xs"]]) (.lett "c" (.copy "b") (seq [.drop "b"] "c"))
+#guard ok [bufOut copied, useBuf]
+#guard runs [bufOut copied, useBuf] == "3, said [], holds 0"
+#guard refused "bufOut" [bufOut (.con "Buf" [callAt "tmp" "reverse" ["xs"]]), useBuf]
+#guard runs [bufOut (.con "Buf" [callAt "tmp" "reverse" ["xs"]]), useBuf] == "fault"
+/-- The other way around: something ordinary with something linear in it isn't ordinary any more. -/
+def holder (t : Src) : SFun := main (.lett "m" (.con "Just" [call "open" [1]]) t)
+#guard refused "main" [holder 0]
+#guard refused "main" [holder (.lett "p" (.con "Pair" ["m", "m"]) 0)]
+#guard ok [holder (.case .open "m" "Nothing" [] 0 "Just" ["f"] (call "close" ["f"]))]
+
+/-! ## open, view and case -/
+
+/-- Something owned is viewed, and is still there afterwards. -/
+def looks (how : How) (t : Src := "n") : SFun := main (.lett "f" (call "open" [7]) (.lett "n" (.case how "f" "File" ["n"] t "NoFile" [] 0) (seq [call "close" ["f"]] "n")))
+#guard ok [looks .view]
+#guard runs [looks .view] == "7, said [7, -1], holds 0"
+-- open uses it up, and so does case, as it's owned.
+#guard refused "main" [looks .open]
+#guard runs [looks .open] == "fault"
+#guard refused "main" [looks .either]
+-- While it's being viewed it can't be used up.
+#guard refused "main" [looks .view (call "close" ["f"])]
+/-- What's viewed can't be opened. For a view, case is view. -/
+def ends (how : How) (ps : Ty) : SFun := {
+  name := "ends", ps, r := .int, args := ["xs"], body := .case how "xs" "LNil" [] 0 "LCons" ["_x", "xt"] (.arith false 1 (call "ends" ["xt"])) }
+#guard ok [ends .view (w (LList .int))]
+#guard ok [ends .either (w (LList .int))]
+#guard refused "ends" [ends .open (w (LList .int))]
+-- For what's owned, case is open, so with only its parameter's mark changed this frees the list.
+#guard ok [ends .open (o (LList .int))]
+#guard ok [ends .either (o (LList .int))]
+#guard refused "ends" [ends .view (o (LList .int))]
+#guard runs [ends .either (o (LList .int)), main (call "ends" [call "fromList" [list [1, 2]]])] == "2, said [], holds 0"
+-- What was in it is owned once it's open, so that has to be used up too.
+#guard refused "ends" [ends .either (o (LList File))]
+/-- What's in a view is a view. -/
+def takes (how : How) : SFun := {
+  name := "takes", ps := o (LList File), ε := IO, r := .int, args := ["xs"],
+  body := .case how "xs" "LNil" [] 0 "LCons" ["x", "xt"] (seq [call "close" ["x"]] (call "takes" ["xt"])) }
+#guard ok [takes .open]
+#guard refused "takes" [takes .view]
+-- Of something ordinary, any of them will do, and it's still there.
+#guard [How.open, .view, .either].all fun h => ok [main (.lett "xs" (list [1]) (.arith false (.case h "xs" "Nil" [] 0 "Cons" ["x", "_xt"] "x") (call "length" ["xs"])))]
+
 /-! ## Type variables -/
 
 #guard refused "twice" [{ name := "twice", ps := o a, r := Pair a a, args := ["x"], body := .con "Pair" ["x", "x"] }]
 def dupd : SFun := {
   name := "dupd", caps := [(0, .dup)], ps := o a, r := Pair a a, args := ["x"], body := .con "Pair" ["x", "x"] }
 #guard ok [dupd, main (call "dupd" [1]) (Pair .int .int) []]
-#guard refused "main" [dupd, main (.lett "f" (call "open" [1]) (.case (call "dupd" ["f"]) "Pair" ["x", "y"] (seq [call "close" ["x"]] (call "close" ["y"])) "NoPair" [] 0))]
+#guard refused "main" [dupd, main (.lett "f" (call "open" [1]) (.case .either (call "dupd" ["f"]) "Pair" ["x", "y"] (seq [call "close" ["x"]] (call "close" ["y"])) "NoPair" [] 0))]
+/-- Dup extends Drop: with it something can be dropped, or given to what asks for Drop. -/
+def dropDup : SFun := {
+  name := "dropDup", caps := [(0, .dup)], ps := o a (o (List' a)), r := List' a, args := ["x", "xs"],
+  body := .lett "_" (.drop "x") (call "filter" [lam ["y"] 1, "xs"]) }
+#guard ok [dropDup]
+#guard refused "dropDup" [{ dropDup with caps := [(0, .copy)] }]
 #guard refused "ignore" [{ name := "ignore", ps := o a, r := .int, args := ["x"], body := 0 }]
 #guard refused "filter2" [{ (lib[4]!) with name := "filter2", caps := [] }]
 #guard refused "peek" [{ (lib[7]!) with name := "peek", caps := [] }]
@@ -208,19 +432,19 @@ def files : SFun := main (call "foldl" [add, 0, call "map" ["close", call "map" 
 #guard ok [files]
 #guard runs [files] == "0, said [1, 2, -1, -1], holds 0"
 -- filter needs Drop, which files haven't.
-#guard refused "main" [main (call "foldl" [add, 0, call "map" ["close", call "filter" [.lam false [(true, "f")] 1, call "map" ["open", list [1]]]]])]
+#guard refused "main" [main (call "foldl" [add, 0, call "map" ["close", call "filter" [lam ["f"] 1, call "map" ["open", list [1]]]]])]
 
 /-! ## Effects -/
 
 def pureMap : SFun := {
-  name := "pureMap", ps := o (List' .int), r := List' .int, args := ["xs"], body := call "map" [lam ["x"] (.add "x" 1), "xs"] }
+  name := "pureMap", ps := o (List' .int), r := List' .int, args := ["xs"], body := call "map" [lam ["x"] (.arith false "x" 1), "xs"] }
 def noisyMap : SFun := { pureMap with name := "noisyMap", body := call "map" [lam ["x"] (.say "x"), "xs"] }
 #guard ok [pureMap]
 #guard refused "noisyMap" [noisyMap]
 #guard ok [{ noisyMap with ε := IO }]
 /-- An effect kept in a data type. -/
 def runGen : SFun := {
-  name := "runGen", ps := o (Gen e a), ε := e, r := a, args := ["g"], body := .case "g" "Gen" ["f"] (call "f" [3]) "NoGen" [] .error }
+  name := "runGen", ps := o (Gen e a), ε := e, r := a, args := ["g"], body := .case .either "g" "Gen" ["f"] (call "f" [3]) "NoGen" [] .error }
 #guard ok [runGen, main (call "runGen" [.con "Gen" [lam ["x"] (.say "x")]])]
 #guard refused "main" [runGen, main (call "runGen" [.con "Gen" [lam ["x"] (.say "x")]]) .int []]
 #guard ok [runGen, main (call "runGen" [.con "Gen" [lam ["x"] "x"]]) .int []]
@@ -241,19 +465,20 @@ def withFile : SFun := main (call "bracket" [lam [] (call "open" [7]), "close", 
 #guard ok [withFile]
 #guard runs [withFile] == "7, said [7, 100, -1], holds 0"
 /-- Two files at once: the inner function has a view of the outer file. -/
-def nested (loc : Bool) : SFun := main (call "bracket" [lam [] (call "open" [1]), "close", .lam loc [(true, "src")]
-  (call "bracket" [lam [] (call "open" [2]), "close", .lam loc [(true, "dst")] (.add (call "size" ["src"]) (call "size" ["dst"]))])])
+def nested (loc : Option Bool) : SFun := main (call "bracket" [lam [] (call "open" [1]), "close", .lam loc [(true, "src")]
+  (call "bracket" [lam [] (call "open" [2]), "close", .lam loc [(true, "dst")] (.arith false (call "size" ["src"]) (call "size" ["dst"]))])])
+#guard ok [nested none]
 #guard ok [nested true]
 #guard runs [nested true] == "3, said [1, 2, 100, 100, -1, -1], holds 0"
 #guard refused "main" [nested false]
 /-- A block's own file, lent to a function made there. -/
-def lent : SFun := main (.lett "f" (call "open" [5]) (.lett "n" (.lend "f" (call "bracket" [lam [] (call "open" [6]), "close", .lam true [(true, "g")] (call "size" ["f"])]))
+def lent : SFun := main (.lett "f" (call "open" [5]) (.lett "n" (.lend "f" (call "bracket" [lam [] (call "open" [6]), "close", lam ["g"] (call "size" ["f"])]))
   (seq [call "close" ["f"]] "n")))
 #guard ok [lent]
 #guard runs [lent] == "5, said [5, 6, 100, -1, -1], holds 0"
 
 /-- What brackets give can't have the file in it, -/
-def smuggle : SFun := main (.lett "g" (call "bracket" [lam [] (call "open" [1]), "close", .lam true [(true, "src")] (lam [] (call "size" ["src"]))]) (call "g" []))
+def smuggle : SFun := main (.lett "g" (call "bracket" [lam [] (call "open" [1]), "close", lam ["src"] (lam [] (call "size" ["src"]))]) (call "g" []))
 #guard refused "main" [smuggle]
 #guard runs [smuggle] == "fault"
 /-- nor can what's local be given back, whatever it's given to: this is why `Dup` isn't had by local functions. -/
@@ -269,12 +494,184 @@ def keep : SFun := {
 #guard ok [keep]
 #guard !ok [keep, main (.lett "f" (call "open" [1]) (.lett "g" (.lend "f" (.lett "h" (.lam true [] (call "size" ["f"])) (call "keep" ["h"]))) (seq [call "close" ["f"]] 0)))]
 
+/-! ## Marks on lambdas -/
+
+-- They can be said, and have to agree with what's wanted.
+#guard ok [main (call "length" [call "filter" [.lam none [(some true, "x")] "x", list [0, 1]]])]
+#guard untyped [main (call "length" [call "filter" [.lam none [(some false, "x")] "x", list [0, 1]]])]
+/-- One that's not given to anything has to say so, if it views what it's given, -/
+def said (v : Option Bool) : SFun := main (.lett "size2" (.lam none [(v, "h")] (.arith false (call "size" ["h"]) (call "size" ["h"])))
+  (.lett "f" (call "open" [4]) (.lett "n" (call "size2" ["f"]) (seq [call "close" ["f"]] "n"))))
+#guard ok [said true]
+#guard runs [said true] == "8, said [4, 100, 100, -1], holds 0"
+#guard refused "main" [said none]
+/-- or if it captures a view. -/
+def caught (loc : Option Bool) : SFun := main (.lett "f" (call "open" [4]) (.lett "n" (.lend "f" (.lett "g" (.lam loc [] (call "size" ["f"])) (call "g" []))) (seq [call "close" ["f"]] "n")))
+#guard ok [caught true]
+#guard refused "main" [caught none]
+/-- One that's given back has its marks from its own function's type. -/
+def sizer : SFun := { name := "sizer", ps := o .int, r := fn (w File) .int IO, args := ["k"], body := lam ["h"] (.arith false "k" (call "size" ["h"])) }
+#guard ok [sizer]
+
+/-! ## Classes -/
+
+def same (x y : Src) (t : Src) : SFun := main (.lett "x" x (.lett "y" y t))
+#guard runs [main (call "eq" [list [1, 2], list [1, 2]])] == "0, said [], holds 0"
+#guard runs [main (call "eq" [list [1, 2], list [1, 3]])] == "1, said [], holds 0"
+-- An instance that needs another, and that one another.
+#guard ok [main (call "eq" [cons (list [1]) nil, cons (list [1]) nil])]
+#guard runs [main (call "eq" [cons (list [1]) nil, cons (list [1]) nil])] == "0, said [], holds 0"
+-- Two linear lists are compared, and are still there.
+#guard ok [same (call "fromList" [list [1]]) (call "fromList" [list [1]]) (.lett "n" (call "eq" ["x", "y"]) (seq [.drop "x", .drop "y"] "n"))]
+#guard refused "main" [same (call "fromList" [list [1]]) (call "fromList" [list [1]]) (call "eq" ["x", "y"])]
+-- There isn't one for files, or for a list of them.
+#guard untyped [same (cons (call "open" [1]) nil) nil (call "eq" ["x", "y"])]
+
+/-- A function that asks for a class, and calls itself. -/
+def elem : SFun := {
+  name := "elem", preds := [eq a], ps := w a (w (List' a)), r := .int, args := ["x", "xs"],
+  body := caseList "xs" 1 "y" "yt" (.ifz (call "eq" ["x", "y"]) 0 (call "elem" ["x", "yt"])) }
+#guard ok [elem, main (call "elem" [list [2], cons (list [1]) (cons (list [2]) nil)])]
+#guard runs [elem, main (call "elem" [list [2], cons (list [1]) (cons (list [2]) nil)])] == "0, said [], holds 0"
+#guard untyped [{ elem with preds := [] }]
+
+/-- For any functor. It uses what it's given once, so it asks for nothing else, and what's in it can be linear. -/
+def both2 : SFun := {
+  name := "both2", preds := [functor a], ps := o (fn (o b) c e) (o (fn (o c) (.var 3) e) (o (a # b))), ε := e, r := a # .var 3,
+  args := ["f", "g", "xs"], body := call "fmap" ["g", call "fmap" ["f", "xs"]] }
+def filesIn (xs : Src) (t : Src) : SFun := main (.lett "r" (call "both2" ["open", "close", xs]) t)
+#guard ok [both2]
+#guard ok [both2, filesIn (list [1, 2]) (call "length" ["r"])]
+#guard runs [both2, filesIn (list [1, 2]) (call "length" ["r"])] == "2, said [1, 2, -1, -1], holds 0"
+#guard ok [both2, filesIn (call "fromList" [list [1, 2]]) (.lett "n" (call "lsum" ["r"]) (seq [.drop "r"] "n"))]
+#guard runs [both2, filesIn (call "fromList" [list [1, 2]]) (.lett "n" (call "lsum" ["r"]) (seq [.drop "r"] "n"))] == "0, said [1, 2, -1, -1], holds 0"
+#guard ok [both2, filesIn (.con "Pair" [5, 6]) (.case .open "r" "Pair" ["x", "y"] "x" "NoPair" [] 0)]
+#guard runs [both2, filesIn (.con "Pair" [5, 6]) (.case .open "r" "Pair" ["x", "y"] "x" "NoPair" [] 0)] == "5, said [6, -1], holds 0"
+/-- A method's effect is its caller's. -/
+def quiet : SFun := main (.lett "r" (call "fmap" ["open", list [1]]) (.lett "s" (call "fmap" ["close", "r"]) 0)) .int []
+#guard refused "main" [quiet]
+
+/-- A generic function with a block of its own asks for the classes of f, and of a. -/
+def inBlock (caps : List (Nat × Cap)) : SFun := {
+  name := "inBlock", caps, preds := [functor a], ps := o (fn (o b) b) (o (a # b)), r := a # b, args := ["f", "xs"],
+  body := .arena "tmp" (.lett "ys" (callAt "tmp" "fmap" ["f", "xs"]) (.lett "zs" (.copy "ys") (seq [.drop "ys"] "zs"))) }
+#guard ok [inBlock [(0, .copy), (1, .copy), (0, .drop), (1, .drop)]]
+#guard refused "inBlock" [inBlock [(1, .copy), (0, .drop), (1, .drop)]]
+#guard refused "inBlock" [inBlock []]
+
+/-- A class with a value in it, and a fold over any of them. -/
+def concat : SFun := {
+  name := "concat", preds := [monoid a], ps := o (List' a), r := a, args := ["xs"], body := call "foldl" ["append", call "empty" [], "xs"] }
+#guard ok [concat, main (call "concat" [list [1, 2, 3]])]
+#guard runs [concat, main (call "concat" [list [1, 2, 3]])] == "6, said [], holds 0"
+#guard runs [concat, main (call "length" [call "concat" [cons (list [1, 2]) (cons (list [3]) nil)]])] == "3, said [], holds 0"
+
+/-! An instance has to do what the class says, for all that the class says it of. -/
+
+-- It drops what it's given, and the class's type doesn't say that it can be.
+#guard refused "Functor Drops" [] [{ cls := 1, «for» := "Drops", head := ListC, methods := [(["f", "xs"], nil)] }]
+-- It uses up what the class says that it only views.
+#guard refused "Eq Closes" [] [{ cls := 0, «for» := "Closes", head := File, methods := [(["x", "y"], seq [call "close" ["x"]] (call "close" ["y"]))] }]
+-- It does something that the class doesn't say.
+#guard refused "Monoid Says" [] [{ cls := 2, «for» := "Says", head := File, methods := [([], call "open" [1]), (["x", "y"], seq [call "close" ["x"]] "y")] }]
+-- Its functor would have to have the effects of both functions, and has only its own.
+#guard refused "Functor Gen" [] [{ cls := 1, «for» := "Gen", head := .eapp (.con 6) e, methods := [(["f", "g"],
+  .case .either "g" "Gen" ["h"] (.con "Gen" [lam ["x"] (call "f" [call "h" ["x"]])]) "NoGen" [] (.con "NoGen" []))] }]
+-- It needs an Eq that it hasn't asked for.
+#guard untyped [] [{ cls := 0, «for» := "Maybe", head := Maybe a, methods := [(["x", "y"],
+  .case .either "x" "Nothing" [] 1 "Just" ["x"] (.case .either "y" "Nothing" [] 1 "Just" ["y"] (call "eq" ["x", "y"])))] }]
+
+/-! ### Classes that extend others -/
+
+/-- It asks for Ord, and uses the Eq that comes with it. -/
+def atLeast : SFun := {
+  name := "atLeast", preds := [ord a], ps := w a (w a), r := .int, args := ["x", "y"], body := .ifz (call "eq" ["x", "y"]) 0 (call "lt" ["y", "x"]) }
+#guard ok [atLeast]
+#guard [(1, 2), (2, 2), (2, 1)].all fun (x, y) =>
+  runs [atLeast, main (call "atLeast" [.n x, .n y])] == s!"{if x < y then 1 else 0}, said [], holds 0"
+#guard runs [atLeast, main (call "atLeast" [list [1, 3], list [1, 2, 5]])] == "0, said [], holds 0"
+#guard untyped [{ atLeast with preds := [eq a] }]
+
+/-- A sort. It only views what it compares, so it does for a list of linear things, with no
+    copies made, and nothing asked for but Ord. -/
+def sort : List SFun := [
+  { name := "insert", preds := [ord a], ps := o a (o (List' a)), r := List' a, args := ["x", "ys"],
+    body := caseList "ys" (cons "x" nil) "y" "yt" (.ifz (call "lt" ["x", "y"]) (cons "x" (cons "y" "yt")) (cons "y" (call "insert" ["x", "yt"]))) },
+  { name := "sort", preds := [ord a], ps := o (List' a), r := List' a, args := ["xs"],
+    body := caseList "xs" nil "x" "xt" (call "insert" ["x", call "sort" ["xt"]]) }]
+def digits : Src := lam ["z", "x"] (.arith false (call "times10" ["z"]) "x")
+def times10 : SFun := {
+  name := "times10", ps := o .int, r := .int, args := ["x"],
+  body := .lett "x2" (.arith false "x" "x") (.lett "x4" (.arith false "x2" "x2") (.arith false (.arith false "x4" "x4") "x2")) }
+def sorted : SFun := main (call "foldl" [digits, 0, call "sort" [list [3, 1, 2]]])
+#guard ok (times10 :: sort ++ [sorted])
+#guard runs (times10 :: sort ++ [sorted]) == "123, said [], holds 0"
+def sortedLin : SFun := main (call "foldl" [lam ["z", "l"] (.lett "n" (call "lsum" ["l"]) (seq [.drop "l"] (.arith false (call "times10" ["z"]) "n"))), 0,
+  call "sort" [cons (call "fromList" [list [3]]) (cons (call "fromList" [list [1, 4]]) (cons (call "fromList" [list [1]]) nil))]])
+#guard ok (times10 :: sort ++ [sortedLin])
+#guard runs (times10 :: sort ++ [sortedLin]) == "153, said [], holds 0"
+
+/-- A number can be used twice, with nothing said of it but that it's a number. -/
+def double : SFun := { name := "double", preds := [num a], ps := o a, r := a, args := ["x"], body := call "plus" ["x", "x"] }
+#guard ok [double, main (call "double" [4])]
+#guard runs [double, main (call "double" [4])] == "8, said [], holds 0"
+#guard refused "double" [{ double with preds := [monoid a], body := call "append" ["x", "x"] }]
+/-- One of a class that asks for more, given to one that asks for less, twice over. -/
+def viaNum : SFun := { name := "viaNum", preds := [num a], ps := w a (w (List' a)), r := .int, args := ["x", "xs"], body := call "elem" ["x", "xs"] }
+#guard ok [elem, viaNum, main (call "viaNum" [2, list [1, 2]])]
+#guard runs [elem, viaNum, main (call "viaNum" [2, list [1, 2]])] == "0, said [], holds 0"
+
+/-- Of type constructors: Chain f comes with Functor f. -/
+def thenAdd : SFun := {
+  name := "thenAdd", preds := [chain a], ps := o (a # .int) (o (fn (o .int) (a # .int) e)), ε := e, r := a # .int, args := ["m", "f"],
+  body := call "fmap" [lam ["x"] (.arith false "x" 1), call "chain" ["m", "f"]] }
+def chained : SFun := main (.case .either (call "thenAdd" [.con "Just" [4], lam ["x"] (seq [.say "x"] (.con "Just" [.arith false "x" "x"]))]) "Nothing" [] 0 "Just" ["x"] "x")
+#guard ok [thenAdd, chained]
+#guard runs [thenAdd, chained] == "9, said [4], holds 0"
+
+/-- A method's own type can ask for one too. -/
+def withClass (c : List SClass) (fs : List SFun) (is : List SInst) : Verdict :=
+  let S := source fs is
+  verdict { S with classes := S.classes ++ c }
+def countable : SClass := { name := "Count", methods := [{ name := "count", preds := [ord b], ps := w b (w (a # b)), r := .int }] }
+#guard withClass [countable] [] [{ cls := 6, «for» := "List", head := ListC, methods := [(["x", "xs"],
+  caseList "xs" 0 "y" "yt" (.ifz (call "eq" ["x", "y"]) (.arith false 1 (call "count" ["x", "yt"])) (call "count" ["x", "yt"])))] }] == .accepted
+
+/-! What an instance's class extends, its type has to have. -/
+
+def ordMaybe (preds : List Pred) : SInst := { cls := 3, «for» := "Maybe", preds, head := Maybe a, methods := [(["x", "y"], 1)] }
+def eqMaybe (preds : List Pred) : SInst := { cls := 0, «for» := "Maybe", preds, head := Maybe a, methods := [(["x", "y"], 1)] }
+-- There's no Eq (Maybe a),
+#guard verdict (source [] [ordMaybe [ord a]]) matches .untyped _
+-- or there is, but not for as many types,
+#guard untyped [] [ordMaybe [], eqMaybe [eq a]]
+#guard ok [] [ordMaybe [], eqMaybe []]
+-- or for enough. Ord a comes with the Eq a that it needs.
+#guard ok [] [ordMaybe [ord a], eqMaybe [eq a]]
+#guard ok [] [ordMaybe [ord a], eqMaybe [ord a]]
+-- A file can't be a number, as it can't be shared.
+#guard refused "Num File" [] [{ cls := 0, «for» := "File", head := File, methods := [(["x", "y"], 1)] },
+  { cls := 4, «for» := "File", head := File, methods := [(["x", "y"], seq [call "close" ["x"]] "y")] }]
+-- Neither can a list of anything, unless it asks for Dup.
+def numList (caps : List (Nat × Cap)) : SInst := { cls := 4, «for» := "List", caps, preds := [eq a], head := List' a, methods := [(["x", "y"], call "revOnto" ["x", "y"])] }
+#guard refused "Num List" [] [numList []]
+#guard ok [] [numList [(0, .dup)]]
+/-- Classes that extend each other are no trouble. A type has both or neither. -/
+def round : List SClass := [
+  { name := "Ping", supers := [7], methods := [{ name := "ping", ps := w a, r := .int }] },
+  { name := "Pong", supers := [6], methods := [{ name := "pong", ps := w a, r := .int }] }]
+def pingInt : SInst := { cls := 6, «for» := "Int", head := .int, methods := [(["x"], 1)] }
+def pongInt : SInst := { cls := 7, «for» := "Int", head := .int, methods := [(["x"], call "ping" ["x"])] }
+def usesBoth : SFun := { name := "usesBoth", preds := [(7, a)], ps := w a, r := .int, args := ["x"], body := .arith false (call "ping" ["x"]) (call "pong" ["x"]) }
+#guard withClass round [usesBoth, main (call "usesBoth" [1])] [pingInt, pongInt] == .accepted
+#guard withClass round [] [pingInt] matches .untyped _
+
 /-! ## All at once -/
 
 /-- A file for each number, sizes gathered in an arena, a view captured, and an effect
     that comes from what's given. -/
 def everything : SFun := main (.lett "log" (call "open" [9]) (.lett "n" (.lend "log" (.arena "tmp"
-    (call "foldl" [add, 0, callAt "tmp" "map" [lam ["p"] (call "bracket" [lam [] (call "open" ["p"]), "close", .lam true [(true, "h")] (call "size" ["h"])]),
+    (call "foldl" [add, 0, callAt "tmp" "map" [lam ["p"] (call "bracket" [lam [] (call "open" ["p"]), "close", lam ["h"] (call "size" ["h"])]),
       callAt "tmp" "reverse" [list [1, 2]]]]))) (seq [call "close" ["log"]] "n")))
 #guard ok [everything]
 #guard runs [everything] == "3, said [9, 2, 100, -1, 1, 100, -1, -1], holds 0"
