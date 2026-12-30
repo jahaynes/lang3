@@ -8,7 +8,7 @@ module Main (main) where
 -- it can have the names of rules, to break only those; why, to say why each is refused; and
 -- native, to put there a program for each seed that makes all of its calls that were fine,
 -- and prints what each gives and how many linear cells there then are, which has to be none.
--- Interpreting stops short of the dataflow pass, and of what's made of it.
+-- Interpreting stops short of the code generator.
 import Oracle
 import Quick
 import Optimisation
@@ -556,7 +556,7 @@ main = do
     hSetBuffering stdout LineBuffering
     from : count : dir : more <- getArgs
     let rules = case [ r | r <- [minBound ..], show r `elem` more ] of { [] -> [minBound ..]; rs -> rs }
-    lib <- prepare "import Collections.List (List(..)) qualified as L\nimport Core.Bytes qualified as B (length)\nmain () = ()\n"
+    lib <- prepare "import Collections.List (List(..)) qualified as L\nimport Core.Bytes qualified as B (length)\nimport Core.Int qualified as I (toDecimal)\nmain () = ()\n"
     outs <- newIORef M.empty; whys <- newIORef M.empty
     let tally ref k = modifyIORef' ref (M.insertWith (+) k (1 :: Int))
         check fs = quick lib (C8.pack (preamble <> unlines (concat fs) <> "main () = ()\n"))
@@ -577,29 +577,37 @@ main = do
             calls s j mine fs
                 | j >= 24 || null mine = when ("native" `elem` more) $ do
                     good <- readIORef goods
-                    unless (null good) $ writeFile (dir <> "/native" <> show seed <> ".l3") $
+                    unless (null good) $ do
+                      C8.writeFile (dir <> "/native" <> show seed <> ".expected") (C8.unlines (concat [ [n, "0"] | (_, _, n) <- good ]))
+                      writeFile (dir <> "/native" <> show seed <> ".l3") $
                         "import Core.Allocator qualified as A (linearHeld)\nimport Core.Int qualified as I (toDecimal)\n" <> preamble
-                        <> unlines (concat (fs <> map snd good)) <> "main () =\n"
-                        <> concat [ "    putLine (I.toDecimal (" <> m <> " ()))\n    putLine (I.toDecimal (A.linearHeld ()))\n" | (m, _) <- good ]
+                        <> unlines (concat (fs <> [ src | (_, src, _) <- good ])) <> "main () =\n"
+                        <> concat [ "    putLine (I.toDecimal (" <> m <> " ()))\n    putLine (I.toDecimal (A.linearHeld ()))\n" | (m, _, _) <- good ]
                 | otherwise = let m = "m" <> show j in case gen s (pick mine >>= \g -> caller (mine <> base) g m) of
                     (Nothing, s') -> calls s' (j + 1) mine fs
                     (Just src, s') -> do
-                        let whole = C8.pack (preamble <> unlines (concat (fs <> [src])) <> "main () =\n    if " <> m <> " () == 123456 then putLine \"a\" else putLine \"b\"\n")
+                        let whole = C8.pack ("import Core.Int qualified as I (toDecimal)\n" <> preamble <> unlines (concat (fs <> [src])) <> "main () = putLine (I.toDecimal (" <> m <> " ()))\n")
                         case quick lib whole of
                             Left _ -> tally outs "calls refused"
                             Right ck -> do
-                              fine <- newIORef (0 :: Int)
+                              fine <- newIORef []
                               forM_ [mempty, allOptimisations] $ \o -> case compileChecked o ck of
                                 Left e -> tally outs ("nocompile " <> take 60 (C8.unpack e))
                                 Right prog -> run 100000 prog >>= \case
-                                    Fine _ -> tally outs "fine" >> modifyIORef' fine (+ 1)
+                                    Fine printed -> tally outs "fine" >> modifyIORef' fine (printed :)
                                     Stopped w -> tally outs ("stopped " <> take 20 w)
                                     Timeout -> tally outs "timeout"
                                     Fault w -> do
                                         tally outs "FAULT"
                                         putStrLn ("FAULT seed " <> show seed <> " call " <> show j <> (if null o then "" else " opt") <> ": " <> w)
                                         C8.writeFile (dir <> "/linear" <> show seed <> "-" <> show j <> ".l3") whole
-                              readIORef fine >>= \n -> when (n == 2) (modifyIORef' goods (<> [(m, src)]))
+                              readIORef fine >>= \case
+                                [inlined, [n]]
+                                    | inlined == [n] -> modifyIORef' goods (<> [(m, src, n)])
+                                    | otherwise -> do
+                                        putStrLn ("FAULT seed " <> show seed <> " call " <> show j <> ": inlining changes what it gives")
+                                        C8.writeFile (dir <> "/linear" <> show seed <> "-" <> show j <> ".l3") whole
+                                _ -> pure ()
                         calls s' (j + 1) mine fs
         go (fromIntegral seed * 0x9E3779B97F4A7C15 + 12345) 0 [] [] `catch` \e -> putStrLn ("CRASH seed " <> show seed <> " " <> show (e :: ErrorCall))
     readIORef outs >>= mapM_ (\(k, n) -> putStrLn (show n <> " " <> k)) . M.toList

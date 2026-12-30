@@ -258,13 +258,6 @@ tests = testGroup "Anf"
                        nlet "anf_0" (atom (int 1)) (capp (var "f") [var "anf_0", var "y"])) ])
             ]
 
-    , testCase "constructor mentioning its own let is a NLetRec" $
-        normsExprTo
-            (Let [((), "xs", DataCon () "Cons" [Term (LitInt 1), eVar "xs"])] (eVar "xs"))
-            [ fun "main" [] []
-                (nletRec [("xs", cdataCon "Cons" (int 1 :| [var "xs"]))] (atom (var "xs")))
-            ]
-
     , testCase "a pattern-bound name doesn't make a let recursive" $
         normsExprTo
             (Let [((), "a", Case () (eVar "x") [ (PDataCon "Cons" [PVar "a", PWild], eVar "a") ])]

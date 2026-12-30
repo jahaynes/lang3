@@ -16,7 +16,7 @@ import System.Timeout
 main :: IO ()
 main = getArgs >>= mapM_ (\f -> do
     src <- C8.unpack <$> C8.readFile f
-    lib <- prepare "import Collections.List (List(..)) qualified as L\nimport Core.Bytes qualified as B (length)\nmain () = ()\n"
+    lib <- prepare "import Collections.List (List(..)) qualified as L\nimport Core.Bytes qualified as B (length)\nimport Core.Int qualified as I (toDecimal)\nmain () = ()\n"
     first <- faulty lib src
     case first of
         Nothing -> putStrLn (f <> ": no fault")

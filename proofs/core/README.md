@@ -5,7 +5,7 @@
 | File | |
 |---|---|
 | `Language.lean` | Types, terms, an evaluator that faults on any misuse of memory, and the typing rules |
-| `Soundness.lean` | `safety`: what's well typed never faults, leaks nothing linear, and does no IO if it's pure |
+| `Soundness.lean` | `safety`: what's well typed never faults, leaks nothing linear, and does no IO if it's pure. `top_once`: a top-level value is only made once |
 | `Check.lean` | A checker that runs. `accepted_safe`: what it accepts is safe |
 | `Infer.lean` | Hindley-Milner inference in front of the checker. Not proved: the checker looks at what it gives |
 | `Examples.lean` | Programs that are accepted and refused, some of them run without the checker to show the fault |
@@ -62,6 +62,15 @@
     `linear (a, b)`. So a function that gives a linear value and what's left of another can give both in one.
 14. **A pattern inside a pattern is a match inside a match.** `open` opens all of them, so each has to be linear. Which arm
     it is has to be found by looking, before any of the inner ones are opened, as another arm may want them whole.
+15. **A top-level value is made the first time it's used, in arena 0, and kept.** Arena 0 is never freed, so what's kept can
+    be used from anywhere, and a block can give it back: `HasTy.top`. It has to be pure, as nothing says when it's made, and
+    ordinary, as it can be used twice. It's made once for each of the dictionaries that it's given, whatever types it's
+    used at, and is right for them all: `TopOk`. After that it stays as it was: `top_once`. One that needs its own value
+    to be made is an error, and not a fault.
+16. **Local functions that use each other are made together, and share what they capture**: `HasTy.group`. So if any of them
+    needs something in an arena, none of them can leave it, and if one may capture views then they all may, and are all
+    local. In memory they'd refer to each other. Here a function has the code of its whole group instead, and a call gives it
+    all of them, so no value has itself in it. Only the code differs between them, so they're all there or none is.
 
 A lambda's marks (which parameters it views, and whether it may capture views) come from the type of what it's given to,
 or are written.
@@ -85,9 +94,7 @@ or are written.
 - Dictionaries as values. Here they're known when a program is compiled, as when each function is specialised
 - Kinds: `Int Int` is a type, with nothing in it
 - Local polymorphism: only top levels are polymorphic
-- Top-level values that are made once and kept
 - Mutable references. One that could hold something ordinary would break rule 5
-- Groups of local functions that refer to each other. One that refers to itself is in
 - That inference finds a type whenever there is one
 - Effects are compared as lists, not sets, when they're inside another type. That can only refuse too much
 - The Haskell compiler

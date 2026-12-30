@@ -9,8 +9,7 @@ import CodeGen.AbstractMachine.Link           (LinkedProgram, link)
 import CodeGen.PortableHostInterface          (hostFunction)
 import Core.Module                            (Module (..), TypeSig (..), startPoint)
 import Link                                   (reachable, references)
-import Optimisation                           (Optimisation (..), Optimisations)
-import Optimisation.Dataflow                  (dataflow)
+import Optimisation                           (Optimisations)
 import Pipeline                               (compileModules)
 import Transform.Anf                          (NFun (..), NModule (..))
 import TypeSystem.CheckProgram                (CheckedModule (..))
@@ -33,11 +32,8 @@ codegenUnits optimisations checked = do
         names  = S.fromList [ n | NFun n _ _ _ _ <- needed ]
         used   = foldMap references needed
     units <- traverse (unit names used) (zip checked ms)
-    fmap (map followed) <$> compileUnits (concatMap (getDataDefns . cmTyped) checked) units
+    compileUnits (concatMap (getDataDefns . cmTyped) checked) units
     where
-    followed | Dataflow `S.member` optimisations = dataflow
-             | otherwise                         = id
-
     unit names used (c, (m, NModule fs)) = do
         hosts <- traverse hostFunction [ f | f@(TypeSig n _ _) <- getForeigns (cmTyped c), n `S.member` used ]
         pure (m, hosts, [ f | f@(NFun n _ _ _ _) <- fs, n `S.member` names ])

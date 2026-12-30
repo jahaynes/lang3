@@ -174,7 +174,7 @@ inferModuleWith imported written = inlinePrimitives <$> do
 
     at (Function entryPoint) (checkEntryPoint typed)
 
-    forM_ (getFunDefns typedMd) $ \(Fun n e) -> at (Function n) (checkRecursiveValues (untyped M.! n) e)
+    forM_ (getFunDefns typedMd) $ \(Fun n _) -> at (Function n) (checkRecursiveValues (untyped M.! n))
 
     typedMd <$ checkRecursion ce env typedMd
 

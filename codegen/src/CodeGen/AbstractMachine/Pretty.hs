@@ -29,7 +29,6 @@ renderProgramWhere keep prog = unlines $
 
     order = \case
         Entry      -> (0 :: Int, "", -1)
-        LetRecTrap -> (1, "", -1)
         Fun n      -> (2, n, -1)
         Local n ix -> (2, n, ix)
 
@@ -49,7 +48,6 @@ renderProgramWhere keep prog = unlines $
 renderLabel :: Label -> String
 renderLabel = \case
     Entry       -> "$entry"
-    LetRecTrap  -> "$letrec_trap"
     Fun n       -> C8.unpack n
     Local n ix  -> C8.unpack n <> "#" <> show ix
 

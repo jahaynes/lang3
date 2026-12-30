@@ -194,26 +194,8 @@ main = defaultMain $ testGroup "interpreters"
             , "main = len (Cons 1 (Cons 2 Nil))"
             ]) "2"
 
-    , testCase "a cyclic list from a recursive let" $
-        runsTo (C8.unlines
-            [ "List a = Nil | Cons a (List a)"
-            , "take n xs = if n == 0 then 0 else case xs of"
-            , "  Nil -> 0"
-            , "  Cons y ys -> y + take (n - 1) ys"
-            , "main = let xs = Cons 2 (Cons 3 xs) in take 5 xs"
-            ]) "12"
-
-    , testCase "a recursive let stores itself in a function, a branch and another let" $ do
-        runsTo (cyclic <> "size xs = case xs of\n  Nil -> 0\n  Cons _ ys -> 1 + size ys\nmain = let fs = Cons (\\n. n + size fs) Nil in case fs of\n  Cons f _ -> f 4\n  Nil -> 0") "5"
-        runsTo (cyclic <> "f b = let xs = Cons 2 (if b then xs else Nil) in take 3 xs\nmain = f True * 10 + f False") "62"
-        runsTo (cyclic <> "main = let xs = (let ys = Cons 3 xs in Cons 2 ys) in take 5 xs") "12"
-        runsTo (cyclic <> "main = let xs = (let ys = xs in Cons 2 ys) in take 5 xs") "10"
-
-    , testCase "a recursive let has another in its fields" $ do
-        runsTo (cyclic <> "f k = let xs = Cons (let go n = if n == 0 then k else go (n - 1) in go 3) xs in take 3 xs\nmain = f 7") "21"
-        runsTo (cyclic <> "f k = let xs = Cons k (let ys = Cons 1 (Cons 2 ys) in ys) in take 4 xs\nmain = f 7") "11"
-        runsTo (cyclic <> "main = let xs = Cons 1 (let ys = Cons 2 (Cons 3 (if take 1 (Cons 1 Nil) == 1 then xs else ys)) in ys) in take 5 xs") "9"
-        runsTo (cyclic <> "f k = let g = (let go n = if n == 0 then k else go (n - 1) in \\n. if n == 0 then go 2 else g (n - 1)) in g 3\nmain = f 7") "7"
+    , testCase "a local recursive function has another in it" $
+        runsTo "f k = let g n = (let go m = if m == 0 then k else go (m - 1) in if n == 0 then go 2 else g (n - 1)) in g 3\nmain = f 7" "7"
 
     , testCase "a local recursive closure that captures" $
         runsTo "f k = let go n = if n == 0 then k else go (n - 1) in go 3\nmain = f 7" "7"
@@ -1598,9 +1580,6 @@ runsWith src expected =
 put :: ByteString
 put = "put : Int ->{IO} Int\nput n = n\n"
 
-cyclic :: ByteString
-cyclic = "List a = Nil | Cons a (List a)\ntake n xs = if n == 0 then 0 else case xs of\n  Nil -> 0\n  Cons y ys -> y + take (n - 1) ys\n"
-
 bounds :: ByteString
 bounds = "big = 9223372036854775807\nsmall = -9223372036854775808\n"
 
@@ -1651,7 +1630,7 @@ needsMoreThan maxCalls src =
             Right ok           -> assertFailure [i|#{stage}, #{show optimisations}: #{if ok then "ran" else "failed" :: String}, without overflowing the stack|]
 
 everyWay :: [Optimisations]
-everyWay = map S.fromList [[], [Inlining], [Dataflow], [Inlining, Dataflow]]
+everyWay = map S.fromList [[], [Inlining]]
 
 runsOptimised :: Int -> [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Optimisations -> Assertion
 runsOptimised maxCalls mods input output expected optimisations = do

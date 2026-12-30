@@ -7,7 +7,7 @@
 # Needs LANG3_STDLIB, and stack's own arguments, if any, in STACK_ARGS.
 here=$(cd "$(dirname "$0")" && pwd); out=${TMPDIR:-/tmp}/l3fuzz-$USER/planted; count=${1:-8}
 mkdir -p "$out/faults" "$out/o"; rm -rf "$out/src"; cd "$here/../.." || exit 1
-cp -r compiler-lib/src "$out/src" && patch -s -d "$out/src" -p1 <"$here/planted.patch" || exit 1
+tar -cf - --exclude .claude -C compiler-lib src | tar -xf - -C "$out" && patch -s -d "$out/src" -p1 <"$here/planted.patch" || exit 1
 cat >"$out/src/Planted.hs" <<'H'
 module Planted (bug) where
 import System.Environment (lookupEnv)

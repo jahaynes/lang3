@@ -15,7 +15,6 @@ import qualified Data.Set as S
 -- others, and none changes what a program does.
 data Optimisation
     = Inlining  -- ^ see 'Optimisation.Inline'
-    | Dataflow  -- ^ see 'Optimisation.Dataflow', in codegen
         deriving (Bounded, Enum, Eq, Ord, Show)
 
 type Optimisations = Set Optimisation
@@ -26,7 +25,6 @@ allOptimisations = S.fromList [minBound ..]
 optimisationName :: Optimisation -> String
 optimisationName = \case
     Inlining -> "inline"
-    Dataflow -> "dataflow"
 
 optimisationNamed :: String -> Maybe Optimisation
 optimisationNamed name = find ((== name) . optimisationName) [minBound ..]

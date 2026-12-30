@@ -43,7 +43,7 @@ data Locals =
 -- it says: what a module is doesn't depend on the program it's in.
 emitWasm :: Map Label (Function Label) -> [Unit Label] -> Either ByteString (BL.ByteString, [(ModuleName, BL.ByteString)])
 emitWasm runtime units = do
-    unless (M.keysSet runtime `S.isSubsetOf` S.fromList [Entry, LetRecTrap]) $
+    unless (M.keysSet runtime `S.isSubsetOf` S.singleton Entry) $
         bad [i|the runtime has its own #{show (M.keys runtime)}|]
     entry <- maybe (bad "no entry function") Right (M.lookup Entry runtime)
     mods  <- traverse (\u -> (,) (unitModule u) <$> emitUnit homes arities (startOf u entry) u) units
@@ -62,7 +62,7 @@ tablesOf :: Map Label Int -> Unit Label -> S.Set Int
 tablesOf arities u = S.fromList (M.elems (M.restrictKeys arities (S.fromList (taken u))) <> indirectArities (M.elems (unitFunctions u)))
 
 taken :: Unit Label -> [Label]
-taken u = distinct ([ l | fn <- M.elems (unitFunctions u), b <- funBlocks fn, LoadFunAddr _ l <- blockBody b, l /= LetRecTrap ]
+taken u = distinct ([ l | fn <- M.elems (unitFunctions u), b <- funBlocks fn, LoadFunAddr _ l <- blockBody b ]
                  <> [ l | StaticClosure l <- unitStatics u ])
 
 indirectArities :: [Function Label] -> [Int]
@@ -77,7 +77,6 @@ emitUnit homes arities entry u = do
     imported <- traverse (\l -> maybe (bad [i|#{show l} is used, but nothing defines it|]) (Right . (,) l) (M.lookup l homes)) others
     let ctx = Ctx { funIndex  = M.fromList (zip (map fst imported <> map funLabel own) [firstImported ..])
                   , funAddr   = M.fromList [ (l, global (1 + tableOf ctx M.! k) <> [W.I64Const slot, W.i64Add]) | (k, ls) <- M.toList slots, (l, slot) <- zip ls [0 ..] ]
-                              <> M.singleton LetRecTrap [W.I64Const 0]
                   , typeIndex = M.fromList (zip types [0 ..])
                   , tableOf   = M.fromList (zip tables [0 ..])
                   , hostIndex = M.fromList (zip hosts [3 ..])
@@ -169,21 +168,21 @@ emitRuntime :: [Int] -> BL.ByteString
 emitRuntime arities = encode WasmModule
     { wasmTypes   = types
     , wasmImports = [Import "lang3" "fail" (ImportFunc (typeIx (FuncType 1 0)))]
-    , wasmFuncs   = [allocBody typeIx msg, strcmpBody typeIx] <> [ letRecTrap typeIx msg k | k <- arities ]
+    , wasmFuncs   = [allocBody typeIx msg, strcmpBody typeIx]
                  <> [ body typeIx msg | (_, body) <- bytesBodies ]
-    , wasmTables  = map (const 1) arities
+    , wasmTables  = map (const 0) arities
     , wasmMemory  = Just 1
     , wasmGlobals = [heap]
     , wasmExports = [ExportMemory "memory", ExportFunc "alloc" 1, ExportFunc "strcmp" 2]
                  <> [ ExportTable [i|table_#{k}|] t | (k, t) <- zip arities [0 ..] ]
-                 <> [ ExportFunc name f | ((name, _), f) <- zip bytesBodies [3 + length arities ..] ]
+                 <> [ ExportFunc name f | ((name, _), f) <- zip bytesBodies [3 ..] ]
     , wasmStart   = Nothing
-    , wasmElems   = [ Elements t [W.I32Const 0] [3 + t] | t <- zipWith const [0 ..] arities ]
+    , wasmElems   = []
     , wasmData    = [Data [W.I32Const 8] (image (map string messages))]
     , wasmCustom  = []
     }
     where
-    messages = ["out of memory", "a recursive binding was used before it was defined", "byteAt: index out of range", "copyRange: index out of range"]
+    messages = ["out of memory", "byteAt: index out of range", "copyRange: index out of range"]
     (addrs, heap) = place 8 (map (B.length . string) messages)
     msg m = W.I64Const (M.fromList (zip messages addrs) M.! m)
 
@@ -461,10 +460,6 @@ bytesBodies =
                          <> [W.LocalGet s, W.I64Const 8, W.i64Add] <> from <> [W.i64Add, W.i32WrapI64]
                          <> [W.LocalGet n, W.i32WrapI64, W.MemoryCopy]
 
-letRecTrap :: (FuncType -> Int) -> (ByteString -> W.Instr) -> Int -> Body
-letRecTrap typeIx msg k = Body [i|lang3.letrec_trap_#{k}|] (typeIx (FuncType k 1)) 0
-                               [msg "a recursive binding was used before it was defined", W.Call failIndex, W.Unreachable]
-
 blockRegs :: Block Label -> [R]
 blockRegs (Block _ body exit) = concatMap instrRegs body <> termRegs exit
     where
@@ -500,7 +495,6 @@ reg locals r = localOf locals M.! r
 labelName :: Label -> String
 labelName = \case
     Entry      -> "lang3.entry"
-    LetRecTrap -> "lang3.letrec_trap"
     Fun n      -> C8.unpack n
     Local n k  -> C8.unpack n <> "." <> show k
 

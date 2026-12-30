@@ -1,4 +1,8 @@
 {-# LANGUAGE LambdaCase, OverloadedStrings #-}
+
+-- | Random programs with arenas, for run.sh. Its arguments are the first seed, how many, a
+-- directory for the faults, and native, to put there a program for each seed that makes all
+-- of its calls that were fine, for native.sh.
 module Main (main) where
 import Oracle
 import Quick
@@ -417,17 +421,19 @@ main :: IO ()
 main = do
     hSetBuffering stdout LineBuffering
     args <- getArgs
-    let [from, count, dir] = take 3 args
-    lib <- prepare "import Collections.List (List(..)) qualified as L\nimport Core.Bytes qualified as B (length)\nmain () = ()\n"
+    let from : count : dir : more = args
+    lib <- prepare "import Collections.List (List(..)) qualified as L\nimport Core.Bytes qualified as B (length)\nimport Core.Int qualified as I (toDecimal)\nmain () = ()\n"
     stats <- newIORef (0, 0); outs <- newIORef M.empty
     forM_ [read from .. read from + read count - 1 :: Int] $ \seed -> do
         p <- timeout 60000000 (program lib stats (fromIntegral seed * 0x9E3779B97F4A7C15 + 12345))
         case join p of
             Nothing -> pure ()
             Just (fs, cs, _) -> do
+                goods <- newIORef []
                 -- each call as its own program, since one may stop
                 forM_ cs $ \c -> do
-                    let src = C8.pack (preamble <> unlines (concat fs) <> "main () =\n    if " <> c <> " () == 123456 then putLine \"a\" else putLine \"b\"\n")
+                    fine <- newIORef []
+                    let src = C8.pack ("import Core.Int qualified as I (toDecimal)\n" <> preamble <> unlines (concat fs) <> "main () = putLine (I.toDecimal (" <> c <> " ()))\n")
                     case quick lib src of
                         Left e -> hPutStrLn stderr ("main refused " <> C8.unpack e)
                         Right ck -> forM_ [mempty, allOptimisations] $ \o -> case compileChecked o ck of
@@ -437,8 +443,21 @@ main = do
                                 let tag = case r of { Fine _ -> "fine"; Fault _ -> "FAULT"; Stopped w -> "stopped " <> take 20 w; Timeout -> "timeout" }
                                 modifyIORef' outs (M.insertWith (+) tag 1)
                                 case r of
+                                    Fine printed -> modifyIORef' fine (printed :)
                                     Fault w -> do { putStrLn ("FAULT seed " <> show seed <> " " <> c <> (if null o then "" else " opt") <> ": " <> w); C8.writeFile (dir <> "/fault" <> show seed <> c <> ".l3") src }
                                     _ -> pure ()
+                    readIORef fine >>= \case
+                        [inlined, [n]]
+                            | inlined == [n] -> modifyIORef' goods (<> [(c, n)])
+                            | otherwise -> do { putStrLn ("FAULT seed " <> show seed <> " " <> c <> ": inlining changes what it gives"); C8.writeFile (dir <> "/fault" <> show seed <> c <> ".l3") src }
+                        _ -> pure ()
+                good <- readIORef goods
+                when ("native" `elem` more && not (null good)) $ do
+                  C8.writeFile (dir <> "/native" <> show seed <> ".expected") (C8.unlines (concat [ [n, "0"] | (_, n) <- good ]))
+                  writeFile (dir <> "/native" <> show seed <> ".l3") $
+                    "import Core.Allocator qualified as A (linearHeld)\nimport Core.Int qualified as I (toDecimal)\n" <> preamble
+                    <> unlines (concat fs) <> "main () =\n"
+                    <> concat [ "    putLine (I.toDecimal (" <> c <> " ()))\n    putLine (I.toDecimal (A.linearHeld ()))\n" | (c, _) <- good ]
     readIORef stats >>= \(a, b) -> putStrLn ("decls accepted " <> show a <> "/" <> show b)
     readIORef outs >>= \m -> putStrLn (show (M.toList m))
 

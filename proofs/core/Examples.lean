@@ -1114,6 +1114,119 @@ def inner (how : How) : SFun := {
 #guard untyped [inner .open]
 #guard ok [{ inner .open with ps := o (lin (Pair .int (lin (Pair .int .int)))) }]
 
+/-! ## Functions that use each other -/
+
+def evens (n : Src) (loc : Bool := false) (z : Src := 1) : Src := .recs loc
+  [("even", [(none, "n")], .ifz "n" z (call "odd" [.arith true "n" 1])), ("odd", [(none, "n")], .ifz "n" 0 (call "even" [.arith true "n" 1]))] n
+#guard ok [main (evens (.arith false (call "even" [6]) (call "odd" [6])))]
+#guard runs [main (evens (.arith false (call "even" [6]) (call "odd" [6])))] == "1, said [], holds 0"
+/-- Either can be given to something, and takes the other with it. -/
+def givesOdd : SFun := { name := "givesOdd", ps := o (List' .int), r := fn (o .int) .int, args := ["xs"], body := .arena "tmp" (evens "odd" false (call "length" ["xs"])) }
+def usesOdd : SFun := main (.lett "f" (call "givesOdd" [list [4, 5]]) (call "f" [3]))
+#guard ok [givesOdd, usesOdd]
+#guard runs [givesOdd, usesOdd] == "2, said [], holds 0"
+/-- They share what they capture, so none can leave a block that one of them needs something in, though it's the other that does. -/
+def heldOdd (z : Src) : SFun := { givesOdd with body := .arena "tmp" (.lett "ys" (callAt "tmp" "reverse" ["xs"]) (evens "odd" false z)) }
+#guard refused "givesOdd" [heldOdd (call "length" ["ys"]), usesOdd]
+#guard runs [heldOdd (call "length" ["ys"]), usesOdd] == "fault"
+#guard refused "givesOdd" [heldOdd (call "length" [callAt "tmp" "reverse" [list [1]]]), usesOdd]
+#guard runs [heldOdd (call "length" [callAt "tmp" "reverse" [list [1]]]), usesOdd] == "fault"
+#guard ok [heldOdd (call "length" ["xs"]), usesOdd]
+/-- Nothing linear can be captured, as each could use it. -/
+def takesFile (loc : Bool) (z : Src) : SFun := main (.lett "h" (call "open" [3]) (evens (call "even" [4]) loc z))
+#guard refused "main" [takesFile false (seq [call "close" ["h"]] 1)]
+#guard refused "main" [takesFile true (seq [call "close" ["h"]] 1)]
+/-- A view of it can, by ones that stay where they are. -/
+def viewsFile (loc : Bool) (out : Src := call "even" [4]) : SFun :=
+  main (.lett "h" (call "open" [3]) (.lett "n" (.lend "h" (evens out loc (call "size" ["h"]))) (seq [call "close" ["h"]] "n")))
+#guard ok [viewsFile true]
+#guard runs [viewsFile true] == "3, said [3, 100, -1], holds 0"
+#guard refused "main" [viewsFile false]
+#guard refused "main" [main (.lett "h" (call "open" [3]) (.lett "f" (.lend "h" (evens "even" true (call "size" ["h"]))) (seq [call "close" ["h"]] (call "f" [4]))))]
+/-- What one does, another that calls it does. -/
+def saysOdd : Src := .recs false [("a", [(none, "n")], .ifz "n" (.say 1) (call "b" [.arith true "n" 1])), ("b", [(none, "n")], call "a" ["n"])] (call "b" [2])
+#guard ok [main saysOdd]
+#guard refused "main" [main saysOdd .int []]
+def sumInts : SFun := { name := "sumInts", ps := o (List' .int), r := .int, args := ["xs"], body := call "foldl" [add, 0, "xs"] }
+/-- Three of them, with different types. -/
+def three : SFun := main (.recs false [
+  ("f", [(none, "n")], .ifz "n" nil (call "g" ["n", cons "n" nil])),
+  ("g", [(none, "n"), (none, "xs")], .lett "m" (call "h" ["xs"]) (cons "m" (call "f" [.arith true "n" 1]))),
+  ("h", [(none, "xs")], viewList "xs" (call "sumInts" [call "f" [0]]) "x" "_xt" "x")] (call "sumInts" [call "f" [3]]))
+#guard ok [sumInts, three]
+#guard runs [sumInts, three] == "6, said [], holds 0"
+
+/-! ## Top-level values
+
+One is made the first time that it's used, in arena 0, and kept. So it can be used any number of times, from anywhere,
+and has to be pure and ordinary. -/
+
+def value (name : String) (r : Ty) (body : Src) : SFun := { name, ps := .nil, r, args := [], body }
+def withTops (tops fs : List SFun) : Source := { source fs [] with tops }
+def okTops (tops fs : List SFun) : Bool := verdict (withTops tops fs) == .accepted
+def refusedTops (who : String) (tops fs : List SFun) : Bool := verdict (withTops tops fs) == .refused [who]
+def runsTops (tops fs : List SFun) : String := runMain (withTops tops fs) "main"
+
+def nums : SFun := value "nums" (List' .int) (call "reverse" [list [3, 2, 1]])
+def usesNums : SFun := main (.arith false (call "length" ["nums"]) (call "length" ["nums"]))
+#guard okTops [nums] [usesNums]
+#guard runsTops [nums] [usesNums] == "6, said [], holds 0"
+/-- It's there after the arena that it was first used in has gone, -/
+def getNums : SFun := { name := "getNums", ps := .nil, r := List' .int, args := [], body := "nums" }
+def firstInArena : SFun := main (.lett "n" (.arena "tmp" (call "length" [callAt "tmp" "getNums" []])) (.arith false "n" (call "length" ["nums"])))
+#guard okTops [nums] [getNums, firstInArena]
+#guard runsTops [nums] [getNums, firstInArena] == "6, said [], holds 0"
+/-- and a block with an arena can give it back as it is. -/
+def numsOut : SFun := main (call "length" [.arena "tmp" (.lett "n" (call "length" [callAt "tmp" "reverse" ["nums"]]) "nums")])
+#guard okTops [nums] [numsOut]
+#guard runsTops [nums] [numsOut] == "3, said [], holds 0"
+/-- What's in an arena of its own can't be in it. -/
+def numsTmp : SFun := value "nums" (List' .int) (.arena "tmp" (callAt "tmp" "reverse" [list [3, 2, 1]]))
+#guard refusedTops "nums" [numsTmp] [usesNums]
+#guard runsTops [numsTmp] [usesNums] == "fault"
+/-- One can use another, and be a function that captures something. -/
+def addNums : SFun := value "addNums" (fn (o .int) .int) (.lett "ys" (call "reverse" ["nums"]) (addLen "ys"))
+#guard okTops [nums, addNums] [main (call "addNums" [call "addNums" [1]])]
+#guard runsTops [nums, addNums] [main (call "addNums" [call "addNums" [1]])] == "7, said [], holds 0"
+
+/-- Nothing linear, as it could be used twice. -/
+def lnums : SFun := value "lnums" (lin (List' .int)) (list [1, 2])
+def openTop : Src := openList "lnums" 0 "x" "xt" (seq [.drop "xt"] "x")
+#guard refusedTops "lnums" [lnums] [main (.arith false openTop openTop)]
+#guard runsTops [lnums] [main (.arith false openTop openTop)] == "fault"
+/-- Nor anything with an effect, as what it did would only be done once. -/
+def noisy : SFun := value "noisy" .int (.lett "_" (.say 7) 1)
+#guard refusedTops "noisy" [noisy] [main (.arith false "noisy" "noisy")]
+#guard refusedTops "noisy" [{ noisy with ε := IO }] [main (.arith false "noisy" "noisy")]
+#guard runsTops [{ noisy with ε := IO }] [main (.arith false "noisy" "noisy")] == "2, said [7], holds 0"
+
+/-- One that depends on itself is an error when it's used, and not a fault. -/
+def selfTop : SFun := value "x" .int (.arith false "x" 1)
+#guard okTops [selfTop] [main (.lett "_" (.say 5) "x")]
+#guard runsTops [selfTop] [main (.lett "_" (.say 5) "x")] == "error, said [5]"
+#guard runsTops [value "x" .int "y", value "y" .int "x"] [main "y"] == "error, said []"
+#guard runsTops [selfTop] [main 1] == "1, said [], holds 0"
+/-- A function in it can use it, once it's been made. -/
+def recTop : SFun := value "f" (fn (o .int) .int) (lam ["n"] (.ifz "n" 0 (.arith false 2 (call "f" [.arith true "n" 1]))))
+#guard okTops [recTop] [main (call "f" [3])]
+#guard runsTops [recTop] [main (call "f" [3])] == "6, said [], holds 0"
+
+/-- One with type variables can be used at any types, though it's only made once for each of the dictionaries that it's
+    given. Here `nones` is made once, for both. -/
+def nones : SFun := value "nones" (List' (Maybe a)) (cons (.con "Nothing" []) nil)
+def firstNone (z : Src) : Src := viewList "nones" 0 "m" "_mt" (.case .view "m" "Nothing" [] 1 "Just" ["x"] z)
+def usesNones : SFun := main (.arith false (firstNone (.arith false "x" 1)) (firstNone (call "sumInts" ["x"])))
+#guard okTops [nones] [sumInts, usesNones]
+#guard runsTops [nones] [sumInts, usesNones] == "2, said [], holds 0"
+/-- `units : Monoid a => List a`, which is another list for each Monoid. -/
+def units : SFun := { value "units" (List' a) (cons (call "append" [call "empty" [], call "empty" []]) nil) with preds := [monoid a] }
+def lenUnits : SFun := { name := "lenUnits", ps := o (List' (List' .int)), r := .int, args := ["xs"], body := viewList "xs" 0 "x" "_xt" (.arith false 1 (call "length" ["x"])) }
+def usesUnits : SFun := main (.arith false (call "sumInts" ["units"]) (call "lenUnits" ["units"]))
+#guard okTops [units] [sumInts, lenUnits, usesUnits]
+#guard runsTops [units] [sumInts, lenUnits, usesUnits] == "1, said [], holds 0"
+-- With `Any a`, it might be linear, so it's refused, whatever's in it.
+#guard refusedTops "anyTop" [{ value "anyTop" (Maybe a) (.con "Nothing" []) with any := [0] }] []
+
 /-! ## All at once -/
 
 /-- A file for each number, sizes gathered in an arena, a view captured, and an effect
@@ -1130,6 +1243,7 @@ end Core.Examples
 #print axioms Core.safety
 #print axioms Core.no_leaks
 #print axioms Core.accepted_safe
+#print axioms Core.top_once
 #print axioms Core.accepted_pure
 #print axioms Core.run_pure
 #print axioms Core.VT.pure

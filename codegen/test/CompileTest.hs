@@ -57,13 +57,10 @@ tests = testGroup "Compile"
             traps "Main.f" "f m = case m of\n    Just 1 -> 1\n    Nothing -> 0\nmain = f (Just 1)" 1
         ]
 
-    -- Inference rejects such a program, so this is as an optimisation could
-    -- leave it.
-    , testCase "a recursive constructor can't be used before its fields are written" $ do
-        let cons x xs = CExpr (CDataCon list "Main.Cons" (ATerm (LitInt x) :| [ATerm (Var list xs)]))
-        recursiveValue (cons 2 "xs") (cons 1 "ys") >>= either (assertFailure . C8.unpack) pure
-        recursiveValue (CExpr (CApp list (ATerm (Var (MTyArr [list] list) "Main.tl")) [ATerm (Var list "xs")])) (cons 1 "ys")
-            >>= (@?= Left "Internal error: xs is used before its fields are written")
+    -- The type checker refuses it, so only an optimisation could make it.
+    , testCase "a constructor can't have itself in it" $
+        recursiveValue (CExpr (CDataCon list "Main.Cons" (ATerm (LitInt 1) :| [ATerm (Var list "xs")])))
+            >>= (@?= Left "Internal error: xs is defined in terms of itself, but isn't written as a function")
 
     , testGroup "each module is a unit"
 
@@ -110,9 +107,9 @@ tests = testGroup "Compile"
 list :: MType ByteString
 list = MTyApp (MTyCon "Main.List") (MTyCon "Int")
 
--- | Compile letrec xs = (let ys = this in that) in 0.
-recursiveValue :: NExpr (MType ByteString) ByteString -> NExpr (MType ByteString) ByteString -> IO (Either ByteString ())
-recursiveValue ys xs = do
+-- | Compile letrec xs = this in 0.
+recursiveValue :: NExpr (MType ByteString) ByteString -> IO (Either ByteString ())
+recursiveValue xs = do
     loaded <- loadSource [] "List a = Nil | Cons a (List a)\ntl : List Int -> List Int\ntl xs = case xs of\n    Nil -> Nil\n    Cons _ ys -> ys\nmain = case tl Nil of\n    _ -> 0\n"
     checked <- either (assertFailure . C8.unpack) pure (loaded >>= checkProgram)
     ms <- either (assertFailure . C8.unpack) pure (compileModules mempty checked)
@@ -120,7 +117,7 @@ recursiveValue ys xs = do
                     [ (m, [], map define fs) | (m, NModule fs) <- ms, m == mainModuleName ])
     where
     define f@(NFun n t fvs ps _)
-        | n == entryPoint = NFun n t fvs ps (NLetRec [(list, "xs", NLet list "ys" ys xs)] (AExpr (ATerm (LitInt 0))))
+        | n == entryPoint = NFun n t fvs ps (NLetRec [(list, "xs", xs)] (AExpr (ATerm (LitInt 0))))
         | otherwise       = f
 
 -- | A function is one block, with these operators.

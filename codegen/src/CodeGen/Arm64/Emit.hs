@@ -272,7 +272,6 @@ op3 o x y z = ins [i|#{o} #{x}, #{y}, #{z}|]
 sym :: Label -> Builder
 sym = \case
     Entry      -> "entry"
-    LetRecTrap -> "letrec_trap"
     Fun n      -> [i|f_#{mangle n}|]
     Local n ix -> [i|L#{ix}_#{mangle n}|]
 

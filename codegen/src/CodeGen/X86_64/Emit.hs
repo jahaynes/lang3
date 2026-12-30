@@ -261,7 +261,6 @@ fitsImm32 n = n >= -2147483648 && n <= 2147483647
 sym :: Label -> Builder
 sym = \case
     Entry      -> "l3_entry"
-    LetRecTrap -> "l3_letrec_trap"
     Fun n      -> [i|f_#{mangle n}|]
     Local n ix -> [i|.L#{ix}_#{mangle n}|]
 

@@ -496,20 +496,20 @@ tests = testGroup "Infer"
 
     , testGroup "a value defined in terms of itself"
 
-        [ testCase "can be stored in its own fields" $
-            mapM_ (compiles . recursive)
+        [ testCase "can't be stored in its own fields" $
+            mapM_ (rejected . recursive)
                 [ "Cons 1 xs"
                 , "Cons 2 (Cons 3 xs)"
                 , "let ys = Cons 3 xs in Cons 2 ys"
                 , "Cons 1 (let ys = Cons 2 xs in ys)"
                 , "Cons 1 (if hd Nil == 0 then xs else Nil)"
-                , "Cons (hd (Cons 1 Nil)) xs"
-                , "Cons (let xs = Cons 1 Nil in hd xs) xs" ]
+                , "Cons (hd (Cons 1 Nil)) xs" ]
 
-        , testCase "can be used by a function in its fields" $
-            compiles (lists <> "main = let fs = Cons (\\n. n + size fs) Nil in size fs")
+        , testCase "nor used by a function in them" $
+            rejectsWith (lists <> "main = let fs = Cons (\\n. n + size fs) Nil in size fs")
+                "fs is defined in terms of itself, so it has to be written as a function"
 
-        , testCase "can't be used to find them" $
+        , testCase "nor used to find them" $
             mapM_ (rejected . recursive)
                 [ "Cons 1 (tl xs)"
                 , "Cons (hd xs + 1) Nil"
@@ -517,7 +517,10 @@ tests = testGroup "Infer"
                 , "Cons 1 (if hd xs == 0 then xs else Nil)"
                 , "Cons 1 (Cons (hd xs) Nil)" ]
 
-        , testCase "can't be used through a function, or another name" $
+        , testCase "isn't one that uses another of the same name" $
+            compiles (recursive "Cons (let xs = Cons 1 Nil in hd xs) Nil")
+
+        , testCase "nor through a function, or another name" $
             mapM_ (rejected . recursive)
                 [ "Cons (call (\\n. hd xs + n) 5) Nil"
                 , "let f = \\n. hd xs + n in Cons (f 1) Nil"
@@ -525,20 +528,27 @@ tests = testGroup "Infer"
                 , "let ys = Cons 1 xs in Cons (hd (tl ys)) Nil"
                 , "let go n = if n == 0 then hd xs else go (n - 1) in Cons (go 3) Nil" ]
 
-        , testCase "has to be a constructor, whatever a function would give" $
+        , testCase "nor be what a function gives" $
             mapM_ (rejected . recursive) [ "xs", "tl xs", "cons7 xs", "if hd Nil == 0 then Cons 1 xs else Nil" ]
 
         , testCase "is found anywhere in a definition" $
             rejected (lists <> "f n = case n of\n    0 -> 0\n    _ -> (\\m. let xs = Cons m (tl xs) in hd xs) n\nmain = f 1")
 
-        , testCase "can be a function, which stops the program if it's called too early" $
-            compiles "g : (Int -> Int) -> Int -> Int\ng f = \\n. n + 1\nmain = let f = g (\\y. f y) in f 3"
+        , testCase "can be a function" $
+            mapM_ compiles
+                [ "main = let f n = if n == 0 then 1 else f (n - 1) in f 3"
+                , "main = let f = \\n. if n == 0 then 1 else f (n - 1) in f 3" ]
+
+        , testCase "but not one that something else gives" $
+            mapM_ (`rejectsWith` "f is defined in terms of itself, so it has to be written as a function")
+                [ "g : (Int -> Int) -> Int -> Int\ng f = \\n. n + 1\nmain = let f = g (\\y. f y) in f 3"
+                , lists <> "main = let f = (let fs = Cons f Nil in \\n. if n == 0 then size fs else f (n - 1)) in f 3" ]
         ]
     ]
     where
     recursive e = lists <> "main = let xs = " <> e <> " in hd xs"
 
-    rejected src = rejectsWith src "s is defined in terms of itself, but isn't a function"
+    rejected src = rejectsWith src "s is defined in terms of itself, so it has to be written as a function"
 
     lists = C8.unlines
         [ "List a = Nil | Cons a (List a)"

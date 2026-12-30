@@ -340,6 +340,7 @@ def nodes (e : Src) : Src := .lett "e" (call "simplify" [e]) (.lett "n" (call "n
 partial def ordinary : ATm → List Nat
   | .con d lin _ _ xs => if lin || xs.isEmpty then [] else [d]
   | .lam _ _ _ _ _ b | .arena b | .lend _ b => ordinary b
+  | .group _ _ sig _ fs c => (List.range sig.length).flatMap (fun i => ordinary (fs i)) ++ ordinary c
   | .locl _ _ _ _ _ b c | .case _ _ _ _ _ _ b c | .ifz _ b c | .lett _ _ b c => ordinary b ++ ordinary c
   | _ => []
 -- Only queens makes any.

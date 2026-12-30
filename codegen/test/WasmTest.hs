@@ -250,15 +250,6 @@ tests = testGroup "WebAssembly"
             , "result = let k = 10 in sum (map (add k) (map (\\x. x * k) (Cons 1 (Cons 2 (Cons 3 Nil)))))"
             ]) "90"
 
-    , testCase "a cyclic list from a recursive let" $
-        gives (C8.unlines
-            [ "List a = Nil | Cons a (List a)"
-            , "take n xs = if n == 0 then 0 else case xs of"
-            , "    Nil -> 0"
-            , "    Cons x rest -> x + take (n - 1) rest"
-            , "result = let ones = Cons 1 ones in take 5 ones"
-            ]) "5"
-
     , testCase "a deep loop of tail calls, direct and through closures, doesn't use up the stack" $
         gives (C8.unlines
             [ "loop : (Int, Int) -> Int"

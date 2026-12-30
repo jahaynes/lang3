@@ -71,6 +71,6 @@ The interpreters don't free arenas either. That matters less, as they're for tes
   `Linear` found that something ordinary could be given something linear by `Bx @t x`, or by a constructor used as a
   function, and never free it. Both are refused now.
 - **The optimisations were written before linear types, and aren't proved.** `Linear` found the inliner leaving out an
-  `open` and not what it frees. An `open` now only goes when the constructor is written where it's opened. With `native`,
-  `Linear` also compares native code with and without each pass, and counts the linear cells left. `Fuzz` doesn't, so
-  the dataflow pass is only fuzzed on programs from `Linear`.
+  `open` and not what it frees. An `open` now only goes when the constructor is written where it's opened. `native.sh` also
+  compares native code, with and without inlining, with what the interpreter gives, for programs from `Linear` and
+  `Fuzz`, and counts the linear cells left.

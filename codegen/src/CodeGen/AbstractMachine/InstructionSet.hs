@@ -23,7 +23,6 @@ newtype R = R Int
 
 data Label
     = Entry
-    | LetRecTrap
     | Fun !ByteString
     | Local !ByteString !Int
         deriving (Eq, Ord, Show)

@@ -14,10 +14,10 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 934 in compiler-lib, 153 in interpreters, 193 in codegen
+    stack test                          # 934 in compiler-lib, 153 in interpreters, 176 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
-    L3C=/path/to/l3c proofs/fuzz/native.sh 1 20
+    L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
     proofs/fuzz/planted.sh              # each has some faults, but for Contain
 
 Linear's seeds up to about 30,000 have been used in places, so start higher to find something new. To make a program
@@ -25,29 +25,24 @@ with a fault smaller, build `Shrink.hs` as `run.sh` builds the others, and give 
 
 **To do, in this order:**
 
-1. **Decide whether the dataflow pass goes** (`codegen/src/Optimisation/Dataflow.hs`, 555 lines). It was suggested,
-   and John hasn't answered. No bug was found in it, but it made no difference to four small benchmarks: a merge sort,
-   maps, streams and a counting loop. Removing it takes its tests and `--dataflow` with it.
-2. **Decide about inlining** (`Inline.hs`, and `WithoutClosures.hs` and `IdleArenas.hs`, which go with it). John says to
-   assume that the passes are flawed, as they're older than linear types, and that they can be written again from
-   scratch, but to check each removal with him. It makes streams about 5 times faster (48 ms to 9), and nothing else
-   there. The suggestion was to keep it for now.
-3. **Accept or reject the four suggestions in the design doc**: that the compiler now has this, `let view` in the
-   Lambdas rule and the features table, and the `report` example.
-4. **Settle with John what the doc still leaves open or has differently**: it says the syntax of
-   `linear File = File Int` isn't settled, and it has a `Dup` class, where the compiler has `Copy`.
-5. **Have `Fuzz.hs` make native programs too**, as `Linear.hs` does with `native`. Arenas are only fuzzed in the
-   interpreter, which stops before the dataflow pass.
-6. Then what's below: section 1 for the proofs, and 2 and 3 for the compiler and the stdlib.
+1. **See whether John accepts the suggestion in the doc to drop `Dup` as a class.** It isn't a difference in the rules: it's the doc's name
+   for what's ordinary, which every `a` without `Any` is. The compiler has the same rule, but no class of that name to
+   write in a signature, as it would add nothing: `(Any a, Dup a) =>` is a plain `a`. `Copy` is something else, in both.
+2. Then what's below: section 1 for the proofs, and 2 and 3 for the compiler and the stdlib.
+
+**Decided on 2026-12-30:** the dataflow pass is gone, and inlining (`Inline.hs`, `WithoutClosures.hs` and `IdleArenas.hs`)
+stays. `linear File = File Int` is the syntax. A `let` that uses itself has to be written as a
+function, `let f n = ..`, as in the proof: `let xs = Cons 1 xs` and `let f = g (\y. f y)` are errors
+(`TypeSystem/RecursiveValues.hs`).
 
 ## 1. Add to the core language what it leaves out
 
 `proofs/core/` proves a design with effects, arenas, linear types and classes together. Its README has the
-rules, and all that's left out. Most important first:
+rules, and all that's left out. Top-level values, as the compiler has them, and groups of local functions
+that use each other were added on 2026-12-30. A program can't write such a group yet: `parseBinding` in
+`Parse/Expression.hs` only makes a `let` of one binding, though what comes after the parser takes more. What's left:
 
-- top-level values, which are made once and kept
-- groups of closures that refer to each other
-- local functions that are polymorphic
+- local functions that are polymorphic. The compiler doesn't have them either: a `let`'s names are monomorphic
 
 ## 2. Fit lang3 to it
 
@@ -71,5 +66,9 @@ The checker, the language and the standard library, in this order. Breaking chan
 
 ## 3. Smaller things
 
+- **Local functions that use each other**, which John would like, but not in a hurry. A `let` has only ever had one binding.
+  It needs syntax, and `parseBinding` in `Parse/Expression.hs` to make a `Let` of several. Inference, `Reach.hs` and
+  the code generator take several already, though no program has tested that, and `HasTy.group` in the proof has the rule.
+  Top-level functions can already call each other, without using up the stack.
 - **A stream keeps all its elements until it's done**, which the old rules avoided. See `memory-problems.md`.
 - **Wasm never frees anything**, linear things included. Put off on purpose. See `memory-problems.md`.

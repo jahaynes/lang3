@@ -209,6 +209,8 @@ inductive Tm
   /-- The one primitive with an effect. -/
   | say (i : Nat)
   | glob (g : Nat) (ds : Dict)
+  /-- A top-level value, which is made the first time that it's used, and kept. -/
+  | top (g : Nat) (ds : Dict)
   /-- A class's method, from this instance. `ds` is for what the method's own type asks for. -/
   | meth (d : Dict) (m : Nat) (ds : Dict)
   /-- `k` is how many of the arenas in scope it can name, the outermost first, and `mask` is
@@ -217,6 +219,10 @@ inductive Tm
   | lam (k : Nat) (mask : List Bool) (body : Tm)
   /-- `let f = \... in b`, where f may capture views. -/
   | locl (k : Nat) (mask : List Bool) (body b : Tm)
+  /-- A group of `m` functions that can all use each other, and then the rest of the block. They share
+      what they capture. In the body of each are its parameters, then all of the group, then what was in
+      scope. With `loc` they may capture views. -/
+  | group (loc : Bool) (k : Nat) (mask : List Bool) (m : Nat) (fs : Nat → Tm) (b : Tm)
   /-- f x y, or f @k x y. -/
   | app (k : Option Nat) (f : Nat) (xs : List Nat)
   /-- The same, of a top level by its name. `ms` has which of its parameters it may keep: that
@@ -237,7 +243,9 @@ inductive Tm
   | drop (i : Nat)
   | copy (i : Nat)
   | error
-  deriving Repr
+
+instance : Repr Tm := ⟨fun _ _ => "code"⟩
+instance : Repr (Nat → Tm) := ⟨fun _ _ => "code"⟩
 
 /-! ## Running -/
 
@@ -250,14 +258,22 @@ inductive Code | glob (g : Nat) | meth (k m : Nat)
 
 /-- Ordinary memory is never changed, and has no cycles, so a value can be seen as a
     tree, with each object saying where it is. What's shared is there more than once.
+    A function doesn't have itself in it, or the others that it was made with, though in memory they'd refer
+    to each other: it has the code of all of them, and is number `i`. A call gives it them all. They're made
+    together, in one arena, so if one of them is there then they all are.
     `nil` and `cons` make lists of values. -/
 inductive Val
   | int (z : Int)
   | con (p : Place) (tag : Bool) (fs : Val)
-  | clo (α : Nat) (as : List Nat) (δ : Dict) (env : Val) (body : Tm)
+  | clo (α : Nat) (as : List Nat) (δ : Dict) (env : Val) (m : Nat) (fs : Nat → Tm) (i : Nat)
   | fn (c : Code) (δ : Dict)
   | nil
   | cons (v rest : Val)
+  deriving Repr
+
+/-- A top-level value, for the dictionaries that it's used with: one that nothing has used yet,
+    one that's being made, or what it is. -/
+inductive Memo | unmade | busy | done (v : Val)
   deriving Repr
 
 structure St where
@@ -269,6 +285,8 @@ structure St where
   fresh : Nat
   /-- What's been said. -/
   log : List Int
+  /-- The top-level values. -/
+  tops : Nat → Dict → Memo
 
 inductive Res
   | timeout | fault | abort (log : List Int) | ok (s : St) (v : Val)
@@ -284,6 +302,8 @@ structure Instance where
 
 structure Prog where
   glob : Nat → Option (Scheme × Tm)
+  /-- The top levels that are values, and not functions. -/
+  top : Nat → Option (Scheme × Tm)
   /-- A class's methods. In their types, type variable 0 is the class's own. -/
   cls : Nat → Nat → Option Scheme
   /-- The classes that a class extends, and which of Drop, Dup and Copy. -/
@@ -323,6 +343,11 @@ def Val.mask : Val → List Bool → Val
   | .cons v r, b :: m => .cons (if b then v else .int 0) (r.mask m)
   | _, _ => .nil
 
+/-- `m` of a group's functions, from the one that's number `i`. -/
+def selves (α : Nat) (as : List Nat) (δ : Dict) (env : Val) (n : Nat) (fs : Nat → Tm) : Nat → Nat → Val
+  | _, 0 => .nil
+  | i, m + 1 => .cons (.clo α as δ env n fs i) (selves α as δ env n fs (i + 1) m)
+
 def pick (env : Val) : List Nat → Option Val
   | [] => some .nil
   | i :: xs => match env.get i, pick env xs with
@@ -335,6 +360,7 @@ def callIn (cur : Nat) (as : List Nat) : Option Nat → Option Nat
   | some k => as[k]?
 
 def St.new (s : St) : St := { s with heap := fun x => if x = s.fresh then 1 else s.heap x, fresh := s.fresh + 1 }
+def St.mark (s : St) (g : Nat) (δ : Dict) (m : Memo) : St := { s with tops := fun g' δ' => if g' = g ∧ δ' = δ then m else s.tops g' δ' }
 def St.free (s : St) (l : Nat) : St := { s with heap := fun x => if x = l then 0 else s.heap x }
 
 /-- Frees every linear cell in a value. Each has to be in use. -/
@@ -388,17 +414,29 @@ def eval (P : Prog) : Nat → St → Nat → List Nat → Dict → Val → Tm �
       | some (.int x) => .ok { s with log := x :: s.log } (.int 0)
       | _ => .fault
     | .glob g ds => .ok s (.fn (.glob g) (ds.sub δ))
+    /- It's made in arena 0, which is never freed, whatever arena its first use is in. If making it
+       takes its own value, that's an error. -/
+    | .top g ds => match s.tops g (ds.sub δ) with
+      | .done v => .ok s v
+      | .busy => .abort s.log
+      | .unmade => match P.top g with
+        | some (_, b) => match eval P j (s.mark g (ds.sub δ) .busy) 0 [] (ds.sub δ) .nil b with
+          | .ok s' v => .ok (s'.mark g (ds.sub δ) (.done v)) v
+          | r => r
+        | none => .fault
     | .meth d m ds => match d.sub δ with
       | .inst k ds' => .ok s (.fn (.meth k m) (ds'.append (ds.sub δ)))
       | _ => .fault
-    | .lam k m body => if cur ∈ s.live then .ok s (.clo cur (as.take k) δ (env.mask m) body) else .fault
+    | .lam k m body => if cur ∈ s.live then .ok s (.clo cur (as.take k) δ (env.mask m) 1 (fun _ => body) 0) else .fault
     | .locl k m body b =>
-      if cur ∈ s.live then eval P j s cur as δ (.cons (.clo cur (as.take k) δ (env.mask m) body) env) b else .fault
+      if cur ∈ s.live then eval P j s cur as δ (.cons (.clo cur (as.take k) δ (env.mask m) 1 (fun _ => body) 0) env) b else .fault
+    | .group _ k mask m fs b =>
+      if cur ∈ s.live then eval P j s cur as δ ((selves cur (as.take k) δ (env.mask mask) m fs 0 m).app env) b else .fault
     | .app k f xs =>
       match env.get f, pick env xs, callIn cur as k with
       | some vf, some vs, some cur' => match vf with
-        | .clo α as' δ' env' body =>
-          if α ∈ s.live then eval P j s cur' as' δ' (vs.app (.cons vf env')) body else .fault
+        | .clo α as' δ' env' m fs i =>
+          if α ∈ s.live then eval P j s cur' as' δ' (vs.app ((selves α as' δ' env' m fs 0 m).app env')) (fs i) else .fault
         | .fn c δ' => match P.code c with
           | some b => eval P j s cur' [] δ' vs b
           | none => .fault
@@ -457,6 +495,12 @@ def params : Ty → List Slot
 def views : Ty → List Slot
   | .arg _ t r => .view t :: views r
   | _ => []
+
+/-- A group of functions, as they are to each other, and to the rest of the block. Number `i` is a
+    `ps i ->ε i r i`, and there are `m` of them from there. -/
+def group (loc : Bool) (ps : Nat → Ty) (ε : Nat → Eff) (r : Nat → Ty) : Nat → Nat → List Slot
+  | _, 0 => []
+  | i, m + 1 => (if loc then .view (.arr true (ps i) (ε i) (r i)) else .own (.arr false (ps i) (ε i) (r i))) :: group loc ps ε r (i + 1) m
 
 /-- A function that does less can be used for one that may do more, and one that has no
     views for one that may. -/
@@ -521,19 +565,20 @@ def gives (K : Nat → Bool) : List Bool → List Nat → Bool
   | [], x :: xs => K x && gives K [] xs
   | m :: ms, x :: xs => (!m || K x) && gives K ms xs
 
-/-- Whether what something gives can't need any arena but the function's own, the first `N`
+/-- Whether what something gives can't need any arena but arena 0, the function's own, the first `N`
     that it can name, and what the variables `K` need. A copy is new. A call gives only
     what's new, and what it was given, so if all that it's given is from outside a block,
     then so is what it gives. Of a top level, only what it keeps matters. A function needs what it captures, and the arenas it names. A
     field needs what it was in did, unless it's flat. -/
 def clean (N : Nat) (K : Nat → Bool) : Tm → Bool
   | .var i => K i
-  | .lit _ | .arith _ _ _ | .say _ | .drop _ | .copy _ | .error | .glob _ _ | .meth _ _ _ => true
+  | .lit _ | .arith _ _ _ | .say _ | .drop _ | .copy _ | .error | .glob _ _ | .top _ _ | .meth _ _ _ => true
   | .con _ _ xs => xs.all K
   | .app k f xs => k.all (· < N) && (K f && xs.all K)
   | .call k _ _ ms xs => k.all (· < N) && gives K ms xs
   | .lam k m _ => k ≤ N && held K m
   | .locl k m _ b => clean N (push [k ≤ N && held K m] K) b
+  | .group _ k mask m _ b => clean N (push (List.replicate m (k ≤ N && held K mask)) K) b
   | .case _ i n m t f => clean N (push (n.map (· || K i)) K) t && clean N (push (m.map (· || K i)) K) f
   | .ifz _ t f => clean N K t && clean N K f
   | .lett flat e b => clean N (push [flat || clean N K e] K) b
@@ -562,6 +607,9 @@ inductive HasTy (D : Data) (P : Prog) (Δ : Caps) (Ψ : List Pred) : Nat → Lis
   | glob (θ : Nat → Ty) (η : Nat → Eff) : P.glob g = some (σ, b) → (∀ a c, σ.caps a c → has D c Δ (θ a)) →
       DT D P Δ Ψ ds (.many (σ.preds.map (psub θ η))) →
       HasTy D P Δ Ψ n Γ (.glob g ds) (.arr false (σ.ps.sub θ η) (esub η σ.ε) (σ.r.sub θ η)) ε Γ
+  /-- So can every use of a top-level value. What's kept is right for all of them. -/
+  | top (θ : Nat → Ty) (η : Nat → Eff) : P.top g = some (σ, b) → (∀ a c, σ.caps a c → has D c Δ (θ a)) →
+      DT D P Δ Ψ ds (.many (σ.preds.map (psub θ η))) → HasTy D P Δ Ψ n Γ (.top g ds) (σ.r.sub θ η) ε Γ
   /-- A method is only known by its class's type, whatever the instance. -/
   | meth (θ : Nat → Ty) (η : Nat → Eff) : DT D P Δ Ψ d (.one c (θ 0)) → P.cls c m = some σ →
       (∀ a c, σ.caps a c → has D c Δ (θ a)) → DT D P Δ Ψ ds (.many (σ.preds.map (psub θ η))) →
@@ -573,6 +621,11 @@ inductive HasTy (D : Data) (P : Prog) (Δ : Caps) (Ψ : List Pred) : Nat → Lis
       HasTy D P Δ Ψ k (params ps ++ .view (.arr true ps ε' r) :: params ct) body r ε' S → (∀ s ∈ S, s.done D Δ) →
       HasTy D P Δ Ψ n (.view (.arr true ps ε' r) :: Γ) b τ ε (s :: Γ') → s.done D Δ →
       HasTy D P Δ Ψ n Γ (.locl k m body b) τ ε Γ'
+  | group {ps : Nat → Ty} {ε' : Nat → Eff} {r : Nat → Ty} {S : Nat → List Slot} : k ≤ n → (∀ i, i < m → (ps i).isList) → Captures D Δ loc Γ mask ct →
+      (∀ i, i < m → HasTy D P Δ Ψ k (params (ps i) ++ (group loc ps ε' r 0 m ++ params ct)) (fs i) (r i) (ε' i) (S i)) →
+      (∀ i, i < m → ∀ s ∈ S i, s.done D Δ) →
+      HasTy D P Δ Ψ n (group loc ps ε' r 0 m ++ Γ) b τ ε (S₀ ++ Γ') → S₀.length = m → (∀ s ∈ S₀, s.done D Δ) →
+      HasTy D P Δ Ψ n Γ (.group loc k mask m fs b) τ ε Γ'
   | app : See Γ' f (.arr loc ps ε' r) → (∀ a ∈ ε', a ∈ ε) → (∀ i, k = some i → i < n) → Args D Δ Γ' Γ xs ps →
       HasTy D P Δ Ψ n Γ (.app k f xs) r ε Γ'
   /-- What it keeps is seen from its body, by the same rule as for a block: with only what it
@@ -630,6 +683,9 @@ def Scheme.Ok (D : Data) (P : Prog) (σ : Scheme) (b : Tm) : Prop :=
     that: it's so that whoever asks for a class can count on what it extends. -/
 structure Prog.Ok (D : Data) (P : Prog) : Prop where
   glob : ∀ g σ b, P.glob g = some (σ, b) → σ.Ok D P b
+  /-- A top-level value is pure, as nothing says when it's made, and ordinary, as it can be used
+      any number of times. -/
+  top : ∀ g σ b, P.top g = some (σ, b) → σ.ps = .nil ∧ σ.ε = [] ∧ has D .dup σ.caps σ.r ∧ σ.Ok D P b
   inst : ∀ k I, P.inst k = some I → ∀ m σ, P.cls I.cls m = some σ → ∃ b, I.body m = some b ∧ (I.method σ).Ok D P b
   super : ∀ k I, P.inst k = some I → ∀ c ∈ P.supers I.cls, ∃ d, DT D P I.caps I.preds d (.one c I.head)
   scaps : ∀ k I, P.inst k = some I → ∀ c ∈ P.scaps I.cls, has D c I.caps I.head
