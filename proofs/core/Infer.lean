@@ -10,10 +10,13 @@
 import Check
 namespace Core
 
-/-- How something is matched. `open` uses it up, and what was in it is owned. `view` leaves
-    it, and what's in it is viewed. `either` is `view` for a view, and otherwise `open`. -/
-inductive How | «open» | view | either
-  deriving BEq
+/-- How something is matched. `open` uses it up, and what was in it is owned: it's an error for
+    what isn't linear. `view` leaves it, and what's in it is viewed. -/
+inductive How
+  | «open» | view
+  /-- As `view`, for what's known to be ordinary. It's an error for anything else, or what might not be. -/
+  | «case»
+  deriving BEq, Inhabited
 
 inductive Src
   | v (x : String) | n (z : Int) | arith (minus : Bool) (a b : Src) | say (e : Src)
@@ -48,9 +51,11 @@ structure SData where
   c' : String
   f : Ty
 
-/-- `preds` is the classes that it asks for, other than Drop, Dup and Copy. -/
+/-- `any` is the type variables that can be linear, `Any a =>`. The others have Dup. `preds` is the
+    classes that it asks for, other than Drop, Dup and Copy. -/
 structure SFun where
   name : String
+  any : List Nat := []
   caps : List (Nat × Cap) := []
   preds : List Pred := []
   ps : Ty
@@ -62,6 +67,7 @@ structure SFun where
 
 structure SMethod where
   name : String
+  any : List Nat := []
   caps : List (Nat × Cap) := []
   preds : List Pred := []
   ps : Ty
@@ -72,6 +78,8 @@ structure SMethod where
     that it extends, and `scaps` is which of Drop, Dup and Copy. -/
 structure SClass where
   name : String
+  /-- `class Any a =>`: something linear can have it too. -/
+  any : Bool := false
   supers : List Nat := []
   scaps : List Cap := []
   methods : List SMethod
@@ -81,6 +89,7 @@ structure SClass where
 structure SInst where
   cls : Nat
   «for» : String
+  any : List Nat := []
   caps : List (Nat × Cap) := []
   preds : List Pred := []
   head : Ty
@@ -92,6 +101,75 @@ structure Source where
   insts : List SInst := []
   funs : List SFun
 
+def Ty.mentions (d : Nat) : Ty → Bool
+  | .con d' => d' == d
+  | .app f t => f.mentions d || t.mentions d
+  | .eapp f _ => f.mentions d
+  | .arr _ p _ r => p.mentions d || r.mentions d
+  | .arg _ t r => t.mentions d || r.mentions d
+  | _ => false
+
+/-- In a data type's fields, `g` of the data type itself, `d`, and of whatever it's inside there.
+    `inner` is that this is what something is of, and `d` is in that. -/
+def Ty.raise (d : Nat) (g : Nat → Ty) (inner : Bool := false) : Ty → Ty
+  | .con e => if inner || e == d then g e else .con e
+  | .app f t => if inner || f.mentions d || t.mentions d then .app (f.raise d g true) (t.raise d g) else .app f t
+  | .eapp f e => if inner || f.mentions d then .eapp (f.raise d g true) e else .eapp f e
+  | .arr l p e r => .arr l (p.raise d g) e (r.raise d g)
+  | .arg v t r => .arg v (t.raise d g) (r.raise d g)
+  | t => t
+
+/-- `linear T`, for any data type T: with n data types, it's number d + n. It's as T is, but
+    declared linear, and where T has itself inside it, this has itself, in what's linear too, as
+    what's plain can't hold it. So all of a `linear List`'s cells are linear, and what the list
+    is of is left alone. What's already declared linear has no other kind. -/
+def twins (ds : List SData) : List SData :=
+  let twin (e : Nat) : Ty := .con (if (ds[e]?.map (·.lin)).getD true then e else e + ds.length)
+  ds ++ ds.zipIdx.map fun (d, i) => { d with lin := true, t := d.t.raise i twin, f := d.f.raise i twin }
+
+def Ty.reroot (h : Ty) : Ty → Ty
+  | .app f t => .app (Ty.reroot h f) t
+  | .eapp f e => .eapp (Ty.reroot h f) e
+  | _ => h
+def Ty.vars : Ty → List Nat
+  | .var a => [a]
+  | .app f t => f.vars ++ t.vars
+  | .eapp f _ => f.vars
+  | .arr _ p _ r => p.vars ++ r.vars
+  | .arg _ t r => t.vars ++ r.vars
+  | _ => []
+
+def Ty.count : Ty → Nat | .arg _ _ r => r.count + 1 | _ => 0
+theorem Ty.count_raise {d g b} : ∀ {t : Ty}, t.isList → (t.raise d g b).count = t.count
+  | .nil, _ => rfl
+  | .arg _ _ r, h => by simp only [Ty.raise, Ty.count]; rw [Ty.count_raise (t := r) h]
+
+/-- Any data type can be linear, with the same constructors, and as many fields in each. -/
+theorem twins_same {ds : List SData} {i : Nat} {d : SData} (h : ds[i]? = some d) (ht : d.t.isList) (hf : d.f.isList) :
+    ∃ d', (twins ds)[ds.length + i]? = some d' ∧ d'.lin = true ∧ d'.c = d.c ∧ d'.c' = d.c' ∧ d'.t.count = d.t.count ∧ d'.f.count = d.f.count := by
+  let twin (e : Nat) : Ty := .con (if (ds[e]?.map (·.lin)).getD true then e else e + ds.length)
+  exact ⟨{ d with lin := true, t := d.t.raise i twin, f := d.f.raise i twin }, by simp [twins, twin, List.getElem?_append_right, h],
+    rfl, rfl, rfl, Ty.count_raise ht, Ty.count_raise hf⟩
+
+/-- In a signature, `view List a` is a view of a `List a` or a `linear List a`: the list is a type
+    variable of its own, of that kind, and is all that's asked of it. `vs` is variables not yet used. -/
+def eithers (ds : List SData) (vs : List Nat) : Ty → List Nat → List (Nat × Cap) → Ty × List Nat × List (Nat × Cap)
+  | .arg true t r, any, caps => match t.hd, vs with
+    | .con k, v :: vs =>
+      let n := ds.length / 2
+      -- What's inside another type in its own fields, as a tree in a list, isn't covered: that's left as it was.
+      let same := match ds[k]?, ds[k + n]? with
+        | some o, some d => !o.lin && d.t == o.t.swap k (k + n) && d.f == o.f.swap k (k + n)
+        | _, _ => false
+      if !same then
+        let (r, any, caps) := eithers ds (v :: vs) r any caps; (.arg true t r, any, caps)
+      else
+        let (r, any, caps) := eithers ds vs r (v :: any) ((v, .kind k) :: caps)
+        (.arg true (Ty.reroot (.var v) t) r, any, caps)
+    | _, vs => let (r, any, caps) := eithers ds vs r any caps; (.arg true t r, any, caps)
+  | .arg v t r, any, caps => let (r, any, caps) := eithers ds vs r any caps; (.arg v t r, any, caps)
+  | t, any, caps => (t, any, caps)
+
 /-- Adds what each class extends to what a signature asks for: `Ord a =>` is `(Ord a, Eq a) =>`.
     Drop, Dup and Copy can only be asked of type variables, so `Num (f a) =>` doesn't add one. -/
 partial def Source.expand (S : Source) : Source :=
@@ -100,13 +178,19 @@ partial def Source.expand (S : Source) : Source :=
     | p :: ps => if seen.contains p then preds seen ps else
       preds (seen ++ [p]) (ps ++ ((S.classes[p.1]?.map (·.supers)).getD []).map (·, p.2))
   let caps (cs : List (Nat × Cap)) (ps : List Pred) := cs ++ ps.flatMap fun
-    | (c, .var a) => ((S.classes[c]?.map (·.scaps)).getD []).map (a, ·)
+    | (c, .var a) => ((S.classes[c]?.map fun C => if C.any then C.scaps else .dup :: C.scaps).getD []).map (a, ·)
     | _ => []
   { S with
-    funs := S.funs.map fun F => let ps := preds [] F.preds; { F with preds := ps, caps := caps F.caps ps }
+    datas := twins S.datas
+    funs := S.funs.map fun F =>
+      let ps := preds [] F.preds
+      let used := F.ps.vars ++ F.r.vars ++ F.preds.flatMap (·.2.vars)
+      let (qs, any, ks) := eithers (twins S.datas) ((List.range 8).filter (!used.contains ·)) F.ps F.any []
+      { F with preds := ps, caps := ks ++ caps F.caps ps, ps := qs, any }
     insts := S.insts.map fun I => let ps := preds [] I.preds; { I with preds := ps, caps := caps I.caps ps }
-    classes := S.classes.map fun C => { C with methods := C.methods.map fun M =>
-      let ps := preds [] M.preds; { M with preds := ps, caps := caps M.caps ps } } }
+    -- The class says whether its own type variable can be linear, for each of its methods.
+    classes := S.classes.map fun C => { C with methods := C.methods.map fun M => let ps := preds [] M.preds
+      { M with preds := ps, caps := caps M.caps ps, any := (if C.any then [0] else []) ++ M.any.filter (· != 0) } } }
 
 /-- The core counts a data type's arguments from the last. -/
 def SData.flip (d : SData) (t : Ty) : Ty :=
@@ -121,7 +205,14 @@ def declare (ds : List SData) : List Decl :=
   let again (xs : List Decl) := xs.map fun d =>
     let can := d.can.filter fun c => has (dataOf xs) c (fun _ _ => true) d.t && has (dataOf xs) c (fun _ _ => true) d.f
     { d with can }
-  (List.range (4 * ds.length + 1)).foldl (fun xs _ => again xs) first
+  let all := (List.range (4 * ds.length + 1)).foldl (fun xs _ => again xs) first
+  -- An ordinary data type and its twin are of one kind, if all that sets them apart is themselves.
+  let n := ds.length / 2
+  all.zipIdx.map fun (d, i) =>
+    let k := i % n
+    match all[k]? with
+    | some o => if !o.lin && d.t == o.t.swap k i && d.f == o.f.swap k i then { d with can := .kind k :: d.can } else d
+    | none => d
 
 /-! ## Names -/
 
@@ -130,8 +221,9 @@ inductive ITm
   | lam (k : Nat) (ms : List Bool) (mask : List Bool) (b : ITm)
   | locl (k : Nat) (ms : List Bool) (mask : List Bool) (b c : ITm)
   | app (k : Option Nat) (f : Nat) (xs : List Nat)
+  | call (k : Option Nat) (g : Nat) (xs : List Nat)
   | con (d : Nat) (tag : Bool) (xs : List Nat)
-  | case (own : Bool) (d : Nat) (i n m : Nat) (t f : ITm)
+  | case (how : How) (d : Nat) (i n m : Nat) (t f : ITm)
   | ifz (i : Nat) (t f : ITm) | lett (e b : ITm) | arena (b : ITm) | lend (i : Nat) (b : ITm)
   | drop (i : Nat) | copy (i : Nat) | error
   deriving Inhabited
@@ -142,7 +234,7 @@ def ITm.uses (x : Nat) : ITm → Bool
   | .lam _ ms _ b => b.uses (x + ms.length + 1)
   | .locl _ ms _ b c => b.uses (x + ms.length + 1) || c.uses (x + 1)
   | .app _ f xs => f == x || xs.contains x
-  | .con _ _ xs => xs.contains x
+  | .con _ _ xs | .call _ _ xs => xs.contains x
   | .case _ _ i n m t f => i == x || t.uses (x + n) || f.uses (x + m)
   | .ifz i t f => i == x || t.uses x || f.uses x
   | .lett e b => e.uses x || b.uses (x + 1)
@@ -248,11 +340,16 @@ partial def expr (sc : Scope) (want : Want) : Src → M ITm
   | .say e => atom sc none e fun sc x => do pure (.say (← idx sc x))
   | .call k f xs =>
     let ts := match written S sc f with | some (.arr _ ps _ _) => ps.toList | _ => []
-    atoms sc ((f, none) :: xs.zipIdx.map fun (x, i) => (x, ts[i]?.map (·.2))) fun sc ys => do
-    let k ← match k with
+    let xs := xs.zipIdx.map fun (x, i) => (x, ts[i]?.map (·.2))
+    let arena (sc : Scope) : M (Option Nat) := match k with
       | none => pure none
       | some a => match sc.arenas.reverse.findIdx? (· == a) with | some i => pure (some (sc.arenas.length - 1 - i)) | none => throw s!"no @{a}"
-    match ← ys.mapM (idx sc) with | f :: xs => pure (.app k f xs) | _ => throw "call"
+    -- A top level that's called by its name.
+    let top := match f with | .v x => if sc.vars.any (·.name == x) then none else S.funs.findIdx? (·.name == x) | _ => none
+    match top with
+    | some g => atoms sc xs fun sc ys => do pure (.call (← arena sc) g (← ys.mapM (idx sc)))
+    | none => atoms sc ((f, none) :: xs) fun sc ys => do
+      match ← ys.mapM (idx sc) with | f :: xs => pure (.app (← arena sc) f xs) | _ => throw "call"
   | .lam l ps b => do
     let (_, vs, r) := marks want l ps
     let (n, b) ← lamBody sc false vs r b
@@ -264,14 +361,14 @@ partial def expr (sc : Scope) (want : Want) : Src → M ITm
   | .case how e c xs t _ ys f => atom sc none e fun sc x => do
     let i ← idx sc x
     let viewed := (sc.vars[i]?.map (·.view)).getD false
-    let v := how == .view || (how == .either && viewed)
+    let v := how != .open
     let (d, tag) ← conOf S c
     -- To view something that's owned, it's lent for as long as the match is.
     let lend := v && !viewed
     let sc := if lend then { sc with vars := sc.vars.modify i ({ · with view := true }) } else sc
     let t ← expr { sc with vars := xs.map (⟨·, v, none⟩) ++ sc.vars } want t
     let f ← expr { sc with vars := ys.map (⟨·, v, none⟩) ++ sc.vars } want f
-    let m : ITm := if tag then .case (!v) d i xs.length ys.length t f else .case (!v) d i ys.length xs.length f t
+    let m : ITm := if tag then .case how d i xs.length ys.length t f else .case how d i ys.length xs.length f t
     pure (if lend then .lend i m else m)
   | .ifz e t f => atom sc none e fun sc x => do pure (.ifz (← idx sc x) (← expr sc want t) (← expr sc want f))
   | .lett x e b => bind sc x none e fun sc => expr sc want b
@@ -294,6 +391,10 @@ structure IS where
   sub : List (Nat × Ty) := []
   /-- Each effect that has to be within another. -/
   within : List (Eff × Eff) := []
+  /-- Which of a data type and its linear twin is meant, wherever one is made or matched. -/
+  kinds : List (Nat × Nat) := []
+  /-- Those that are linear if either is: a data type, and what it's inside in its own fields. -/
+  links : List (Nat × Nat) := []
 
 abbrev I := StateT IS (Except String)
 def newN : I Nat := do let s ← get; set { s with next := s.next + 1 }; pure s.next
@@ -344,9 +445,42 @@ def fits (a b : Ty) : I Unit := do
   | .arr _ p e r, .arr _ p' e' r' => unify p p'; leq e e'; unify r r'
   | a, b => unify a b
 
-/-- A data type, of what's to be found out. -/
-def newData (d : Nat) : I Ty :=
-  ((S.datas[d]?.map (·.effs)).getD []).foldlM (fun t e => do if e then pure (.eapp t (← newE)) else pure (.app t (← newT))) (.con d)
+/-- A data type, of what's to be found out, and its fields. A constructor doesn't say whether
+    it's of the ordinary one or the linear one, so that's to be found out too. -/
+def newData (d : Nat) (how : How := .view) : I (Ty × (Bool → Ty)) := do
+  let kind (d : Nat) : I Ty := do
+    if D.lin d then return .con d
+    let k ← newN
+    modify fun s => { s with kinds := (k, d) :: s.kinds }
+    pure (.var k)
+  let h ← kind d
+  if how == .case then
+    if D.lin d then throw "case, of something linear" else unify h (.con d)
+  -- Only what's linear can be opened.
+  if let (true, .var k) := (how == .open, h) then modify fun s => { s with sub := (k, .con (d + S.datas.length / 2)) :: s.sub }
+  let around := (List.range (S.datas.length / 2)).filter fun e => e != d &&
+    [true, false].any fun tag => ((D.fields d tag).raise d (fun e' => if e' == e then .con S.datas.length else .con e')).mentions S.datas.length
+  let hs ← around.mapM fun e => do pure (e, ← kind e)
+  for (_, h') in hs do
+    if let (.var k, .var k') := (h, h') then modify fun s => { s with links := (k, k') :: s.links }
+  let g (e : Nat) : Ty := if e == d then h else (hs.lookup e).getD (.con e)
+  let t ← ((S.datas[d]?.map (·.effs)).getD []).foldlM (fun t e => do if e then pure (.eapp t (← newE)) else pure (.app t (← newT))) h
+  pure (t, fun tag => (D.fieldsAt d tag t).raise d g)
+
+/-- Settles each of those. It's ordinary if nothing says. -/
+def kinds (Δ : Caps) : I Unit := do
+  let n := S.datas.length / 2
+  for _ in List.range ((← get).links.length + 1) do
+    for (k, k') in (← get).links do
+      for (k, k') in [(k, k'), (k', k)] do
+        if let (.con d, .var a) := (← now (.var k), ← now (.var k')) then
+          if let (true, some e) := (d ≥ n && a ≥ meta0, (← get).kinds.lookup k') then
+            modify fun s => { s with sub := (a, .con (e + n)) :: s.sub }
+  for (k, d) in (← get).kinds do
+    match ← now (.var k) with
+    | .var a => if a ≥ meta0 then modify fun s => { s with sub := (a, .con d) :: s.sub } else if Δ a (.kind d) then pure () else throw s!"type variable {a} isn't a data type"
+    | .con d' => if d' == d || d' == d + S.datas.length / 2 then pure () else throw "different data types"
+    | _ => throw "different data types"
 
 /-- A signature, at types that are to be found out. -/
 def instantiate (ps : Ty) (ε : Eff) (r : Ty) : I (Ty × List Ty × List Eff) := do
@@ -399,20 +533,25 @@ partial def infer (Γ : List Ty) (ε : Eff) : ITm → I (Ty × ATm)
       let e ← newE; let r ← newT
       unify t (.arr false ps e r); leq e ε
       pure (r, .app k f xs)
+  | .call k g xs => do
+    let some F := S.funs[g]? | throw "glob"
+    match ← instantiate F.ps F.ε F.r with
+    | (.arr _ ps e r, ts, es) => give Γ xs ps; leq e ε; pure (r, .call k g ts es .nil [] xs)
+    | _ => throw "glob"
   | .con d tag xs => do
-    let t ← newData S d
-    give Γ xs (D.fieldsAt d tag t)
+    let (t, fields) ← newData S D d
+    give Γ xs (fields tag)
     pure (t, .con d (D.lin d) tag t xs)
   | .case o d i n m t f => do
-    let s ← newData S d
+    let (s, fields) ← newData S D d o
     unify (Γ.getD i .int) s
-    let a := (D.fieldsAt d true s).toList.map (·.2)
-    let b := (D.fieldsAt d false s).toList.map (·.2)
+    let a := (fields true).toList.map (·.2)
+    let b := (fields false).toList.map (·.2)
     if a.length != n || b.length != m then throw "wrong number of fields"
     let (r, t) ← infer (a ++ Γ) ε t
     let (r', f) ← infer (b ++ Γ) ε f
     unify r r'
-    pure (r, .case o d s i [] [] t f)
+    pure (r, .case (o == .open) d s i [] [] t f)
   | .ifz i t f => do
     unify (Γ.getD i .nil) .int
     let (r, t) ← infer Γ ε t
@@ -481,15 +620,20 @@ partial def finish (Ψ : List Pred) (Δ : Caps) (f : Ty → Ty) (g : Eff → Eff
     let (ts, es) := (ts.map f, es.map g)
     let ps := (S.funs[i]?.map (·.preds)).getD []
     pure (.glob i ts es (← dicts ts es ps))
+  | .call k i ts es _ ms xs => do
+    let (ts, es) := (ts.map f, es.map g)
+    let ps := ((S.funs[i]?.map (·.preds)).getD [])
+    pure (.call k i ts es (← dicts ts es ps) ms xs)
   | .meth c _ m ts es _ => do
     let (ts, es) := (ts.map f, es.map g)
     let ps := ((S.classes[c]?.bind (·.methods[m]?)).map (·.preds)).getD []
     pure (.meth c (← resolve S Ψ (c, tyAt ts 0)) m ts es (← dicts ts es ps))
   | .lam k p e r m b => do pure (.lam k (f p) (g e) (f r) m (← finish Ψ Δ f g b))
   | .locl k p e r m b c => do pure (.locl k (f p) (g e) (f r) m (← finish Ψ Δ f g b) (← finish Ψ Δ f g c))
-  | .con d l t a xs => pure (.con d l t (f a) xs)
+  | .con d _ t a xs => let d := (f a).head.getD d; pure (.con d (D.lin d) t (f a) xs)
   | .case o d s i _ _ a b => do
-    let flat (tag : Bool) := (D.fieldsAt d tag (f s)).toList.map fun (_, t) => has D .flat Δ t
+    let d := (f s).head.getD d
+    let flat (tag : Bool) : List Bool := match matched D Δ d (f s) with | some fs => (fs tag).toList.map (fun (x : Bool × Ty) => has D .flat Δ x.2) | none => []
     pure (.case o d (f s) i (flat true) (flat false) (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
   | .ifz i a b => do pure (.ifz i (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
   | .lett _ t a b => do pure (.lett (has D .flat Δ (f t)) (f t) (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
@@ -511,16 +655,36 @@ def inferBody (σ : Scheme) (args : List String) (body : Src) : Except String AT
   let (a, s) ← ((do
     let (t, a) ← infer S D (σ.ps.toList.map (·.2)) σ.ε b
     unify t σ.r
+    kinds S σ.caps
     pure a) : I _).run {}
   let sol := solve s.within []
   let eff (e : Eff) : Eff := norm (e.flatMap fun | .var x => if x ≥ meta0 then (sol.lookup x).getD [] else [.var x] | x => [x])
   let ty (t : Ty) : Ty := (zonk s.sub t).sub (fun x => if x ≥ meta0 then .int else .var x) (fun x => eff [.var x])
   finish S D σ.preds σ.caps ty eff a
 
+/-- Puts in which parameters each top level may keep. -/
+def ATm.mark (f : Nat → List Bool) : ATm → ATm
+  | .call k g ts es ds _ xs => .call k g ts es ds (f g) xs
+  | .lam k p e r m b => .lam k p e r m (b.mark f)
+  | .locl k p e r m b c => .locl k p e r m (b.mark f) (c.mark f)
+  | .case o d r i p q a b => .case o d r i p q (a.mark f) (b.mark f)
+  | .ifz i a b => .ifz i (a.mark f) (b.mark f)
+  | .lett l t a b => .lett l t (a.mark f) (b.mark f)
+  | .arena b => .arena (b.mark f)
+  | .lend i b => .lend i (b.mark f)
+  | e => e
+
+/-- Which those are: the fewest, starting from none, or no marks if that can't be seen. Functions that call each other need a few turns. -/
+partial def keeps (globs : List (AScheme × ATm)) (ms : List (List Bool)) : List (List Bool) :=
+  let ms' := globs.map fun (σ, b) =>
+    let b := (b.mark fun g => ms.getD g []).erase
+    if clean 0 (fun _ => true) b then (List.range σ.ps.toList.length).map fun i => !clean 0 (· != i) b else []
+  if ms' == ms then ms else keeps globs ms'
+
 inductive Verdict | accepted | untyped (why : String) | refused (who : List String)
   deriving Repr, BEq
 
-def SMethod.scheme (m : SMethod) : AScheme := ⟨m.caps, m.preds, m.ps, m.ε, m.r⟩
+def SMethod.scheme (m : SMethod) : AScheme := ⟨m.any, m.caps, m.preds, m.ps, m.ε, m.r⟩
 def SInst.name (I : SInst) : String := s!"{(S.classes[I.cls]?.map (·.name)).getD "?"} {I.for}"
 
 def compile : Except String AProg := do
@@ -528,25 +692,31 @@ def compile : Except String AProg := do
   let D := dataOf (declare S.datas)
   let named {α : Type} (x : String) : Except String α → Except String α | .error e => .error s!"{x}: {e}" | r => r
   let globs ← S.funs.mapM fun F => do
-    let σ : AScheme := ⟨F.caps, F.preds, F.ps, F.ε, F.r⟩
+    let σ : AScheme := ⟨F.any, F.caps, F.preds, F.ps, F.ε, F.r⟩
     pure (σ, ← named F.name (inferBody S D σ.erase F.args F.body))
   let insts ← S.insts.mapM fun I => do
-    let I' : AInst := ⟨I.cls, I.caps, I.preds, I.head, [], []⟩
+    let I' : AInst := ⟨I.cls, I.any, I.caps, I.preds, I.head, [], []⟩
     let ms := (S.classes[I.cls]?.map (·.methods)).getD []
     let supers ← named (I.name S) (((S.classes[I.cls]?.map (·.supers)).getD []).mapM fun c => resolve S I.preds (c, I.head))
     if ms.length != I.methods.length then throw s!"{I.name S}: not the class's methods"
     let body ← (ms.zip I.methods).mapM fun (m, args, b) => named (I.name S) (inferBody S D (I'.erase.method m.scheme.erase) args b)
     pure { I' with body, supers }
-  pure ⟨globs, S.classes.map fun C => ⟨C.supers, C.scaps, C.methods.map SMethod.scheme⟩, insts⟩
+  let ms := keeps globs (globs.map fun (σ, _) => σ.ps.toList.map fun _ => false)
+  let put := ATm.mark fun g => ms.getD g []
+  let globs := globs.map fun (σ, b) => (σ, put b)
+  let insts := insts.map fun I => { I with body := I.body.map put }
+  pure ⟨globs, S.classes.map fun C => ⟨C.any, C.supers, C.scaps, C.methods.map SMethod.scheme⟩, insts⟩
 
 def verdict : Verdict :=
   match compile S with
   | .error e => .untyped e
   | .ok A =>
-    let D := dataOf (declare S.datas)
-    if accepts (declare S.datas) A then .accepted else .refused (
+    let S := S.expand
+    let ds := declare S.datas
+    let D := dataOf ds
+    if accepts ds A then .accepted else .refused (
       ((S.funs.zip A.globs).filter fun (_, σ, b) => !sigB D A σ.erase b).map (·.1.name) ++
-      ((S.insts.zip A.insts).filter fun (_, I) => !instB D A I).map (·.1.name S))
+      ((S.insts.zip A.insts).filter fun (_, I) => !instB D A I).map (·.1.name S)).eraseDups
 
 /-- What running it does, whether it's accepted or not. -/
 def runMain (main : String) : String :=

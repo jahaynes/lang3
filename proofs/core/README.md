@@ -1,6 +1,6 @@
 # A core for lang3: effects, arenas and linear types together
 
-`./check.sh` checks it all in a few seconds. It needs only Lean 4 (4.37.1).
+`./check.sh` checks it all in under a minute. It needs only Lean 4 (4.37.1).
 
 | File | |
 |---|---|
@@ -9,6 +9,7 @@
 | `Check.lean` | A checker that runs. `accepted_safe`: what it accepts is safe |
 | `Infer.lean` | Hindley-Milner inference in front of the checker. Not proved: the checker looks at what it gives |
 | `Examples.lean` | Programs that are accepted and refused, some of them run without the checker to show the fault |
+| `Algorithms.lean` | Sorts, trees, a heap, Dijkstra's search and others, mostly with linear data, run to check their answers |
 
 ## Rules that the proof needed
 
@@ -16,37 +17,71 @@
 2. **A function that captures a view has a type of its own**, a local one. It can only be viewed, and has none of
    `Dup`, `Drop` and `Copy`. So `view` does make a difference for functions. Without that, `back : Dup a => view a -> a`
    would let one out.
-3. **`open` and `view` are two forms.** `open x of` uses x up, frees its cell if it's linear, and what was in it is
-   owned. `view x of` leaves x, and what's in it is viewed. A view can't be opened, unless it's of something ordinary.
-   `case` is `view` for a view and `open` for what's owned. That's settled before types are inferred, so nothing is
-   proved of `case` itself.
-4. **Where a cell is goes by its type's declaration.** A `List File` is linear, but its cells are in an arena, so it
-   can't leave a block. A type that's declared linear is never in an arena.
+3. **`open` is for what's linear, `view` for anything, and `case` for what's ordinary**. `open x of` uses x up and
+   frees its cell, and what was in it is owned: `open_linear`. `view x of` leaves x, and what's in it is viewed. What's in
+   something ordinary is ordinary, so it can be kept. A view can't be opened. `case` is only in inference, which refuses
+   it for what's linear or might be, and then it's a `view`. So the rules and the proof don't have it.
+4. **Where a cell is goes by its type.** Something linear is never in an arena: `VT.linear`. Any data type T has a linear
+   twin, `linear T`, as if it were declared again, with the same constructors: `twins_same`. Where T has itself inside it,
+   `linear T` has itself, and so are any types that it's inside there: a `linear Tree` has its children in a `linear List`.
+   What it's of is left alone, so a `linear List (List Int)` has ordinary lists in it. Inference works out which of the two
+   a constructor makes: it's the linear one if it's opened, and otherwise the ordinary one if nothing says.
+   **An ordinary value only holds ordinary values**: `VT.pure`, and `run_pure` for whatever any expression gives. It's
+   asked of what's put in it, not of its type, so `List File` is a type that only has an empty list.
+   **A type variable is ordinary, unless its signature says `Any a`**: `plain_dup`, `plain_at`. An `Any a` has to be used
+   once on each path, can't be put in something ordinary, and takes `Drop a` to drop: `use_once`, `not_ignored`,
+   `any_not_held`, `any_drop`. Neither is inferred. **So is a class's own `a`**, unless it's `class Any a =>`, and then only
+   something ordinary can have an instance: `class_plain`. An `Any a` that has such a class is ordinary too, as it has to be.
+   `class Functor f` is for ordinary types of ordinary things. To map over files takes another class, with an `Any` for
+   each: `class Any f => LFunctor f`, with `lmap : (Any a, Any b) => (a ->e b, f a) ->e f b`.
 5. **Leaving an arena** goes by the type of what's given (nothing ordinary in it), or by what its last line uses. A
-   copy will do, and so will anything from outside the block, or a call that's given nothing from inside it. So will a
+   copy will do, and so will anything from outside the block, or a call that keeps nothing from inside it. So will a
    lambda, if all that it captures could leave and it doesn't name the block's arena: its type wouldn't say, but it can
    be seen. An `Int` never needs an arena, even one that was matched out of something there.
+   **A call keeps an argument if that may be in what it gives.** For a top level that's called by its name, that's seen
+   from its body, by this same rule: `HasTy.call`. For anything else, which is a method, a parameter or a lambda, it's every
+   argument, as its body isn't known. It can't go by types: a `view a`, even with `Any a`, can be given back by an instance
+   for `List Int`, or by a function that it was given to. Inference finds the fewest that will do, and the checker checks them.
+   So a change to a function's body can make a call to it be refused, with its type the same.
 6. **`error` can leave anything unused**, as nothing comes after it.
-7. **`copy` only views what it copies.** So a generic block needs `(Copy a, Dup a)`, or it has to drop the original.
+7. **`copy` only views what it copies.** So a block that copies something linear has to drop the original as well.
 8. **`Dup` extends `Drop`**, for type variables as well.
 9. **An instance's method is checked against the class's type**, for every type that the instance is for. A caller knows
    only that type. So an instance can't drop, use up or do what the class doesn't say.
-10. **Something linear can hold something ordinary.** The ordinary part stays in its arena, and outlives the cell. The
-    other way around, what holds something linear is linear.
+10. **Something linear can hold something plain.** The plain part stays in its arena, and outlives the cell.
 11. **A class can extend others**, and `Drop`, `Dup` and `Copy`. `Ord a =>` is short for `(Ord a, Eq a) =>`, and an
     instance has to have what its class extends, by what it asks for and other instances. `DT.enough`: whoever has the
     short one has the long one. So dictionaries need nothing inside them for it, and classes that extend each other do no
     harm. Safety doesn't depend on any of this.
+12. **`view List a` in a signature is a view of a `List a` or of a `linear List a`.** It's short for a type variable f that's
+    either (`Cap.kind`), and a `view f a`. `lookAny` is the rule for matching on one, and `HasTy.sub` makes it a `look` once
+    it's known which it is. That's always so when it's run, so `run` has nothing to do for it. f has no `Dup`, `Drop` or
+    `Copy`: `either_nothing`. So the list can't be kept, dropped or copied, and what was made in an arena can't be taken for
+    something linear. With `Any a` as well, one `length` is for ordinary lists, linear ones, and lists of files.
+13. **`(a, b)` needs no rules.** It's a data type with one constructor, `Pair a b`, that's ordinary unless it's written
+    `linear (a, b)`. So a function that gives a linear value and what's left of another can give both in one.
+14. **A pattern inside a pattern is a match inside a match.** `open` opens all of them, so each has to be linear. Which arm
+    it is has to be found by looking, before any of the inner ones are opened, as another arm may want them whole.
 
 A lambda's marks (which parameters it views, and whether it may capture views) come from the type of what it's given to,
 or are written.
 
 ## What isn't in it
 
-- Reusing memory in place, and freeing an arena before a tail call
+- An error for a data type that's declared ordinary with something linear in it. It can't be made, but it can be declared
+- `view T` being for either kind where T has itself inside another type, like a tree with a list of children. It's
+  only of the ordinary one. So is a `view List a` in a class's method, or inside a function's type
+- Giving a function that takes an `a` to what wants one that takes a `view a`, where `a` is ordinary. A lambda will do
+- One function, or class, that maps over both ordinary lists and files, and gives a list of the same kind. `copy` doesn't turn a type into its linear twin
+- `List File` having Dup. Its only value could be shared safely, but its type says it can't be, or dropped if it's of files
+- An ordinary value that's dropped on one path and not on another. The checker refuses it, and the typing rules don't
+- The allocator. Here a freed cell's number is never used again, so that nothing uses a freed cell is what's proved. That the
+  allocator can then give its memory to another is taken for granted
+- Freeing an arena before a tail call
+- Data types with more or fewer than two constructors, and patterns inside patterns. Both are written out as what they come to
 - Default methods, and instances of `Drop`, `Dup` and `Copy` that aren't the compiler's.
   Nothing stops two instances for one type
-- `Num (f a) =>` doesn't come with the `Dup` that `Num a =>` does, as that can only be asked of type variables
+- `Any f, Num (f a) =>` doesn't come with the `Dup` that `Any a, Num a =>` does, as that can only be asked of type variables
 - Dictionaries as values. Here they're known when a program is compiled, as when each function is specialised
 - Kinds: `Int Int` is a type, with nothing in it
 - Local polymorphism: only top levels are polymorphic

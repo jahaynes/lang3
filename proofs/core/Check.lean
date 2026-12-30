@@ -24,6 +24,7 @@ inductive ATm
   | lam (k : Nat) (ps : Ty) (ε : Eff) (r : Ty) (mask : List Bool) (body : ATm)
   | locl (k : Nat) (ps : Ty) (ε : Eff) (r : Ty) (mask : List Bool) (body b : ATm)
   | app (k : Option Nat) (f : Nat) (xs : List Nat)
+  | call (k : Option Nat) (g : Nat) (ts : List Ty) (es : List Eff) (ds : ADict) (ms : List Bool) (xs : List Nat)
   | con (d : Nat) (lin tag : Bool) (ρ : Ty) (xs : List Nat)
   /-- `d` and `ρ` are what's matched, which the flat fields, `p` and `q`, were worked out from. -/
   | case (own : Bool) (d : Nat) (ρ : Ty) (i : Nat) (p q : List Bool) (t f : ATm)
@@ -40,6 +41,7 @@ def ATm.erase : ATm → Tm
   | .lam k _ _ _ m b => .lam k m b.erase
   | .locl k _ _ _ m b c => .locl k m b.erase c.erase
   | .app k f xs => .app k f xs
+  | .call k g _ _ ds ms xs => .call k g ds.erase ms xs
   | .con _ l t _ xs => .con l t xs
   | .case o _ _ i p q t f => .case o i p q t.erase f.erase
   | .ifz i t f => .ifz i t.erase f.erase
@@ -47,8 +49,11 @@ def ATm.erase : ATm → Tm
   | .arena b => .arena b.erase | .lend i b => .lend i b.erase
   | .drop i => .drop i | .copy i => .copy i | .error _ => .error
 
-/-- Signatures, with their classes in a list, so that they can be gone through. -/
+/-- Signatures, with their classes in a list, so that they can be gone through.
+    A type variable is ordinary, so it has Dup, unless it's in `any`: `Any a =>`. That and
+    everything in `caps` has to be written. -/
 structure AScheme where
+  any : List Nat := []
   caps : List (Nat × Cap) := []
   preds : List Pred := []
   ps : Ty
@@ -57,6 +62,7 @@ structure AScheme where
 
 structure AInst where
   cls : Nat
+  any : List Nat := []
   caps : List (Nat × Cap) := []
   preds : List Pred := []
   head : Ty
@@ -64,7 +70,9 @@ structure AInst where
   /-- For each class that its own extends. -/
   supers : List ADict := []
 
+/-- `any` is for `class Any a =>`. Otherwise only something ordinary can have an instance. -/
 structure AClass where
+  any : Bool := false
   supers : List Nat := []
   scaps : List Cap := []
   methods : List AScheme
@@ -74,12 +82,13 @@ structure AProg where
   classes : List AClass
   insts : List AInst
 
-def capsOf (cs : List (Nat × Cap)) : Caps := fun a c => cs.contains (a, c)
-def AScheme.erase (σ : AScheme) : Scheme := ⟨capsOf σ.caps, σ.preds, σ.ps, σ.ε, σ.r⟩
-def AInst.erase (I : AInst) : Instance := ⟨I.cls, capsOf I.caps, I.preds, I.head, fun m => I.body[m]?.map ATm.erase⟩
+def capsOf (any : List Nat) (cs : List (Nat × Cap)) : Caps := fun a c => cs.contains (a, c) || (c == .dup && !any.contains a)
+def AScheme.erase (σ : AScheme) : Scheme := ⟨capsOf σ.any σ.caps, σ.preds, σ.ps, σ.ε, σ.r⟩
+def AInst.erase (I : AInst) : Instance := ⟨I.cls, capsOf I.any I.caps, I.preds, I.head, fun m => I.body[m]?.map ATm.erase⟩
 def AProg.cls (A : AProg) (c m : Nat) : Option AScheme := A.classes[c]?.bind (·.methods[m]?)
 def AProg.supers (A : AProg) (c : Nat) : List Nat := (A.classes[c]?.map (·.supers)).getD []
-def AProg.scaps (A : AProg) (c : Nat) : List Cap := (A.classes[c]?.map (·.scaps)).getD []
+/-- A class that doesn't say `Any` extends Dup, in effect. -/
+def AProg.scaps (A : AProg) (c : Nat) : List Cap := (A.classes[c]?.map fun C => if C.any then C.scaps else .dup :: C.scaps).getD []
 def progOf (A : AProg) : Prog where
   glob g := A.globs[g]?.map fun (σ, b) => (σ.erase, b.erase)
   cls c m := (A.cls c m).map AScheme.erase
@@ -147,6 +156,14 @@ def capB (loc : Bool) : List Slot → List Bool → Option Ty
 /-- A type, what's left, and whether it can't get to its end, in which case anything could be. -/
 abbrev Out := Ty × List Slot × Bool
 
+/-- The fields of what's viewed. If it's one of `d` and its twin, and nothing says which, they're
+    from `d`, which only says where to look: that it's of that kind is checked. -/
+def matched (d : Nat) (ρ : Ty) : Option (Bool → Ty) :=
+  match ρ.hd with
+  | .con d' => some (D.fieldsAt d' · ρ)
+  | .var g => if Δ g (.kind d) then some (D.fieldsOf d · ρ) else none
+  | _ => none
+
 /-- What's left once what was bound goes out of scope. -/
 def leave (k : Nat) : Out → Option Out
   | (τ, Γ', dv) =>
@@ -162,12 +179,17 @@ def join : Out → Out → Option Out
       else if Γ₁ = Γ₂ then some (τ, Γ₁, false) else none
     else none
 
+/-- That a signature can be used at these types: each has what's asked of it, and is ordinary
+    unless `Any` is. Type variables past the end are Ints. -/
+def capsB (any : List Nat) (caps : List (Nat × Cap)) (ts : List Ty) : Bool :=
+  caps.all (fun (a, c) => has D c Δ (tyAt ts a)) && (List.range ts.length).all fun a => any.contains a || has D .dup Δ (tyAt ts a)
+
 /-- What a dictionary is for. -/
 def dictB : ADict → Option Goal
   | .param i => Ψ[i]?.map fun (c, τ) => .one c τ
   | .inst k ts es ds => match A.insts[k]?, dictB ds with
     | some I, some g =>
-      if I.caps.all (fun (a, c) => has D c Δ (tyAt ts a)) ∧ g = .many (I.preds.map (psub (tyAt ts) (effAt es))) then
+      if capsB D Δ I.any I.caps ts ∧ g = .many (I.preds.map (psub (tyAt ts) (effAt es))) then
         some (.one I.cls (I.head.sub (tyAt ts) (effAt es))) else none
     | _, _ => none
   | .nil => some (.many [])
@@ -177,7 +199,7 @@ def dictB : ADict → Option Goal
 
 /-- A signature is used at these types, with these dictionaries. -/
 def useSig (σ : AScheme) (ts : List Ty) (es : List Eff) (ds : ADict) : Bool :=
-  σ.caps.all (fun (a, c) => has D c Δ (tyAt ts a)) && dictB D A Δ Ψ ds == some (.many (σ.preds.map (psub (tyAt ts) (effAt es))))
+  capsB D Δ σ.any σ.caps ts && dictB D A Δ Ψ ds == some (.many (σ.preds.map (psub (tyAt ts) (effAt es))))
 
 def AScheme.at (σ : AScheme) (ts : List Ty) (es : List Eff) : Ty :=
   .arr false (σ.ps.sub (tyAt ts) (effAt es)) (esub (effAt es) σ.ε) (σ.r.sub (tyAt ts) (effAt es))
@@ -218,14 +240,22 @@ def check (n : Nat) (Γ : List Slot) (e : ATm) (ε : Eff) : Option Out :=
           some (r, Γ', false) else none
       | none => none
     | _ => none
+  | .call k g ts es ds ms xs => match A.globs[g]? with
+    | some (σ, b) => match argsB D Δ Γ xs (σ.ps.sub (tyAt ts) (effAt es)) with
+      | some Γ' =>
+        if useSig D A Δ Ψ σ ts es ds ∧ viewsB Γ' xs (σ.ps.sub (tyAt ts) (effAt es)) ∧ (esub (effAt es) σ.ε).all ε.contains ∧ k.all (· < n) ∧
+            (ms = [] ∨ clean 0 (kept ms) b.erase) then
+          some (σ.r.sub (tyAt ts) (effAt es), Γ', false) else none
+      | none => none
+    | none => none
   | .con d lin tag ρ xs => match argsB D Δ Γ xs (D.fieldsAt d tag ρ) with
     | some Γ' =>
-      if ρ.isData d ∧ lin = D.lin d ∧ viewsB Γ' xs (D.fieldsAt d tag ρ) then some (ρ, Γ', false) else none
+      if ρ.isData d ∧ lin = D.lin d ∧ viewsB Γ' xs (D.fieldsAt d tag ρ) ∧ (D.lin d = true ∨ has D .dup Δ (D.fieldsAt d tag ρ)) then some (ρ, Γ', false) else none
     | none => none
   | .case true _ _ i p q t f => match Γ[i]?.bind Slot.ty with
     | some ρ => match ρ.head, useB D Δ Γ i ρ with
       | some d, some Γ₁ =>
-        if flats D Δ p (D.fieldsAt d true ρ) ∧ flats D Δ q (D.fieldsAt d false ρ) then
+        if flats D Δ p (D.fieldsAt d true ρ) ∧ flats D Δ q (D.fieldsAt d false ρ) ∧ D.lin d = true then
         match check n (params (D.fieldsAt d true ρ) ++ Γ₁) t ε, check n (params (D.fieldsAt d false ρ) ++ Γ₁) f ε with
         | some o₁, some o₂ =>
           match leave D Δ (params (D.fieldsAt d true ρ)).length o₁, leave D Δ (params (D.fieldsAt d false ρ)).length o₂ with
@@ -235,13 +265,13 @@ def check (n : Nat) (Γ : List Slot) (e : ATm) (ε : Eff) : Option Out :=
         else none
       | _, _ => none
     | none => none
-  | .case false _ _ i p q t f => match Γ[i]? with
-    | some (.view ρ) => match ρ.head with
-      | some d =>
-        if flats D Δ p (D.fieldsAt d true ρ) ∧ flats D Δ q (D.fieldsAt d false ρ) then
-        match check n (views (D.fieldsAt d true ρ) ++ Γ) t ε, check n (views (D.fieldsAt d false ρ) ++ Γ) f ε with
+  | .case false d _ i p q t f => match Γ[i]? with
+    | some (.view ρ) => match matched D Δ d ρ with
+      | some fs =>
+        if flats D Δ p (fs true) ∧ flats D Δ q (fs false) then
+        match check n (views (fs true) ++ Γ) t ε, check n (views (fs false) ++ Γ) f ε with
         | some o₁, some o₂ =>
-          match leave D Δ (views (D.fieldsAt d true ρ)).length o₁, leave D Δ (views (D.fieldsAt d false ρ)).length o₂ with
+          match leave D Δ (views (fs true)).length o₁, leave D Δ (views (fs false)).length o₂ with
           | some o₁, some o₂ => join o₁ o₂
           | _, _ => none
         | _, _ => none
@@ -285,8 +315,8 @@ def sigB (σ : Scheme) (b : ATm) : Bool :=
 
 /-- That an instance's type has what its class extends. -/
 def superB (I : AInst) : Bool :=
-  (A.supers I.cls).zipIdx.all (fun (c, i) => (I.supers[i]?.bind (dictB D A (capsOf I.caps) I.preds)) == some (.one c I.head)) &&
-  (A.scaps I.cls).all fun k => has D k (capsOf I.caps) I.head
+  (A.supers I.cls).zipIdx.all (fun (c, i) => (I.supers[i]?.bind (dictB D A (capsOf I.any I.caps) I.preds)) == some (.one c I.head)) &&
+  (A.scaps I.cls).all fun k => has D k (capsOf I.any I.caps) I.head
 
 def instB (I : AInst) : Bool :=
   superB D A I && (List.range ((A.classes[I.cls]?.map (·.methods.length)).getD 0)).all fun m => match A.cls I.cls m, I.body[m]? with
@@ -309,8 +339,13 @@ def dataOf (ds : List Decl) : Data where
   can d c := (ds[d]?.map (·.can.contains c)).getD false
   fields d tag := (ds[d]?.map (if tag then Decl.t else Decl.f)).getD .nil
 
-def dataB (ds : List Decl) : Bool := ds.all fun d =>
-  d.t.owned && d.f.owned && d.can.all (fun c => has (dataOf ds) c (fun _ _ => true) d.t && has (dataOf ds) c (fun _ _ => true) d.f) &&
+/-- That each has the fields of what it's said to be a kind of, but for having itself in them. -/
+def kindsB (ds : List Decl) : Bool := ds.zipIdx.all fun (d, i) => d.can.all fun
+  | .kind k => [true, false].all fun t => (dataOf ds).fields i t == ((dataOf ds).fields k t).swap k i
+  | _ => true
+
+def dataB (ds : List Decl) : Bool := kindsB ds && ds.all fun d =>
+  d.t.owned && d.f.owned && d.can.all (fun c => c.isKind || (has (dataOf ds) c (fun _ _ => true) d.t && has (dataOf ds) c (fun _ _ => true) d.f)) &&
   (!d.can.contains .dup || !d.lin) && (!d.can.contains .dup || d.can.contains .drop) && (!d.can.contains .flat || d.lin)
 
 /-! ## It's right -/
@@ -444,10 +479,28 @@ theorem head_isData : ∀ {τ : Ty} {d}, τ.head = some d → τ.isData d
   | .con _, _, h => by simp [Ty.head] at h; simp [Ty.isData, h]
   | .app f _, _, h | .eapp f _, _, h => head_isData (τ := f) (by simpa only [Ty.head] using h)
 
-theorem caps_sound {cs : List (Nat × Cap)} {θ : Nat → Ty} (h : cs.all fun (a, c) => has D c Δ (θ a)) :
-    ∀ a c, capsOf cs a c → has D c Δ (θ a) := fun x c m => by
-  have m : (x, c) ∈ cs := by simpa [capsOf] using m
-  simpa using List.all_eq_true.1 h _ m
+theorem matched_sound {d ρ fs} (h : matched D Δ d ρ = some fs) :
+    (∃ d', ρ.isData d' ∧ fs = (D.fieldsAt d' · ρ)) ∨ ∃ g, ρ.hd = .var g ∧ Δ g (.kind d) ∧ fs = (D.fieldsOf d · ρ) := by
+  unfold matched at h
+  split at h
+  · cases h; exact .inl ⟨_, isData_hd ‹_›, rfl⟩
+  · split at h
+    · cases h; exact .inr ⟨_, ‹_›, ‹_›, rfl⟩
+    · simp at h
+  · simp at h
+
+theorem caps_sound {any : List Nat} {cs : List (Nat × Cap)} {ts : List Ty} (h : capsB D Δ any cs ts) :
+    ∀ a c, capsOf any cs a c → has D c Δ (tyAt ts a) := fun x c m => by
+  simp only [capsB, Bool.and_eq_true] at h
+  simp only [capsOf, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at m
+  rcases m with m | ⟨rfl, m⟩
+  · have m : (x, c) ∈ cs := by simpa using m
+    simpa using List.all_eq_true.1 h.1 _ m
+  · by_cases hx : x < ts.length
+    · have := List.all_eq_true.1 h.2 x (List.mem_range.2 hx)
+      simpa only [m, Bool.false_or] using this
+    · have : tyAt ts x = .int := by simp [tyAt, List.getD, List.getElem?_eq_none (Nat.le_of_not_lt hx)]
+      rw [this]; rfl
 
 theorem dictB_sound : ∀ {d g}, dictB D A Δ Ψ d = some g → DT D (progOf A) Δ Ψ d.erase g := by
   intro d
@@ -554,12 +607,25 @@ theorem check_sound : ∀ {e n Γ ε τ Γ' dv}, check D A Δ Ψ n Γ e ε = som
         · simp at h
       · simp at h
     · simp at h
+  | call k g ts es ds ms xs =>
+    intro n Γ ε τ Γ' dv h
+    simp only [check] at h; split at h
+    · rename_i σ b hG
+      split at h
+      · split at h
+        · rename_i a; cases h
+          have u := useSig_sound a.1
+          refine ⟨.call (σ := σ.erase) (b := b.erase) _ _ (by simp [progOf, hG]) u.1 u.2 (by simpa [AScheme.erase] using a.2.2.1) ?_ (argsB_sound ‹_› a.2.1) a.2.2.2.2, by simp⟩
+          rintro i rfl; simpa using a.2.2.2.1
+        · simp at h
+      · simp at h
+    · simp at h
   | con d l tag ρ xs =>
     intro n Γ ε τ Γ' dv h
     simp only [check] at h; split at h
     · split at h
-      · rename_i a; cases h; obtain ⟨a, rfl, b⟩ := a
-        exact ⟨.con a (argsB_sound ‹_› b), by simp⟩
+      · rename_i a; cases h; obtain ⟨a, rfl, b, k⟩ := a
+        exact ⟨.con a (argsB_sound ‹_› b) k, by simp⟩
       · simp at h
     · simp at h
   | case o _ _ i p q t f ih ih' =>
@@ -581,7 +647,7 @@ theorem check_sound : ∀ {e n Γ ε τ Γ' dv}, check D A Δ Ψ n Γ e ε = som
                 simp only at e₁ e₂; subst e₁
                 refine m.imp ?_
                 rintro Γ' ⟨⟨S, a, b, c⟩, ⟨S', a', b', c'⟩⟩
-                exact .open (head_isData ha) hl.1 hl.2 (useB_sound hu) c a b (e₂ ▸ c') a' b'
+                exact .open (head_isData ha) hl.2.2 hl.1 hl.2.1 (useB_sound hu) c a b (e₂ ▸ c') a' b'
               · simp at h
             · simp at h
           · simp at h
@@ -603,7 +669,9 @@ theorem check_sound : ∀ {e n Γ ε τ Γ' dv}, check D A Δ Ψ n Γ e ε = som
                 simp only at e₁ e₂; subst e₁
                 refine m.imp ?_
                 rintro Γ' ⟨⟨S, a, b, c⟩, ⟨S', a', b', c'⟩⟩
-                exact .look (head_isData ha) hl.1 hl.2 hs c a b (e₂ ▸ c') a' b'
+                rcases matched_sound ha with ⟨_, x, rfl⟩ | ⟨_, x, y, rfl⟩
+                · exact .look x hl.1 hl.2 hs c a b (e₂ ▸ c') a' b'
+                · exact .lookAny x y hl.1 hl.2 hs c a b (e₂ ▸ c') a' b'
               · simp at h
             · simp at h
           · simp at h
@@ -679,7 +747,7 @@ theorem sigB_sound {σ : Scheme} {b : ATm} (h : sigB D A σ b) : σ.Ok D (progOf
   exact ⟨h.1, bodyB_sound h.2 check_sound⟩
 
 theorem superB_sound {I : AInst} (h : superB D A I) :
-    (∀ c ∈ A.supers I.cls, ∃ d, DT D (progOf A) (capsOf I.caps) I.preds d (.one c I.head)) ∧ ∀ k ∈ A.scaps I.cls, has D k (capsOf I.caps) I.head := by
+    (∀ c ∈ A.supers I.cls, ∃ d, DT D (progOf A) (capsOf I.any I.caps) I.preds d (.one c I.head)) ∧ ∀ k ∈ A.scaps I.cls, has D k (capsOf I.any I.caps) I.head := by
   simp only [superB, Bool.and_eq_true, List.all_eq_true] at h
   refine ⟨fun c m => ?_, h.2⟩
   obtain ⟨i, m⟩ := List.mem_iff_getElem?.1 m
@@ -689,9 +757,19 @@ theorem superB_sound {I : AInst} (h : superB D A I) :
   exact ⟨_, dictB_sound h⟩
 
 theorem data_sound {ds} (h : dataB ds) : (dataOf ds).Ok := by
-  simp only [dataB, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+  rw [dataB, Bool.and_eq_true] at h
+  obtain ⟨hk, h⟩ := h
+  simp only [List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
   have get : ∀ {d : Nat} {x}, ds[d]? = some x → x ∈ ds := fun e => List.mem_of_getElem? e
-  refine ⟨fun d t => ?_, fun d t c hc => ?_, fun d hc => ?_, fun d hc => ?_, fun d hc => ?_⟩
+  refine ⟨fun d t => ?_, fun d t c hn hc => ?_, fun d hc => ?_, fun d hc => ?_, fun d hc => ?_, fun d k hc t => ?_⟩
+  case refine_6 =>
+    cases e : ds[d]? with
+    | none => simp [dataOf, e] at hc
+    | some x =>
+      have m := List.all_eq_true.1 hk (x, d) (List.mem_zipIdx_iff_getElem?.2 e)
+      have := List.all_eq_true.1 m (.kind k) (by simpa [dataOf, e] using hc)
+      simp only [List.all_eq_true, beq_iff_eq] at this
+      exact this t (by cases t <;> simp)
   all_goals cases e : ds[d]? with
     | none => simp_all [dataOf, Ty.owned]
     | some x =>
@@ -699,7 +777,7 @@ theorem data_sound {ds} (h : dataB ds) : (dataOf ds).Ok := by
       simp only [dataOf, e, Option.map_some, Option.getD_some] at *
       first
         | (cases t <;> simpa using ‹_›)
-        | (have := f c (by simpa using hc); cases t <;> simp_all)
+        | (have := (f c (by simpa using hc)).resolve_left (by simp [hn]); cases t <;> simp_all)
         | simp_all
 
 end
@@ -745,9 +823,21 @@ theorem prog_sound {ds A} (h : accepts ds A) : (progOf A).Ok (dataOf ds) := by
   · obtain ⟨I', rfl, s⟩ := super k I hI
     exact (superB_sound s).2
 
+/-- Its type variables that are a data type or its twin. Only a `view` parameter gives it any. -/
+def AScheme.kinds (σ : AScheme) : List (Nat × Cap) := σ.caps.filter (·.2.isKind)
+
+/-- With none of those, any of its type variables can be an Int. -/
+theorem at_int {D : Data} {Δ : Caps} {σ : AScheme} (h : σ.kinds = []) {a c} (hc : σ.erase.caps a c) : has D c Δ .int := by
+  cases c with
+  | kind k =>
+    have m : (a, Cap.kind k) ∈ σ.caps := by simpa [AScheme.erase, capsOf] using hc
+    have : (a, Cap.kind k) ∈ σ.kinds := List.mem_filter.2 ⟨m, rfl⟩
+    simp [h] at this
+  | _ => rfl
+
 /-- What it comes to for a program whose main, g, takes nothing, and has no type variables. -/
 theorem accepted_safe {ds : List Decl} {A : AProg} {g : Nat} {σ : AScheme} {b : ATm} (h : accepts ds A) (hg : A.globs[g]? = some (σ, b))
-    (hp : σ.ps = .nil) (hc : σ.preds = []) (j : Nat) :
+    (hp : σ.ps = .nil) (hc : σ.preds = []) (hv : σ.kinds = []) (j : Nat) :
     match eval (progOf A) j .start 0 [] .nil .nil b.erase with
     | .timeout => True
     | .fault => False
@@ -757,7 +847,7 @@ theorem accepted_safe {ds : List Decl} {A : AProg} {g : Nat} {σ : AScheme} {b :
   simp only [accepts, Bool.and_eq_true] at h
   have hD := data_sound h.1.1
   obtain ⟨_, S, t, hd⟩ := hP.glob g σ.erase b.erase (by simp [progOf, hg])
-  have t' := t.sub hD (Δ' := none') (θ := fun _ => .int) (η := fun e => [.var e]) ⟨fun _ _ _ => rfl, hD.drop⟩
+  have t' := t.sub hD (Δ' := none') (θ := fun _ => .int) (η := fun e => [.var e]) ⟨fun _ _ h => at_int hv h, hD.drop⟩
   have r := run hD hP j (s := .start) (cur := 0) (as := []) (env := .nil) (F := fun _ => 0) t'
     (by simp only [AScheme.erase, hc]; exact .nil) rfl
     (by simp [AScheme.erase, hp, params]; trivial) ⟨by simp [St.start], by simp [St.start], by simp [St.start]⟩ (by simp [St.start]) (by simp)
@@ -776,5 +866,74 @@ theorem accepted_safe {ds : List Decl} {A : AProg} {g : Nat} {σ : AScheme} {b :
     have : S.map (Slot.sub (fun _ => .int) fun e => [.var e]) = [] := by
       have := e.1; simpa [AScheme.erase, hp, params] using this
     rw [f, this]; simp [owns]
+
+/-! ## `Any` -/
+
+section
+variable {D : Data} {A : AProg} {Δ : Caps} {Ψ : List Pred}
+
+/-- In a body, a type variable is ordinary unless its signature says `Any`. -/
+theorem plain_dup {σ : AScheme} {a : Nat} (h : σ.any.contains a = false) : has D .dup σ.erase.caps (.var a) := by
+  have h' : a ∉ σ.any := by simpa using h
+  simp only [has, AScheme.erase, capsOf]; simp [h']
+
+/-- With `Any`, and nothing else said, it has none of Dup, Drop and Copy. So by `use_once` and `not_ignored`,
+    it's used exactly once, and by `any_not_held` it can't be put in something ordinary. -/
+theorem any_nothing {σ : AScheme} {a : Nat} (h : σ.any.contains a = true) (hc : ∀ c, (a, c) ∉ σ.caps) (c : Cap) :
+    has D c σ.erase.caps (.var a) = false := by
+  have h' : a ∈ σ.any := by simpa using h
+  simp only [has, AScheme.erase, capsOf]; simp [h', hc]
+
+/-- What a signature's `view List a` is of can't be shared, dropped or copied, and doesn't count as having nothing
+    ordinary in it. So whichever it is, it can't get out of the function, or be taken for the other. -/
+theorem either_nothing {σ : AScheme} {a : Nat} (h : σ.any.contains a = true) (hc : ∀ c, (a, c) ∈ σ.caps → c.isKind) (c : Cap) (hk : c.isKind = false) :
+    has D c σ.erase.caps (.var a) = false := by
+  have h' : a ∈ σ.any := by simpa using h
+  have n : ∀ c, c.isKind = false → (a, c) ∉ σ.caps := fun c k m => by simp [hc c m] at k
+  simp only [has, AScheme.erase, capsOf]; simp [h', n c hk, n .dup rfl]
+
+/-- It takes `Drop a` to drop it. -/
+theorem any_drop {σ : AScheme} {a : Nat} (h : σ.any.contains a = true) (hd : (a, .dup) ∉ σ.caps) :
+    has D .dup σ.erase.caps (.var a) = false ∧ (has D .drop σ.erase.caps (.var a) = true ↔ (a, .drop) ∈ σ.caps) := by
+  have h' : a ∈ σ.any := by simpa using h
+  simp only [has, AScheme.erase, capsOf]; simp [h', hd]
+
+/-- Nothing with a field that isn't ordinary can be made in an ordinary type. -/
+theorem any_not_held {P Δ Ψ n Γ tag xs τ ε Γ' d} (hd : τ.isData d) (hn : has D .dup Δ (D.fieldsAt d tag τ) = false) :
+    ¬ HasTy D P Δ Ψ n Γ (.con false tag xs) τ ε Γ' := fun h => by
+  obtain ⟨d', a, _, c⟩ := con_ordinary h
+  obtain rfl := isData_unique hd a
+  simp [hn] at c
+
+/-- Neither is inferred: wherever a signature is used, what a plain type variable is used at has Dup. Something linear
+    there is refused, and so is an `Any a` of the caller's. -/
+theorem plain_at {σ : AScheme} {ts es ds} (h : useSig D A Δ Ψ σ ts es ds) {a : Nat} (ha : σ.any.contains a = false) :
+    has D .dup Δ (tyAt ts a) := (useSig_sound h).1 a .dup (by
+  have h' : a ∉ σ.any := by simpa using ha
+  simp only [AScheme.erase, capsOf]; simp [h'])
+
+/-- A class that doesn't say `Any` only has instances for what's ordinary, -/
+theorem class_plain {c : Nat} {C : AClass} {I : AInst} (h : instB D A I) (hc : I.cls = c) (hC : A.classes[c]? = some C) (hn : C.any = false) :
+    has D .dup (capsOf I.any I.caps) I.head := by
+  simp only [instB, Bool.and_eq_true] at h
+  exact (superB_sound h.1).2 .dup (by simp [hc, AProg.scaps, hC, hn])
+
+/-- so anything that's found to have the class is ordinary. -/
+theorem class_plain_at {ds : List Decl} (h : accepts ds A) {c : Nat} {C : AClass} {d τ} (hC : A.classes[c]? = some C) (hn : C.any = false)
+    (hΨ : Closed (dataOf ds) (progOf A) Δ Ψ) (hd : DT (dataOf ds) (progOf A) Δ Ψ d (.one c τ)) : has (dataOf ds) .dup Δ τ := by
+  have hD := data_sound (by simp only [accepts, Bool.and_eq_true] at h; exact h.1.1)
+  exact hd.scaps hD (prog_sound h) hΨ .refl (by simp [progOf, AProg.scaps, hC, hn])
+
+/-- What a program gives has nothing linear in anything ordinary. -/
+theorem accepted_pure {ds : List Decl} {g : Nat} {σ : AScheme} {b : ATm} (h : accepts ds A) (hg : A.globs[g]? = some (σ, b))
+    (hp : σ.ps = .nil) (hc : σ.preds = []) (hv : σ.kinds = []) {j s v} (hr : eval (progOf A) j .start 0 [] .nil .nil b.erase = .ok s v) : v.pure := by
+  have hP := prog_sound h
+  have hD := data_sound (by simp only [accepts, Bool.and_eq_true] at h; exact h.1.1)
+  obtain ⟨_, t, _⟩ := (hP.glob g σ.erase b.erase (by simp [progOf, hg])).at hD (Δ := none') (θ := fun _ => .int) (η := fun e => [.var e]) (fun _ _ h => at_int hv h)
+  exact run_pure hD hP (F := fun _ => 0) t (by simp only [AScheme.erase, hc]; exact .nil) rfl (by simp [AScheme.erase, hp, Ty.sub, params]; trivial)
+    ⟨by simp [St.start], by simp [St.start], by simp [St.start]⟩ (by simp [St.start]) (by simp)
+    (by simp [St.start, AScheme.erase, hp, Ty.sub, params, owns]) hr
+
+end
 
 end Core
