@@ -1,0 +1,22 @@
+import Collections.List (List(..))
+import Core.Allocator qualified as A (linearHeld)
+import Core.Int qualified as I (toDecimal)
+
+export (show, showList, leftOver)
+
+-- What the examples print with.
+
+show : (Bytes, Int) ->IO ()
+show name n = putLine (name <> ": " <> I.toDecimal n)
+
+showList : (Bytes, view List Int) ->IO ()
+showList name xs = putLine (name <> ":" <> spaced xs)
+
+spaced : view List Int -> Bytes
+spaced xs = view xs of
+    Nil -> ""
+    Cons x xt -> " " <> I.toDecimal x <> spaced xt
+
+-- Every example ends with this. It's 0 if everything linear was freed.
+leftOver : () ->IO ()
+leftOver () = show "linear bytes left" (A.linearHeld ())

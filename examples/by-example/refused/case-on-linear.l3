@@ -1,0 +1,9 @@
+import Collections.List (List(..))
+
+-- A linear list needs view or open.
+sumUp : linear List Int -> Int
+sumUp xs = case xs of
+    Nil -> 0
+    Cons x xt -> x + sumUp xt
+
+main () = ()

@@ -1,0 +1,12 @@
+import Tree (Tree(..))
+
+-- If the key's there already, its old value is thrown away. That could be an open file.
+insert : (Ord k, Any v) => (k, v, linear Tree k v) -> linear Tree k v
+insert k v t = open t of
+    Leaf -> Branch k v Leaf Leaf
+    Branch j w l r -> case compare k j of
+        LT -> Branch j w (insert k v l) r
+        GT -> Branch j w l (insert k v r)
+        EQ -> Branch k v l r
+
+main () = ()

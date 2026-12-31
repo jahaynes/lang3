@@ -1,0 +1,8 @@
+length: 5
+sum: 15
+member 3: 1
+member 9: 0
+squares: 1 4 9 16 25
+tail: 2 3 4 5
+sumUp: 6
+linear bytes left: 0

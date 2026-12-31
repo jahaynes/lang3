@@ -1,0 +1,19 @@
+import Collections.List (List(..))
+import Lists (reverse, sort)
+import Show (showList, leftOver)
+
+-- reverse and sort are in Lists.l3.
+
+linearly : () -> linear List Int
+linearly () = Cons 5 (Cons 2 (Cons 4 (Cons 1 (Cons 3 Nil))))
+
+-- Prints it, and frees it.
+printed : (Bytes, linear List Int) ->IO ()
+printed name xs =
+    showList name xs
+    drop xs
+
+main () =
+    printed "reverse" (reverse (linearly ()))
+    printed "sort" (sort (linearly ()))
+    leftOver ()

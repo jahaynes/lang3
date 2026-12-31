@@ -1,0 +1,31 @@
+import Collections.List (List(..))
+import Heap (Heap(..), Popped(..), push, pop)
+import Show (showList, leftOver)
+
+-- The heap is in Heap.l3.
+
+heapsort : (Any a, Ord a) => linear List a -> linear List a
+heapsort xs = drain (fill xs Empty)
+
+fill : (Any a, Ord a) => (linear List a, linear Heap a) -> linear Heap a
+fill xs h = open xs of
+    Nil -> h
+    Cons x xt -> fill xt (push x h)
+
+drain : (Any a, Ord a) => linear Heap a -> linear List a
+drain h = open pop h of
+    Done -> Nil
+    Popped x rest -> Cons x (drain rest)
+
+linearly : () -> linear List Int
+linearly () = Cons 5 (Cons 2 (Cons 4 (Cons 1 (Cons 3 Nil))))
+
+-- Prints it, and frees it.
+printed : (Bytes, linear List Int) ->IO ()
+printed name xs =
+    showList name xs
+    drop xs
+
+main () =
+    printed "heapsort" (heapsort (linearly ()))
+    leftOver ()

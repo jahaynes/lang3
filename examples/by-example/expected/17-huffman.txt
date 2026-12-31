@@ -1,0 +1,5 @@
+a: 1
+b: 01
+c: 000
+d: 001
+linear bytes left: 0

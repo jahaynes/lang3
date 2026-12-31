@@ -1,0 +1,2 @@
+heapsort: 1 2 3 4 5
+linear bytes left: 0

@@ -1,0 +1,28 @@
+import Collections.List (List(..))
+import Tree (Tree(..))
+
+export (Edge(..), At(..), roads)
+
+-- To a place, and how far it is.
+Edge = Edge Int Int
+
+-- A distance from the start, and the place that's that far.
+linear At = At Int Int
+
+instance Eq At
+    (==) a b = view a of
+        At d _ -> view b of
+            At e _ -> d == e
+
+instance Ord At
+    (<=) a b = view a of
+        At d _ -> view b of
+            At e _ -> d <= e
+
+roads : Tree Int (List Edge)
+roads =
+    Branch 3 (Cons (Edge 4 1) Nil)
+        (Branch 1 (Cons (Edge 2 7) (Cons (Edge 3 2) Nil))
+            Leaf
+            (Branch 2 (Cons (Edge 5 1) Nil) Leaf Leaf))
+        (Branch 4 (Cons (Edge 2 1) (Cons (Edge 5 6) Nil)) Leaf Leaf)

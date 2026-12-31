@@ -1,0 +1,10 @@
+import Algorithms.Sort.Merge (sort)
+import Collections.List (List(..))
+
+-- The sorted list is in @tmp, so it needs a copy to leave.
+sorted : List Int -> List Int
+sorted xs =
+    @tmp
+    sort @tmp xs
+
+main () = ()

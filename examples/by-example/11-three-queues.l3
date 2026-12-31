@@ -1,0 +1,82 @@
+import Collections.List (List(..), foldl)
+import Heap (Heap(..), Popped(..), push, pop)
+import Lists (reverse)
+import Roads (Edge(..), At(..), roads)
+import Show (show, leftOver)
+import Tree (Tree(..), insert, contains, lookupOr)
+
+class Any f => Frontier f
+    add : (At, f At) -> f At
+    take : f At -> Took (f At)
+
+linear Took q = None | Took At q
+
+search : (Any f, Frontier f) => (view Tree Int (List Edge), f At, linear Tree Int Int) -> linear Tree Int Int
+search graph queue found = open take queue of
+    None -> found
+    Took at rest -> open at of
+        At d n ->
+            if contains n found
+                then search graph rest found
+                else search graph (leave n d graph rest) (insert n d found)
+
+leave : (Any f, Frontier f) => (Int, Int, view Tree Int (List Edge), f At) -> f At
+leave n d graph queue = view graph of
+    Leaf -> queue
+    Branch m edges l r -> case compare n m of
+        LT -> leave n d l queue
+        GT -> leave n d r queue
+        EQ -> addAll d edges queue
+
+addAll : (Any f, Frontier f) => (Int, view List Edge, f At) -> f At
+addAll d edges queue = foldl (\q e. case e of
+    Edge to far -> add (At (d + far) to) q) queue edges
+
+-- The nearest first: Dijkstra's search.
+instance Frontier (linear Heap)
+    add at h = push at h
+    take h = open pop h of
+        Done -> None
+        Popped at rest -> Took at rest
+
+-- The oldest first. If every edge is 1, this finds the fewest steps.
+linear Queue a = Queue (linear List a) (linear List a)
+
+instance Frontier Queue
+    add at q = open q of
+        Queue front back -> Queue front (Cons at back)
+    take q = open q of
+        Queue front back -> open front of
+            Cons at rest -> Took at (Queue rest back)
+            Nil -> open reverse back of
+                Nil -> None
+                Cons at rest -> Took at (Queue rest Nil)
+
+-- The newest first. This only finds what can be reached.
+instance Frontier (linear List)
+    add at s = Cons at s
+    take s = open s of
+        Nil -> None
+        Cons at rest -> Took at rest
+
+-- How far 5 is from 1, by the search that the queue decides.
+farBy : (Any f, Frontier f) => f At -> Int
+farBy empty =
+    let found = search roads (add (At 0 1) empty) Leaf
+    let far = lookupOr 0 5 found
+    drop found
+    far
+
+-- These say which kind they are. A bare Empty or Nil would be taken as an ordinary one,
+-- which isn't a Frontier.
+emptyHeap : () -> linear Heap At
+emptyHeap () = Empty
+
+emptyStack : () -> linear List At
+emptyStack () = Nil
+
+main () =
+    show "nearest first" (farBy (emptyHeap ()))
+    show "oldest first" (farBy (Queue Nil Nil))
+    show "newest first" (farBy (emptyStack ()))
+    leftOver ()

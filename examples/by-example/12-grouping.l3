@@ -1,0 +1,47 @@
+import Collections.List (List(..), length)
+import Files (File, openFile, size, close, stillOpen)
+import Lists (foldOpen, fromList)
+import Show (show, leftOver)
+import Tree (Tree(..))
+
+groupBy : (Ord k, Any v) => (view v ->e k, linear List v) ->e linear Tree k (linear List v)
+groupBy f xs = foldOpen (\t x. addBy f t x) Leaf xs
+
+addBy : (Ord k, Any v) => (view v ->e k, linear Tree k (linear List v), v) ->e linear Tree k (linear List v)
+addBy f t x =
+    let k = f x
+    addTo k x t
+
+addTo : (Ord k, Any v) => (k, v, linear Tree k (linear List v)) -> linear Tree k (linear List v)
+addTo k v t = open t of
+    Leaf -> Branch k (Cons v Nil) Leaf Leaf
+    Branch j vs l r -> case compare k j of
+        LT -> Branch j vs (addTo k v l) r
+        GT -> Branch j vs l (addTo k v r)
+        EQ -> Branch j (Cons v vs) l r
+
+paths : List Bytes
+paths = Cons "data/a.txt" (Cons "data/b.txt" (Cons "data/c.txt" (Cons "data/d.txt" Nil)))
+
+closeAll : linear List File ->IO ()
+closeAll files = open files of
+    Nil -> ()
+    Cons f ft ->
+        close f
+        closeAll ft
+
+-- Says how many files there are of each size, and closes them.
+closeGroups : linear Tree Int (linear List File) ->IO ()
+closeGroups t = open t of
+    Leaf -> ()
+    Branch k files l r ->
+        closeGroups l
+        show "files of the size" k
+        show "    how many" (length files)
+        closeAll files
+        closeGroups r
+
+main () =
+    closeGroups (groupBy (\(view f). size f) (traverse openFile (fromList paths)))
+    show "still open" (stillOpen ())
+    leftOver ()

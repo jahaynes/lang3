@@ -1,0 +1,43 @@
+import Heap (Heap(..), Popped(..), push, pop)
+import Show (show, leftOver)
+import Tree (Tree(..), insert, lookupOr)
+
+-- How long it is, and the two places.
+linear Road = Road Int Int Int
+
+instance Eq Road
+    (==) r s = view r of
+        Road m _ _ -> view s of
+            Road n _ _ -> m == n
+
+instance Ord Road
+    (<=) r s = view r of
+        Road m _ _ -> view s of
+            Road n _ _ -> m <= n
+
+-- The total length of the shortest roads that still join everything.
+kruskal : (linear Heap Road, linear Tree Int Int) -> Int
+kruskal roads groups = open pop roads of
+    Done ->
+        drop groups
+        0
+    Popped road rest -> open road of
+        Road far a b ->
+            let x = group a groups
+            let y = group b groups
+            if x == y
+                then kruskal rest groups
+                else far + kruskal rest (insert x y groups)
+
+-- Each place points to another in its group. The last one isn't in the tree.
+group : (Int, view Tree Int Int) -> Int
+group x groups =
+    let y = lookupOr x x groups
+    if x == y then x else group y groups
+
+heap : () -> linear Heap Road
+heap () = push (Road 7 1 2) (push (Road 2 1 3) (push (Road 1 3 4) (push (Road 1 4 2) (push (Road 1 2 5) (push (Road 6 4 5) Empty)))))
+
+main () =
+    show "shortest" (kruskal (heap ()) Leaf)
+    leftOver ()

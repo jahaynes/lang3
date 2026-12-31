@@ -1,0 +1,38 @@
+import Collections.List (List(..), length)
+import Files (File, openFile, size, close, stillOpen)
+import Show (show, leftOver)
+
+sizeOf : Bytes ->IO Int
+sizeOf path =
+    let file = openFile path
+    let n = size file
+    close file
+    n
+
+openAll : view List Bytes ->IO linear List File
+openAll paths = view paths of
+    Nil -> Nil
+    Cons p pt -> Cons (openFile p) (openAll pt)
+
+closeAll : linear List File ->IO ()
+closeAll files = open files of
+    Nil -> ()
+    Cons f ft ->
+        close f
+        closeAll ft
+
+countOpen : view List Bytes ->IO Int
+countOpen paths =
+    let files = openAll paths
+    let n = length files
+    closeAll files
+    n
+
+paths : List Bytes
+paths = Cons "data/a.txt" (Cons "data/b.txt" (Cons "data/c.txt" (Cons "data/d.txt" Nil)))
+
+main () =
+    show "size of data/a.txt" (sizeOf "data/a.txt")
+    show "how many were open" (countOpen paths)
+    show "still open" (stillOpen ())
+    leftOver ()

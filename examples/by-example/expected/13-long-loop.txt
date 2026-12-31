@@ -1,0 +1,7 @@
+copying every key, 3 was counted: 1000
+    bytes left in the arena: 160000
+copying new keys, 3 was counted: 1000
+    bytes left in the arena: 160
+linear keys, 3 was counted: 1000
+    bytes left in the arena: 0
+linear bytes left: 0

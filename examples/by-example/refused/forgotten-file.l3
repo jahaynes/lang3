@@ -1,0 +1,6 @@
+import Files (openFile, size)
+
+-- The file is never closed.
+main () =
+    let file = openFile "data/a.txt"
+    putLine (if size file > 0 then "not empty" else "empty")

@@ -1,0 +1,45 @@
+import Arrays (Array, newArray, get, set, freeArray)
+import Collections.List (List(..), foldl)
+import Show (show, showList, leftOver)
+
+-- Primes up to n.
+primes : Int -> List Int
+primes n =
+    let marks = sieve 2 n (newArray (n + 1) True)
+    let found = marked 2 n marks
+    freeArray marks
+    found
+
+sieve : (Int, Int, Array Bool) -> Array Bool
+sieve p n marks =
+    if p * p > n then marks
+    else if get p marks then sieve (p + 1) n (cross (p * p) p n marks)
+    else sieve (p + 1) n marks
+
+cross : (Int, Int, Int, Array Bool) -> Array Bool
+cross k p n marks = if k > n then marks else cross (k + p) p n (set k False marks)
+
+marked : (Int, Int, view Array Bool) -> List Int
+marked k n marks =
+    if k > n then Nil
+    else if get k marks then Cons k (marked (k + 1) n marks)
+    else marked (k + 1) n marks
+
+ways : (view List Int, Int) -> Int
+ways coins amount =
+    let table = foldl (\t coin. using coin coin amount t) (set 0 1 (newArray (amount + 1) 0)) coins
+    let n = get amount table
+    freeArray table
+    n
+
+using : (Int, Int, Int, Array Int) -> Array Int
+using coin k amount t =
+    if k > amount then t
+    else
+        let n = get k t + get (k - coin) t
+        using coin (k + 1) amount (set k n t)
+
+main () =
+    showList "primes to 50" (primes 50)
+    show "ways to make 20" (ways (Cons 1 (Cons 2 (Cons 5 (Cons 10 Nil)))) 20)
+    leftOver ()

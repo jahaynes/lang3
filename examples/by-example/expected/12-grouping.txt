@@ -1,0 +1,6 @@
+files of the size: 3
+    how many: 1
+files of the size: 6
+    how many: 3
+still open: 0
+linear bytes left: 0

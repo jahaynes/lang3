@@ -1,0 +1,34 @@
+import Files (File, openFile, size, close, stillOpen)
+import Show (show, leftOver)
+import Tree (Tree(..), remove)
+
+-- remove is in Tree.l3. Here it takes files out of a tree, so that they can be closed.
+
+closeAt : (Int, linear Tree Int File) ->IO linear Tree Int File
+closeAt k t = open remove k t of
+    (found, rest) -> open found of
+        Nothing ->
+            show "nothing at" k
+            rest
+        Just file ->
+            show "closing one of size" (size file)
+            close file
+            rest
+
+closeRest : linear Tree Int File ->IO ()
+closeRest t = open t of
+    Leaf -> ()
+    Branch _ file l r ->
+        close file
+        closeRest l
+        closeRest r
+
+main () =
+    let left = Branch 1 (openFile "data/a.txt") Leaf Leaf
+    let right = Branch 3 (openFile "data/c.txt") Leaf Leaf
+    let t = closeAt 2 (Branch 2 (openFile "data/b.txt") left right)
+    let rest = closeAt 7 t
+    show "still open" (stillOpen ())
+    closeRest rest
+    show "still open" (stillOpen ())
+    leftOver ()

@@ -5,7 +5,7 @@ export (Tree, insert, fromList, toList, size, depth)
 Tree a = Leaf | Node (Tree a) a (Tree a)
 
 instance Foldable Tree
-    fold f z t = case t of
+    fold f z t = view t of
         Leaf -> z
         Node l x r -> fold f (f (fold f z l) x) r
 

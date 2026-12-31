@@ -1,0 +1,4 @@
+size of data/a.txt: 6
+how many were open: 4
+still open: 0
+linear bytes left: 0

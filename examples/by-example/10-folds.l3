@@ -1,0 +1,22 @@
+import Collections.List (List(..), foldl)
+import Lists (foldOpen)
+import Show (show, showList, leftOver)
+import Tree (Tree(..), count, lookupOr)
+
+-- foldl only views a list, of either kind. foldOpen, in Lists.l3, uses one up, and so does
+-- map if the list is linear.
+
+tallyAll : Ord k => view List k -> linear Tree k Int
+tallyAll xs = foldl (\t x. count x t) Leaf xs
+
+reverse : Any a => linear List a -> linear List a
+reverse xs = foldOpen (\ys x. Cons x ys) Nil xs
+
+main () =
+    let t = tallyAll (Cons "a" (Cons "b" (Cons "a" Nil)))
+    show "a" (lookupOr 0 "a" t)
+    drop t
+    let ys = reverse (map (\x. x * 10) (Cons 1 (Cons 2 (Cons 3 Nil))))
+    showList "mapped and reversed" ys
+    drop ys
+    leftOver ()

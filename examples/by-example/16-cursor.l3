@@ -1,0 +1,48 @@
+import Collections.List (List(..))
+import Lists (onto)
+import Show (showList, leftOver)
+
+-- What's before the cursor, nearest first, and what's after it.
+linear Cursor a = Cursor (linear List a) (linear List a)
+
+right : Any a => Cursor a -> Cursor a
+right c = open c of
+    Cursor before after -> open after of
+        Nil -> Cursor before Nil
+        Cons x rest -> Cursor (Cons x before) rest
+
+left : Any a => Cursor a -> Cursor a
+left c = open c of
+    Cursor before after -> open before of
+        Nil -> Cursor Nil after
+        Cons x rest -> Cursor rest (Cons x after)
+
+put : Any a => (a, Cursor a) -> Cursor a
+put x c = open c of
+    Cursor before after -> Cursor (Cons x before) after
+
+backspace : (Any a, Drop a) => Cursor a -> Cursor a
+backspace c = open c of
+    Cursor before after -> open before of
+        Nil -> Cursor Nil after
+        Cons x rest ->
+            drop x
+            Cursor rest after
+
+-- onto is the one from reverse.
+finish : Any a => Cursor a -> linear List a
+finish c = open c of
+    Cursor before after -> onto before after
+
+-- Types 1 2 4, goes back one, types 3, and takes out the 4 after it.
+edited : () -> linear List Int
+edited () =
+    let typed = put 4 (put 2 (put 1 (Cursor Nil Nil)))
+    let middle = put 3 (left typed)
+    finish (backspace (right middle))
+
+main () =
+    let xs = edited ()
+    showList "edited" xs
+    drop xs
+    leftOver ()

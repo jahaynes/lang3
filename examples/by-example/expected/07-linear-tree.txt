@@ -1,0 +1,4 @@
+3: 3
+2: 1
+contains 9: 0
+linear bytes left: 0

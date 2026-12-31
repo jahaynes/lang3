@@ -1,0 +1,72 @@
+import Core.Int qualified as I (toDecimal)
+import Show (leftOver)
+
+Expr = Num Int | Var Bytes | Add Expr Expr | Mul Expr Expr
+
+simplify : linear Expr -> linear Expr
+simplify e = open e of
+    Num n -> Num n
+    Var x -> Var x
+    Add a b -> add (simplify a) (simplify b)
+    Mul a b -> mul (simplify a) (simplify b)
+
+add : (linear Expr, linear Expr) -> linear Expr
+add a b = open number a of
+    Just m -> open number b of
+        Just n ->
+            drop a
+            drop b
+            Num (m + n)
+        Nothing -> if m == 0 then second a b else Add a b
+    Nothing -> open number b of
+        Just n -> if n == 0 then second b a else Add a b
+        Nothing -> Add a b
+
+mul : (linear Expr, linear Expr) -> linear Expr
+mul a b = open number a of
+    Just m -> open number b of
+        Just n ->
+            drop a
+            drop b
+            Num (m * n)
+        Nothing -> times m a b
+    Nothing -> open number b of
+        Just n -> times n b a
+        Nothing -> Mul a b
+
+-- a is the number n, and b isn't a number.
+times : (Int, linear Expr, linear Expr) -> linear Expr
+times n a b =
+    if n == 0 then second b a
+    else if n == 1 then second a b
+    else Mul a b
+
+second : (linear Expr, linear Expr) -> linear Expr
+second a b =
+    drop a
+    b
+
+number : view Expr -> linear Maybe Int
+number e = view e of
+    Num n -> Just n
+    _ -> Nothing
+
+shown : view Expr -> Bytes
+shown e = view e of
+    Num n -> I.toDecimal n
+    Var x -> x
+    Add a b -> "(" <> shown a <> " + " <> shown b <> ")"
+    Mul a b -> "(" <> shown a <> " * " <> shown b <> ")"
+
+try : linear Expr ->IO ()
+try e =
+    let before = shown e
+    let simple = simplify e
+    putLine (before <> " = " <> shown simple)
+    drop simple
+
+main () =
+    try (Add (Mul (Var "x") (Num 1)) (Add (Num 2) (Num 3)))
+    try (Mul (Num 0) (Add (Var "x") (Var "y")))
+    try (Add (Num 0) (Mul (Var "x") (Var "y")))
+    leftOver ()

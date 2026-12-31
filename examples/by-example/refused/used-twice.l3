@@ -1,0 +1,8 @@
+import Files (File, close)
+
+twice : File ->IO ()
+twice file =
+    close file
+    close file
+
+main () = ()

@@ -1,0 +1,53 @@
+import Heap (Heap(..), Popped(..), push, pop)
+import Show (leftOver)
+import Tree (Tree(..), insert, lookupOr)
+
+Huffman = Symbol Bytes | Split Huffman Huffman
+
+-- How often everything in a tree is used.
+linear Weighed = Weighed Int (linear Huffman)
+
+instance Eq Weighed
+    (==) a b = view a of
+        Weighed m _ -> view b of
+            Weighed n _ -> m == n
+
+instance Ord Weighed
+    (<=) a b = view a of
+        Weighed m _ -> view b of
+            Weighed n _ -> m <= n
+
+-- Joins the two that are used least, until there's one.
+build : linear Heap Weighed -> linear Huffman
+build heap = open pop heap of
+    Done -> error "nothing to code"
+    Popped a rest -> open pop rest of
+        Done -> open a of
+            Weighed _ tree -> tree
+        Popped b more -> build (push (both a b) more)
+
+both : (Weighed, Weighed) -> Weighed
+both a b = open a of
+    Weighed m s -> open b of
+        Weighed n t -> Weighed (m + n) (Split s t)
+
+-- The way down to each symbol is its code.
+codes : (linear Huffman, Bytes, linear Tree Bytes Bytes) -> linear Tree Bytes Bytes
+codes tree code found = open tree of
+    Symbol s -> insert s code found
+    Split l r -> codes r (code <> "1") (codes l (code <> "0") found)
+
+heap : () -> linear Heap Weighed
+heap () = push (Weighed 5 (Symbol "a")) (push (Weighed 2 (Symbol "b")) (push (Weighed 1 (Symbol "c")) (push (Weighed 1 (Symbol "d")) Empty)))
+
+say : (Bytes, view Tree Bytes Bytes) ->IO ()
+say x found = putLine (x <> ": " <> lookupOr "?" x found)
+
+main () =
+    let found = codes (build (heap ())) "" Leaf
+    say "a" found
+    say "b" found
+    say "c" found
+    say "d" found
+    drop found
+    leftOver ()

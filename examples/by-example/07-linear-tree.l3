@@ -1,0 +1,18 @@
+import Collections.List (List(..))
+import Show (show, leftOver)
+import Tree (Tree(..), count, contains, lookupOr)
+
+-- The tree is in Tree.l3.
+
+tally : Ord k => (view List k, linear Tree k Int) -> linear Tree k Int
+tally xs t = view xs of
+    Nil -> t
+    Cons x xt -> tally xt (count x t)
+
+main () =
+    let t = tally (Cons 3 (Cons 1 (Cons 3 (Cons 2 (Cons 3 Nil))))) Leaf
+    show "3" (lookupOr 0 3 t)
+    show "2" (lookupOr 0 2 t)
+    show "contains 9" (if contains 9 t then 1 else 0)
+    drop t
+    leftOver ()

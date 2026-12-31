@@ -1,0 +1,59 @@
+export (Tree(..), insert, contains, lookupOr, count, remove)
+
+Tree k v = Leaf | Branch k v (Tree k v) (Tree k v)
+
+insert : Ord k => (k, v, linear Tree k v) -> linear Tree k v
+insert k v t = open t of
+    Leaf -> Branch k v Leaf Leaf
+    Branch j w l r -> case compare k j of
+        LT -> Branch j w (insert k v l) r
+        GT -> Branch j w l (insert k v r)
+        EQ -> Branch k v l r
+
+contains : (Any k, Ord k, Any v) => (view k, view Tree k v) -> Bool
+contains k t = view t of
+    Leaf -> False
+    Branch j _ l r -> case compare k j of
+        LT -> contains k l
+        GT -> contains k r
+        EQ -> True
+
+lookupOr : (Any k, Ord k) => (v, view k, view Tree k v) -> v
+lookupOr none k t = view t of
+    Leaf -> none
+    Branch j v l r -> case compare k j of
+        LT -> lookupOr none k l
+        GT -> lookupOr none k r
+        EQ -> v
+
+count : Ord k => (k, linear Tree k Int) -> linear Tree k Int
+count k t = open t of
+    Leaf -> Branch k 1 Leaf Leaf
+    Branch j n l r -> case compare k j of
+        LT -> Branch j n (count k l) r
+        GT -> Branch j n l (count k r)
+        EQ -> Branch j (n + 1) l r
+
+remove : (Ord k, Any v) => (view k, linear Tree k v) -> linear (linear Maybe v, linear Tree k v)
+remove k t = open t of
+    Leaf -> (Nothing, Leaf)
+    Branch j v l r -> case compare k j of
+        LT -> open remove k l of
+            (found, rest) -> (found, Branch j v rest r)
+        GT -> open remove k r of
+            (found, rest) -> (found, Branch j v l rest)
+        EQ -> (Just v, glue l r)
+
+-- Everything in l comes before everything in r.
+glue : Any v => (linear Tree k v, linear Tree k v) -> linear Tree k v
+glue l r = open r of
+    Leaf -> l
+    Branch k v m s -> open least k v m s of
+        (j, w, rest) -> Branch j w l rest
+
+-- Takes the first out of a branch, given what was in it.
+least : Any v => (k, v, linear Tree k v, linear Tree k v) -> linear (k, v, linear Tree k v)
+least k v l r = open l of
+    Leaf -> (k, v, r)
+    Branch j w m s -> open least j w m s of
+        (i, u, rest) -> (i, u, Branch k v rest r)

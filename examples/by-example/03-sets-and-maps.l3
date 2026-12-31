@@ -1,0 +1,35 @@
+import Collections.List (List(..), foldl)
+import Collections.Map (Map) qualified as Map (insertWith, lookup)
+import Collections.Set (Set) qualified as Set (contains, fromList, size)
+import Show (show)
+
+vowels : Set Bytes
+vowels = Set.fromList (Cons "a" (Cons "e" (Cons "i" (Cons "o" (Cons "u" Nil)))))
+
+isVowel : view Bytes -> Bool
+isVowel c = Set.contains c vowels
+
+countDistinct : Ord a => view List a -> Int
+countDistinct xs =
+    @tmp
+    Set.size (Set.fromList @tmp xs)
+
+tally : Ord a => view List a -> Map a Int
+tally xs = foldl (\m x. Map.insertWith (\old new. old + new) x 1 m) empty xs
+
+countOf : Ord a => (view a, view Map a Int) -> Int
+countOf x m = case Map.lookup x m of
+    Nothing -> 0
+    Just n -> n
+
+words : List Bytes
+words = Cons "the" (Cons "cat" (Cons "and" (Cons "the" (Cons "dog" Nil))))
+
+main () =
+    show "isVowel e" (if isVowel "e" then 1 else 0)
+    show "isVowel x" (if isVowel "x" then 1 else 0)
+    show "countDistinct" (countDistinct words)
+    let m = tally words
+    show "the" (countOf "the" m)
+    show "cat" (countOf "cat" m)
+    show "fish" (countOf "fish" m)

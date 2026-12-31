@@ -1,0 +1,46 @@
+import Collections.List (List(..))
+import Heap (Heap(..), Popped(..), push, pop)
+import Roads (Edge(..), At(..), roads)
+import Show (show, leftOver)
+import Tree (Tree(..), insert, contains, lookupOr)
+
+-- The graph, and what's in the queue, are in Roads.l3.
+
+dijkstra : (view Tree Int (List Edge), Int) -> linear Tree Int Int
+dijkstra graph start = search graph (push (At 0 start) Empty) Leaf
+
+search : (view Tree Int (List Edge), linear Heap At, linear Tree Int Int) -> linear Tree Int Int
+search graph queue found = open pop queue of
+    Done -> found
+    Popped at rest -> open at of
+        At d n ->
+            if contains n found
+                then search graph rest found
+                else search graph (leave n d graph rest) (insert n d found)
+
+-- Adds everywhere that can be reached from n, which is d from the start.
+leave : (Int, Int, view Tree Int (List Edge), linear Heap At) -> linear Heap At
+leave n d graph queue = view graph of
+    Leaf -> queue
+    Branch m edges l r -> case compare n m of
+        LT -> leave n d l queue
+        GT -> leave n d r queue
+        EQ -> pushAll d edges queue
+
+pushAll : (Int, view List Edge, linear Heap At) -> linear Heap At
+pushAll d edges queue = view edges of
+    Nil -> queue
+    Cons e rest -> case e of
+        Edge to far -> pushAll d rest (push (At (d + far) to) queue)
+
+-- 5: by way of 3, 4 and 2
+oneToFive : () -> Int
+oneToFive () =
+    let found = dijkstra roads 1
+    let far = lookupOr 0 5 found
+    drop found
+    far
+
+main () =
+    show "from 1 to 5" (oneToFive ())
+    leftOver ()

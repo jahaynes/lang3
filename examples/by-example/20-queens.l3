@@ -1,0 +1,31 @@
+import Collections.List (List(..))
+import Show (show)
+
+queens : Int -> Int
+queens n = place n n Nil
+
+place : (Int, Int, List Int) -> Int
+place n rows placed = if rows == 0 then 1 else columns n n rows placed
+
+columns : (Int, Int, Int, List Int) -> Int
+columns n col rows placed =
+    if col == 0 then 0 else column n col rows placed + columns n (col - 1) rows placed
+
+column : (Int, Int, Int, List Int) -> Int
+column n col rows placed =
+    @tmp
+    if safe col 1 placed then place n (rows - 1) (Cons @tmp col placed) else 0
+
+-- Whether no queen in the rows before is in this column, or on a diagonal.
+safe : (Int, Int, view List Int) -> Bool
+safe col away placed = view placed of
+    Nil -> True
+    Cons c rest ->
+        if c == col then False
+        else if c == col + away then False
+        else if c == col - away then False
+        else safe col (away + 1) rest
+
+main () =
+    show "queens 6" (queens 6)
+    show "queens 8" (queens 8)

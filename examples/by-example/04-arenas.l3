@@ -1,0 +1,35 @@
+import Algorithms.Sort.Merge (sort)
+import Collections.List (List(..))
+import Core.Allocator qualified as A (bytesHeld)
+import Show (show, showList)
+
+sum : view List Int -> Int
+sum xs = view xs of
+    Nil -> 0
+    Cons x xt -> x + sum xt
+
+squares : view List Int -> List Int
+squares xs = view xs of
+    Nil -> Nil
+    Cons x xt -> Cons (x * x) (squares xt)
+
+range : (Int, Int) -> List Int
+range a b = if a > b then Nil else Cons a (range (a + 1) b)
+
+sumSquares : Int -> Int
+sumSquares n =
+    @tmp
+    sum (squares @tmp (range @tmp 1 n))
+
+sorted : List Int -> List Int
+sorted xs =
+    @tmp
+    copy (sort @tmp xs)
+
+main () =
+    let before = A.bytesHeld ()
+    let total = sumSquares 100
+    let after = A.bytesHeld ()
+    show "sumSquares 100" total
+    show "bytes it left" (after - before)
+    showList "sorted" (sorted (Cons 3 (Cons 1 (Cons 2 Nil))))

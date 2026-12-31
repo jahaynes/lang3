@@ -1,0 +1,46 @@
+import Collections.List (List(..))
+
+export (reverse, onto, sort, split, merge, foldOpen, fromList)
+
+reverse : Any a => linear List a -> linear List a
+reverse xs = onto xs Nil
+
+onto : Any a => (linear List a, linear List a) -> linear List a
+onto xs ys = open xs of
+    Nil -> ys
+    Cons x xt -> onto xt (Cons x ys)
+
+sort : (Any a, Ord a) => linear List a -> linear List a
+sort xs = open xs of
+    Nil -> Nil
+    Cons x Nil -> Cons x Nil
+    Cons x (Cons y yt) -> open split yt of
+        (a, b) -> merge (sort (Cons x a)) (sort (Cons y b))
+
+split : Any a => linear List a -> linear (linear List a, linear List a)
+split xs = open xs of
+    Nil -> (Nil, Nil)
+    Cons x xt -> open split xt of
+        (a, b) -> (Cons x b, a)
+
+merge : (Any a, Ord a) => (linear List a, linear List a) -> linear List a
+merge xs ys = open xs of
+    Nil -> ys
+    Cons x xt -> open ys of
+        Nil -> Cons x xt
+        Cons y yt ->
+            if y < x
+                then Cons y (merge (Cons x xt) yt)
+                else Cons x (merge xt (Cons y yt))
+
+-- fold only views its list. This uses it up.
+foldOpen : (Any a, Any b) => ((b, a) ->e b, b, linear List a) ->e b
+foldOpen f z xs = open xs of
+    Nil -> z
+    Cons x xt -> foldOpen f (f z x) xt
+
+-- A linear copy of any list's cells. The elements are shared.
+fromList : view List a -> linear List a
+fromList xs = view xs of
+    Nil -> Nil
+    Cons x xt -> Cons x (fromList xt)

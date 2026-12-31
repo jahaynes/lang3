@@ -1,0 +1,5 @@
+closing one of size: 3
+nothing at: 7
+still open: 2
+still open: 0
+linear bytes left: 0

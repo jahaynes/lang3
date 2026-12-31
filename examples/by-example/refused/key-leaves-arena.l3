@@ -1,0 +1,11 @@
+import Core.Bytes qualified as B (copyRange)
+import Tree (Tree(..), count)
+
+-- The tree might keep word, which is about to be freed.
+seen : (view Bytes, linear Tree Bytes Int) -> linear Tree Bytes Int
+seen line t =
+    @tmp
+    let word = B.copyRange @tmp line 0 1
+    count word t
+
+main () = ()

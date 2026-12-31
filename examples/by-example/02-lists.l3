@@ -1,0 +1,46 @@
+import Collections.List (List(..))
+import Show (show, showList, leftOver)
+
+length : Any a => view List a -> Int
+length xs = view xs of
+    Nil -> 0
+    Cons _ xt -> 1 + length xt
+
+sum : view List Int -> Int
+sum xs = view xs of
+    Nil -> 0
+    Cons x xt -> x + sum xt
+
+member : Eq a => (view a, view List a) -> Bool
+member x xs = view xs of
+    Nil -> False
+    Cons y yt -> x == y || member x yt
+
+squares : view List Int -> List Int
+squares xs = view xs of
+    Nil -> Nil
+    Cons x xt -> Cons (x * x) (squares xt)
+
+range : (Int, Int) -> List Int
+range a b = if a > b then Nil else Cons a (range (a + 1) b)
+
+tail : List a -> List a
+tail xs = case xs of
+    Nil -> Nil
+    Cons _ xt -> xt
+
+sumUp : linear List Int -> Int
+sumUp xs = open xs of
+    Nil -> 0
+    Cons x xt -> x + sumUp xt
+
+main () =
+    let xs = range 1 5
+    show "length" (length xs)
+    show "sum" (sum xs)
+    show "member 3" (if member 3 xs then 1 else 0)
+    show "member 9" (if member 9 xs then 1 else 0)
+    showList "squares" (squares xs)
+    showList "tail" (tail xs)
+    show "sumUp" (sumUp (Cons 1 (Cons 2 (Cons 3 Nil))))
+    leftOver ()

@@ -1,0 +1,97 @@
+import Collections.List (List(..))
+import Core.Allocator qualified as A (bytesHeld)
+import Core.Bytes qualified as B (byteAt, copyRange, length)
+import Core.Int qualified as I (toDecimal)
+import Show (show, leftOver)
+import Tree (Tree(..), contains, lookupOr) qualified as T (count)
+
+-- Three ways to count keys that are made in an arena that's freed at each step. Each is run
+-- for 10,000 steps, with 10 different keys, and says what it left in the outer arena.
+
+firstWord : view Bytes -> Bytes
+firstWord line = B.copyRange line 0 (wordEnd line 0)
+
+wordEnd : (view Bytes, Int) -> Int
+wordEnd s k = if k == B.length s then k else if B.byteAt s k == 32w then k else wordEnd s (k + 1)
+
+lineOf : Int -> Bytes
+lineOf n = I.toDecimal (n - n / 10 * 10) <> " is the key"
+
+-- Copies the word every time. T.count keeps the old key, so the copy is left behind.
+leaky : (view Bytes, linear Tree Bytes Int) -> linear Tree Bytes Int
+leaky line t =
+    @tmp
+    let word = firstWord @tmp line
+    T.count (copy word) t
+
+-- Only copies a new one.
+seen : (view Bytes, linear Tree Bytes Int) -> linear Tree Bytes Int
+seen line t =
+    @tmp
+    let word = firstWord @tmp line
+    if contains word t
+        then bump word t
+        else T.count (copy word) t
+
+bump : (Any k, Ord k) => (view k, linear Tree k Int) -> linear Tree k Int
+bump k t = open t of
+    Leaf -> Leaf
+    Branch j n l r -> case compare k j of
+        LT -> Branch j n (bump k l) r
+        GT -> Branch j n l (bump k r)
+        EQ -> Branch j (n + 1) l r
+
+-- With linear keys: the one that isn't kept has to be dropped.
+
+count : (Any k, Drop k, Ord k) => (k, linear Tree k Int) -> linear Tree k Int
+count k t = open t of
+    Leaf -> Branch k 1 Leaf Leaf
+    Branch j n l r -> case compare k j of
+        LT -> Branch j n (count k l) r
+        GT -> Branch j n l (count k r)
+        EQ ->
+            drop k
+            Branch j (n + 1) l r
+
+digit : Int -> linear List Int
+digit n = Cons (n - n / 10 * 10) Nil
+
+leakyLoop : (Int, linear Tree Bytes Int) -> linear Tree Bytes Int
+leakyLoop n t = if n == 0 then t else leakyLoop (n - 1) (leakyStep n t)
+
+leakyStep : (Int, linear Tree Bytes Int) -> linear Tree Bytes Int
+leakyStep n t =
+    @line
+    leaky (lineOf @line n) t
+
+seenLoop : (Int, linear Tree Bytes Int) -> linear Tree Bytes Int
+seenLoop n t = if n == 0 then t else seenLoop (n - 1) (seenStep n t)
+
+seenStep : (Int, linear Tree Bytes Int) -> linear Tree Bytes Int
+seenStep n t =
+    @line
+    seen (lineOf @line n) t
+
+linearLoop : (Int, linear Tree (linear List Int) Int) -> linear Tree (linear List Int) Int
+linearLoop n t = if n == 0 then t else linearLoop (n - 1) (count (digit n) t)
+
+main () =
+    let a = A.bytesHeld ()
+    let leakyTree = leakyLoop 10000 Leaf
+    let b = A.bytesHeld ()
+    let seenTree = seenLoop 10000 Leaf
+    let c = A.bytesHeld ()
+    let linearTree = linearLoop 10000 Leaf
+    let d = A.bytesHeld ()
+    show "copying every key, 3 was counted" (lookupOr 0 "3" leakyTree)
+    show "    bytes left in the arena" (b - a)
+    show "copying new keys, 3 was counted" (lookupOr 0 "3" seenTree)
+    show "    bytes left in the arena" (c - b)
+    let three = digit 3
+    show "linear keys, 3 was counted" (lookupOr 0 three linearTree)
+    show "    bytes left in the arena" (d - c)
+    drop three
+    drop leakyTree
+    drop seenTree
+    drop linearTree
+    leftOver ()

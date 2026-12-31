@@ -1,0 +1,22 @@
+import Show (show)
+
+factorial : Int -> Int
+factorial n = if n < 2 then 1 else n * factorial (n - 1)
+
+-- 1 + 2 + ... + n, with an accumulator
+sumTo : Int -> Int
+sumTo n = go 0 n
+
+go : (Int, Int) -> Int
+go acc n = if n == 0 then acc else go (acc + n) (n - 1)
+
+mod : (Int, Int) -> Int
+mod a b = a - a / b * b
+
+gcd : (Int, Int) -> Int
+gcd a b = if b == 0 then a else gcd b (mod a b)
+
+main () =
+    show "factorial 10" (factorial 10)
+    show "sumTo 1000000" (sumTo 1000000)
+    show "gcd 48 36" (gcd 48 36)

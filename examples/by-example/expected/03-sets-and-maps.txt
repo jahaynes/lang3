@@ -1,0 +1,6 @@
+isVowel e: 1
+isVowel x: 0
+countDistinct: 4
+the: 2
+cat: 1
+fish: 0

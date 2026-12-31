@@ -1,0 +1,23 @@
+export (Heap(..), Popped(..), join, push, pop)
+
+Heap a = Empty | Node a (Heap a) (Heap a)
+
+linear Popped a = Done | Popped a (linear Heap a)
+
+join : (Any a, Ord a) => (linear Heap a, linear Heap a) -> linear Heap a
+join g h = open g of
+    Empty -> h
+    Node x l r -> open h of
+        Empty -> Node x l r
+        Node y m s ->
+            if y < x
+                then Node y (join s (Node x l r)) m
+                else Node x (join r (Node y m s)) l
+
+push : (Any a, Ord a) => (a, linear Heap a) -> linear Heap a
+push x h = join (Node x Empty Empty) h
+
+pop : (Any a, Ord a) => linear Heap a -> Popped a
+pop h = open h of
+    Empty -> Done
+    Node x l r -> Popped x (join l r)

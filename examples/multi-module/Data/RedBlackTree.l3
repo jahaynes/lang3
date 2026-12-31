@@ -7,7 +7,7 @@ Color = Red | Black
 RedBlackTree a = E | T Color (RedBlackTree a) a (RedBlackTree a)
 
 instance Foldable RedBlackTree
-    fold f z t = case t of
+    fold f z t = view t of
         E -> z
         T _ l x r -> fold f (f (fold f z l) x) r
 
