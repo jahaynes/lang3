@@ -687,7 +687,7 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "a class of what runs its functions later, a parser and a stream" $
             prints (C8.unlines
                 [ "import Collections.List (List(..))"
-                , "import Core.Slice (Slice, Front(..)) qualified as S (fromBytes, uncons)"
+                , "import Core.Slice (Slice) qualified as S (fromBytes, at, drop)"
                 , "Result a = Failed | Parsed a Slice"
                 , "Parser e a = Parser (Slice ->e Result a)"
                 , "class Later f"
@@ -698,9 +698,9 @@ main = defaultMain $ testGroup "interpreters"
                 , "            Failed -> Failed"
                 , "            Parsed x rest -> Parsed (f x) rest)"
                 , "any : Parser e Word"
-                , "any = Parser (\\s. case S.uncons s of"
-                , "    End -> Failed"
-                , "    Front b rest -> Parsed b rest)"
+                , "any = Parser (\\s. case S.at s 0 of"
+                , "    Nothing -> Failed"
+                , "    Just b -> Parsed b (S.drop 1 s))"
                 , "run : (Parser e Int, Bytes) ->e Int"
                 , "run p s = case p of"
                 , "    Parser g -> case g (S.fromBytes s) of"
@@ -848,15 +848,30 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "a Slice is walked a byte at a time" $ do
             runsTo (C8.unlines
-                [ "import Core.Slice (Slice, Front(..)) qualified as S (fromBytes, uncons, byteAt, length)"
-                , "total : (Slice, Word) -> Word"
-                , "total s n = case S.uncons s of"
-                , "    End -> n"
-                , "    Front b rest -> total rest (n + b)"
-                , "main = let s = S.fromBytes \"abc\" in toInt (total s 0w) + 1000 * toInt (S.byteAt s 2) + 1000000 * S.length s"
+                [ "import Core.Slice qualified as S (fromBytes, foldl, byteAt, length)"
+                , "main = let s = S.fromBytes \"abc\" in toInt (S.foldl (\\n b. n + b) 0w s) + 1000 * toInt (S.byteAt s 2) + 1000000 * S.length s"
                 ]) "3099294"
             failsWith "byteAt: index out of range" "import Core.Slice qualified as S (fromBytes, byteAt, take)\nmain = toInt (S.byteAt (S.take 2 (S.fromBytes \"abc\")) 2)"
             failsWith "byteAt: index out of range" "import Core.Slice qualified as S (fromBytes, byteAt, take)\nmain = toInt (S.byteAt (S.take 2 (S.fromBytes \"abc\")) (0 - 1))"
+
+        , testCase "a Slice is cut where a test first fails, and no further than its end" $
+            prints (C8.unlines
+                [ "import Core.Slice (Slice) qualified as S (fromBytes, toBytes, take, drop, countWhile, takeWhile, dropWhile, foldl)"
+                , "mid : Slice"
+                , "mid = S.drop 1 (S.take 6 (S.fromBytes \"aaabaca\"))"
+                , "isA b = b == 97w"
+                , "put s = putLine (S.toBytes s <> \".\")"
+                , "main () ="
+                , "    put (S.takeWhile isA mid)"
+                , "    put (S.dropWhile isA mid)"
+                , "    put (S.takeWhile (\\_. True) mid)"
+                , "    put (S.dropWhile (\\_. True) mid)"
+                , "    put (S.takeWhile (\\_. False) mid)"
+                , "    put (S.dropWhile (\\_. False) mid)"
+                , "    put (S.dropWhile isA (S.drop 5 mid))"
+                , "    S.countWhile isA mid * 10 + S.foldl (\\n b. if isA b then n + 1 else n) 0 mid"
+                ])
+                ["aa.", "bac.", "aabac.", ".", ".", "aabac.", "."] "23"
 
         , testCase "Slices compare as their Bytes would" $
             runsTo (C8.unlines
@@ -1137,17 +1152,17 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "a function that uses take can have a type signature" $ do
             given ["a", "", "b", "c"] (C8.unlines
-                [ "import Collections.Stream (Stream, Counted) qualified as S"
-                , "firstTwo : Stream (S.Got b) (Counted r) e Bytes -> Stream b r e Bytes"
+                [ "import Collections.Stream (Stream) qualified as S"
+                , "firstTwo : Stream b r e Bytes -> Stream b r e Bytes"
                 , "firstTwo s = s |> S.filter (\\x. x /= \"\") |> S.take 2"
-                , "twice : Stream (S.Got (S.Got b)) (Counted (Counted r)) e a -> Stream b r e a"
+                , "twice : Stream b r e a -> Stream b r e a"
                 , "twice s = s |> S.take 5 |> S.take 1"
                 , "main () ="
                 , "    firstTwo S.lines |> S.fold (\\_ s. putLine s) ()"
                 , "    twice (S.iterate (\\x. x + 1) 7) |> S.fold (+) 0"
                 ]) ["a", "b"] "7"
-            loaded <- loadSource [] "import Collections.Stream qualified as S\nmain = case S.Counted 1 2 of\n    _ -> 0"
-            either id (const "loaded") loaded @?= "In <main>: 2:13: Collections.Stream does not export constructor Counted"
+            loaded <- loadSource [] "import Collections.Stream qualified as S\nmain = case S.More 1 of\n    _ -> 0"
+            either id (const "loaded") loaded @?= "In <main>: 2:13: Collections.Stream does not export constructor More"
 
         , testCase "bracket closes what it opens, after it's used" $ do
             given [] (C8.unlines

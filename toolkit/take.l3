@@ -1,0 +1,43 @@
+import Args (args)
+import Collections.List (List(..))
+import Collections.Stream qualified as S
+import Core.Int qualified as I (fromDecimal)
+import Core.Slice (Slice) qualified as B (fromBytes, toBytes, length, take, drop, countWhile, dropWhile)
+
+arg : () ->IO Int
+arg () =
+    case args () of
+        Cons x Nil ->
+            case I.fromDecimal x of
+                Just n  -> n
+                Nothing -> error "Not a number"
+        _ -> error "Expected one integer argument"
+
+main : () ->IO ()
+main () =
+    let n = arg ()
+    S.lines |> map (lineTake n)
+            |> S.iter putLine
+
+lineTake : (Int, Bytes) -> Bytes
+lineTake n line =
+    let start = B.dropWhile isSpace (B.fromBytes line)
+    B.toBytes (B.take (wordsEnd n start 0) start)
+
+-- Where the first n words after index k end, with the spaces after each.
+wordsEnd : (Int, Slice, Int) -> Int
+wordsEnd n s k =
+    if n <= 0 || k == B.length s
+        then k
+        else wordsEnd (n - 1) s (wordEnd s k)
+
+-- Only an Int leaves the arena, so a long line's words don't add up.
+wordEnd : (Slice, Int) -> Int
+wordEnd s k =
+    @word
+    let rest = B.dropWhile @word (\b. not (isSpace b)) (B.drop @word k s)
+    B.length s - B.length rest + B.countWhile isSpace rest
+
+isSpace : Word -> Bool
+isSpace b = b == 32w
+         || (b >= 9w && b <= 13w)

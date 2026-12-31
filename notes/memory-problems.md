@@ -14,7 +14,6 @@ is freed on its own. What's replaced stays until its arena is freed:
 | Each insert into a `Map` that has 100 things in it | about 330 |
 | Each line from `S.lines`, when it's folded | a copy of what the last stage gives, which is nothing for an Int or `()` |
 | Each element of any other stream | what its stages make |
-| Each element that `S.take` counts | 24 to 40 |
 | Each `Map.contains`, or `Set.contains` | 16 |
 
 So a loop that keeps one map, or keeps something of each line, needs more memory the longer it

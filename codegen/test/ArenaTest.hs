@@ -196,6 +196,9 @@ tests = testGroup "Arenas"
         , testCase "can be stopped, by take and by its step" $
             prints "main () =\n    let s = S.lines |> map (\\s. s <> \"!\") |> S.take 2 |> S.fold (<>) \"\"\n    putLine s\n    S.lines |> S.take 1 |> S.iter putLine\n    S.lines |> S.iter putLine" "a\nb\nc\nd\n" "a!b!\nc\nd\n"
 
+        , testCase "keeps nothing to count them for take, however many takes there are" $
+            measures "main () =\n    let a = A.bytesHeld ()\n    let n = S.iterate (\\x. x + 1) 1 |> S.take 90000 |> S.filter (\\x. x > 5) |> S.take 80000 |> S.fold (+) 0\n    let used = A.bytesHeld () - a\n    putLine (I.toDecimal n)\n    putLine (if used < 1000 then \"yes\" else \"no\")\n    putLine (I.toDecimal (A.linearHeld ()))" "" "3200440000\nyes\n0\n"
+
         , testCase "can be joined to another, and have streams made of it" $
             prints "import Collections.Stream ((>>=))\nmain () = (S.lines <> S.begin (Cons \"z\" Nil)) >>= (\\s. S.begin (Cons s (Cons (s <> \"!\") Nil))) |> S.fold (<>) \"\" |> putLine" "a\nb\n" "aa!bb!zz!\n"
         ]

@@ -1,0 +1,16 @@
+import Collections.List (List(..))
+
+export (args)
+
+-- The command line's arguments, without the program's name. args.c has the foreign functions.
+
+foreign count : () ->IO Int
+
+-- The argument at an index from 0, which must be less than the count.
+foreign argument : Int ->IO Bytes
+
+args : () ->IO List Bytes
+args () = from 0 (count ())
+
+from : (Int, Int) ->IO List Bytes
+from k n = if k >= n then Nil else Cons (argument k) (from (k + 1) n)
