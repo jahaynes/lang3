@@ -52,7 +52,7 @@ tests = testGroup "Monomorphise, a module at a time"
             genericsOf [ ("B", "inner x = x\nunused x = x")
                        , ("A", "import B\nexport (wrap, one)\nwrap x = helper x\nhelper x = inner x\nother x = x\none = 1") ]
                        "A"
-                       ["A.helper", "A.wrap", "B.inner", "Core.Pair.atMost", "Core.Pair.equal", "Eq$(,)$Core.Eq.==", "Eq$linear (,)$Core.Eq.==", "Foldable$Maybe$Core.Foldable.fold", "Foldable$linear Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Functor$linear Maybe$Core.Functor.map", "Ord$(,)$Core.Ord.<=", "Ord$linear (,)$Core.Ord.<=", "Traverse$Maybe$Core.Traverse.traverse", "Traverse$linear Maybe$Core.Traverse.traverse"]
+                       ["A.helper", "A.wrap", "B.inner", "Core.Pair.atMost", "Core.Pair.equal", "Eq$(,)$Core.Eq.==", "Eq$Down$Core.Eq.==", "Eq$linear (,)$Core.Eq.==", "Foldable$Maybe$Core.Foldable.fold", "Foldable$linear Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Functor$linear Maybe$Core.Functor.map", "Ord$(,)$Core.Ord.<=", "Ord$Down$Core.Ord.<=", "Ord$linear (,)$Core.Ord.<=", "Traverse$Maybe$Core.Traverse.traverse", "Traverse$linear Maybe$Core.Traverse.traverse"]
 
         , testCase "a changed generic body changes the hash" $ do
             a <- hashOf "f x = case x of\n  y -> x"

@@ -1126,7 +1126,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "Down is the opposite order, on its own and in a pair" $
             given [] (C8.unlines
-                [ "import Core.Down (Down(..))", "one b = if b then 1 else 0"
+                [ "import Core.Ord (Down(..))", "one b = if b then 1 else 0"
                 , "main = one (Down 2 <= Down 1) + 10 * one (Down 1 <= Down 2) + 100 * one (Down 1 == Down 1) + 1000 * one ((Down 3, \"b\") < (Down 2, \"a\")) + 10000 * one ((Down 2, \"b\") < (Down 2, \"a\"))"
                 ]) [] "1101"
 

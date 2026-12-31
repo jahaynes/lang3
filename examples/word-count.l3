@@ -2,8 +2,8 @@ import Algorithms.Sort.Merge qualified as M (sort)
 import Collections.List (List(..)) qualified as L
 import Collections.Map (Map) qualified as M
 import Core.Bytes qualified as B
-import Core.Down (Down(..))
 import Core.Int qualified as I
+import Core.Ord (Down(..))
 
 -- How often each word is in the input, most often first. Counting a word makes new
 -- nodes for the map, and the old ones stay, so it needs memory for each word.

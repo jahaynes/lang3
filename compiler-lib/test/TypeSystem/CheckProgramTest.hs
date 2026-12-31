@@ -308,19 +308,19 @@ written = M.filterWithKey (\f _ -> not ("Copy$" `BS.isPrefixOf` f))
 -- | Every module sees the prelude's instances. The compiler writes those of Copy, for every
 -- type, so they're left out here: see LinearTest and RulesTest.
 coreInstances :: [(ByteString, ByteString)]
-coreInstances = [ ("Eq", "(,)"), ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word"), ("Eq", "linear (,)")
+coreInstances = [ ("Eq", "(,)"), ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Down"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word"), ("Eq", "linear (,)")
                 , ("Foldable", "Maybe"), ("Foldable", "linear Maybe"), ("Functor", "Maybe"), ("Functor", "linear Maybe")
                 , ("Monoid", "Bytes")
-                , ("Ord", "(,)"), ("Ord", "Bytes"), ("Ord", "Int"), ("Ord", "Word"), ("Ord", "linear (,)")
+                , ("Ord", "(,)"), ("Ord", "Bytes"), ("Ord", "Down"), ("Ord", "Int"), ("Ord", "Word"), ("Ord", "linear (,)")
                 , ("Semigroup", "Bytes")
                 , ("Traverse", "Maybe"), ("Traverse", "linear Maybe") ]
 
 -- | The methods of the generic ones.
 coreGenerics :: [ByteString]
 coreGenerics = [ "Core.Pair.atMost", "Core.Pair.equal", "Eq$(,)$Core.Eq.=="
-               , "Eq$linear (,)$Core.Eq.==", "Foldable$Maybe$Core.Foldable.fold", "Foldable$linear Maybe$Core.Foldable.fold"
+               , "Eq$Down$Core.Eq.==", "Eq$linear (,)$Core.Eq.==", "Foldable$Maybe$Core.Foldable.fold", "Foldable$linear Maybe$Core.Foldable.fold"
                , "Functor$Maybe$Core.Functor.map", "Functor$linear Maybe$Core.Functor.map", "Ord$(,)$Core.Ord.<="
-               , "Ord$linear (,)$Core.Ord.<=", "Traverse$Maybe$Core.Traverse.traverse"
+               , "Ord$Down$Core.Ord.<=", "Ord$linear (,)$Core.Ord.<=", "Traverse$Maybe$Core.Traverse.traverse"
                , "Traverse$linear Maybe$Core.Traverse.traverse" ]
 
 coreArities :: [(ByteString, Int)]
