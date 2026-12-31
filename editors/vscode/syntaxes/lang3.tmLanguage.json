@@ -256,6 +256,11 @@
         "parameter": {
             "patterns": [
                 {
+                    "comment": "(view x)",
+                    "name": "storage.modifier.memory.lang3",
+                    "match": "(?<![A-Za-z0-9])view(?![A-Za-z0-9])"
+                },
+                {
                     "name": "constant.language.unit.lang3",
                     "match": "\\(\\s*\\)"
                 },
@@ -282,7 +287,12 @@
                 },
                 {
                     "name": "keyword.control.lang3",
-                    "match": "(?:let|in|if|then|else|case|of)(?![A-Za-z0-9])"
+                    "match": "(?:let|in|if|then|else|case|view|of)(?![A-Za-z0-9])"
+                },
+                {
+                    "comment": "open x of, with its of on the same line. It's an ordinary name anywhere else.",
+                    "name": "keyword.control.lang3",
+                    "match": "(?<![A-Za-z0-9.])open(?=\\s*[^\\sA-Za-z0-9]|\\s+(?!of(?![A-Za-z0-9])))(?=(?:(?!--)[^\"A-Za-z0-9]|(?!of(?![A-Za-z0-9]))[A-Za-z0-9]+|\"(?:[^\"\\\\]|\\\\.)*\")*+of(?![A-Za-z0-9]))"
                 },
                 {
                     "name": "keyword.other.lang3",
