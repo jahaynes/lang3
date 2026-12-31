@@ -1,7 +1,7 @@
 import Core.Int qualified as I (toDecimal)
 import Show (leftOver)
 
-Expr = Num Int | Var Bytes | Add Expr Expr | Mul Expr Expr
+data Expr = Num Int | Var Bytes | Add Expr Expr | Mul Expr Expr
 
 simplify : linear Expr -> linear Expr
 simplify e = open e of

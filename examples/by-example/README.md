@@ -5,8 +5,8 @@ The programs from the doc ["lang3 by example"](https://claude.ai/artifact/KKjXbZ
     LANG3_STDLIB=/path/to/lang3-stdlib ./run.sh
 
 That builds them somewhere temporary, and compares what each prints with `expected/`. What's in `refused/` has to fail to compile, with the error there.
-`Lists`, `Tree`, `Heap`, `Roads`, `Files` and `Arrays` are what several examples share, and `Show` prints. Files and
-arrays are real ones, in C.
+`Lists`, `Tree`, `Heap`, `Roads` and `Files` are what several examples share, and `Show` prints. Files are real ones, in
+C, and arrays are the library's.
 
     ./build.sh                  # builds them all into build/
     ./build.sh 17-huffman       # or just some
@@ -19,16 +19,14 @@ Written on 2026-12-30, and brought up to date on 2026-12-31 for the new collecti
 
 ## What differs from the doc
 
-All of the doc's code compiles just as it's written, but for the arrays. So its "The compiler doesn't have either yet" is
-out of date. These are the changes:
+These are the changes:
 
 | Where | Change | Why |
 |---|---|---|
 | `Tree.l3` | `contains` and `lookupOr` say `Any k` | without it they refuse the linear keys that the doc's long loop goes on to use |
 | `10`, `11`, `12` | the library's `foldl`, `map` and `traverse`, in place of `foldl` and `mapOpen` | the library's work on linear lists now |
-| `11` | the empty heap and stack are functions with a type | a bare `Empty` is taken as an ordinary heap: see 1 below |
-| `14` | `freeArray` in place of `drop` | `drop` is refused for what's declared linear |
-| `14` | `Element a =>` on the array functions | C can only be given Int, Word, Bool, Bytes and () |
+| `11` | `Nearest` and `Stack` are a `linear newtype` each, around the heap and the list | a bare `Empty` is taken as an ordinary heap: see 1 below. They cost nothing |
+| `14` | the library's `A.make`, `A.get`, `A.set` and `A.free` | `Collections.Array` has them now |
 | `20` | `further` is gone | `Cons @tmp x xs` works, though the doc says that it doesn't |
 
 ## What to change
@@ -37,23 +35,23 @@ The design:
 
 1. **`Empty` and `Nil` are ordinary unless something says otherwise**, even if only the linear kind has the instance
    that's needed. The error is "no such instance", for the ordinary one, and doesn't mention that there's a linear one.
-   There's no way to give an expression a type, so it takes a function with a signature.
-2. **An array needs its own way to be freed.** The doc uses `drop`, which what's declared linear can't have. If arrays are
-   built in, they should have `Drop` when their elements do, as a `linear List` has.
+   There's no way to give an expression a type, so it takes a function with a signature, or a `linear newtype` around it.
+2. **An array needs its own way to be freed**, `A.free`, as what's declared linear can't have `drop`. It should have `Drop`,
+   as a `linear List` of what's in it has.
 3. **The quiet leak is real.** In `13`, copying a key at each step leaves 160,000 bytes after 10,000 steps, with 10
    different keys. Copying only new ones leaves 160, and linear keys leave none. Nothing warns about the first.
 
 The compiler:
 
 4. **`case` on something linear says "Unification fail: ordinary <-> linear"**, which should say to use `view` or `open`.
-5. **A foreign function can't take or give a linear type, or one of any type.** So `Files.l3` and `Arrays.l3` keep an
-   address in an `Int`, and arrays take 8 bytes for each Bool.
+5. **A foreign function can't take or give a linear type, or one of any type.** So `Files.l3` and the library's
+   arrays keep an address in an `Int`, with a newtype around it.
 
 The standard library:
 
 6. **There's no linear tree.** A `linear Map` can be named, but `Map.insert` doesn't take one, so the doc's `TreeSet`
    can be declared and never filled. `Tree.l3` is what's missing, but isn't balanced.
-7. **It has no** `mod`, `range`, `member`, linear `reverse`, `foldOpen`, files or arrays.
+7. **It has no** `mod`, `range`, `member`, linear `reverse`, `foldOpen` or files.
 
 ## What's slow
 

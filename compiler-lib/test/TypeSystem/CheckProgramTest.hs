@@ -28,19 +28,19 @@ tests = testGroup "CheckProgram"
     [ testGroup "agrees with checking the whole program at once"
 
         [ testCase "an unsigned generic function used from another module" $
-            agrees [("A", "twice : (a -> a, a) -> a\ntwice f x = f (f x)\npair x y = Pair x y\nPair a b = Pair a b")]
+            agrees [("A", "twice : (a -> a, a) -> a\ntwice f x = f (f x)\npair x y = Pair x y\ndata Pair a b = Pair a b")]
                    "import A\nmain = case pair (twice (\\n. n + 1) 1) True of\n  Pair n b -> n"
 
         , testCase "signed functions, data types and a chain of imports" $
-            agrees [ ("Data.List", "List a = Nil | Cons a (List a)\nmap : (a -> b, List a) -> List b\nmap f xs = case xs of\n  Nil -> Nil\n  Cons y ys -> Cons (f y) (map f ys)")
-                   , ("Data.Option", "import Data.List\nOption a = None | Some a\ncatOptions : List (Option a) -> List a\ncatOptions xs = case xs of\n  Nil -> Nil\n  Cons m ms -> case m of\n    None -> catOptions ms\n    Some x -> Cons x (catOptions ms)") ]
+            agrees [ ("Data.List", "data List a = Nil | Cons a (List a)\nmap : (a -> b, List a) -> List b\nmap f xs = case xs of\n  Nil -> Nil\n  Cons y ys -> Cons (f y) (map f ys)")
+                   , ("Data.Option", "import Data.List\ndata Option a = None | Some a\ncatOptions : List (Option a) -> List a\ncatOptions xs = case xs of\n  Nil -> Nil\n  Cons m ms -> case m of\n    None -> catOptions ms\n    Some x -> Cons x (catOptions ms)") ]
                    "import Data.List\nimport Data.Option\nxs = catOptions (map Some (Cons 1 Nil))"
         ]
 
     , testGroup "interfaces"
 
         [ testCase "hold only what the module exports" $
-            ifaceOf [("A", "export (f, Box, T(..))\nf x = g x\ng x = x\nBox = MkBox Int\nT a = C a | D")] "A" >>= \iface -> do
+            ifaceOf [("A", "export (f, Box, T(..))\nf x = g x\ng x = x\ndata Box = MkBox Int\ndata T a = C a | D")] "A" >>= \iface -> do
                 M.keys (ifaceFunctions iface)    @?= ["A.f"]
                 ifaceTypes iface                 @?= M.fromList [("A.Box", Star), ("A.T", KArr Star Star)]
                 M.keys (ifaceConstructors iface) @?= ["A.C", "A.D"]
@@ -52,7 +52,7 @@ tests = testGroup "CheckProgram"
                     , ("A.flip", "forall a0 b0 c0. ((a0, b0) -> c0, b0, a0) -> c0") ]
 
         , testCase "constructors have their type schemes, which are also of whether they're linear" $
-            ifaceOf [("A", "T a = C a Int | D")] "A" >>= \iface ->
+            ifaceOf [("A", "data T a = C a Int | D")] "A" >>= \iface ->
                 fmap render (ifaceConstructors iface) @?= M.fromList
                     [ ("A.C", "forall a0 b0. (a0, Int) -> A.T a0"), ("A.D", "forall a0 b0. A.T a0") ]
 
@@ -61,7 +61,7 @@ tests = testGroup "CheckProgram"
                 written (ifaceArities iface) @?= M.fromList ([("A.f", 2), ("A.g", 0), ("A.h", 0)] <> coreArities)
 
         , testCase "hold what the module re-exports" $
-            ifaceOf [("A", "id x = x\nf n = n + 1\nT a = C a"), ("B", "import A\nexport (id, T(..))")] "B" >>= \iface -> do
+            ifaceOf [("A", "id x = x\nf n = n + 1\ndata T a = C a"), ("B", "import A\nexport (id, T(..))")] "B" >>= \iface -> do
                 fmap render (ifaceFunctions iface)    @?= M.fromList [("A.id", "forall a0. a0 -> a0")]
                 fmap render (ifaceConstructors iface) @?= M.fromList [("A.C", "forall a0 b0. a0 -> A.T a0")]
                 ifaceTypes iface                      @?= M.fromList [("A.T", KArr Star Star)]
@@ -69,7 +69,7 @@ tests = testGroup "CheckProgram"
                 M.keys (written (ifaceGenerics iface))          @?= "A.id" : coreGenerics
 
         , testCase "a re-exported type is the same type" $
-            agrees [("A", "T = C Int"), ("B", "import A\nexport (T(..))"), ("D", "import A\nget t = case t of\n  C n -> n")]
+            agrees [("A", "data T = C Int"), ("B", "import A\nexport (T(..))"), ("D", "import A\nget t = case t of\n  C n -> n")]
                    "import B\nimport D\nmain = get (C 1)"
         ]
 
@@ -127,7 +127,7 @@ tests = testGroup "CheckProgram"
             differentHash "export (f)\nf = 1\ng = 1" "export (f, g)\nf = 1\ng = 1"
 
         , testCase "changes when a type becomes abstract" $
-            differentHash "export (T(..))\nT = C" "export (T)\nT = C"
+            differentHash "export (T(..))\ndata T = C" "export (T)\ndata T = C"
         ]
 
     , testGroup "classes"
@@ -158,24 +158,24 @@ tests = testGroup "CheckProgram"
                 M.keys (written (ifaceGenerics iface)) @?= "A.Size$A.List$A.size" : coreGenerics
 
         , testCase "the hash changes with an instance" $
-            differentHash "class C a\n    c : a -> Int\nT = T" "class C a\n    c : a -> Int\nT = T\ninstance C T\n    c t = 1"
+            differentHash "class C a\n    c : a -> Int\ndata T = T" "class C a\n    c : a -> Int\ndata T = T\ninstance C T\n    c t = 1"
 
         , testCase "agrees with checking the whole program at once" $
             agrees [("A", sizeModule)] "import A\ntotal xs = size (Cons xs Nil) + 1\nmain = total 3"
 
         , testCase "an orphan instance is rejected" $
-            failsWith [("A", sizeModule), ("B", "T = T")]
+            failsWith [("A", sizeModule), ("B", "data T = T")]
                       "import A\nimport B\ninstance Size T\n    size t = 1\nmain = 1"
                       "orphan instance A.Size B.T"
 
         , testCase "an instance in its type's module, of an imported class, is accepted" $
-            agrees [("A", sizeModule), ("B", "import A\nT = T\ninstance Size T\n    size t = 1")]
+            agrees [("A", sizeModule), ("B", "import A\ndata T = T\ninstance Size T\n    size t = 1")]
                    "import A\nimport B\nmain = size T"
 
         , testCase "polymorphic recursion through an imported instance is rejected" $
             failsWith [("A", sizeModule)]
                       (C8.unlines [ "import A"
-                                  , "Nested a = N a"
+                                  , "data Nested a = N a"
                                   , "instance Size a => Size (Nested a)"
                                   , "    size n = case n of"
                                   , "        N x -> size (Cons (N (Cons x Nil)) Nil)"
@@ -192,29 +192,29 @@ tests = testGroup "CheckProgram"
             failsWith [("A", "f x = x + True")] "import A\nmain = f 1" "In A:"
 
         , testCase "an imported type applied to the wrong number of arguments" $
-            failsWith [("A", "T a = C a")] "import A\nf : T -> Int\nf t = 1\nmain = 1"
+            failsWith [("A", "data T a = C a")] "import A\nf : T -> Int\nf t = 1\nmain = 1"
                 "type A.T takes 1 argument(s), but is given 0"
 
         , testCase "a constructor field missing its type's arguments" $
-            failsWith [] "W = W Maybe\nmain = 1"
+            failsWith [] "data W = W Maybe\nmain = 1"
                 "type Maybe takes 1 argument(s), but is given 0 in constructor W of data type W"
 
         , testCase "a constructor field given too many type arguments" $
-            failsWith [] "W = W (Maybe Int Int)\nmain = 1"
+            failsWith [] "data W = W (Maybe Int Int)\nmain = 1"
                 "type Maybe takes 1 argument(s), but is given 2"
 
         , testCase "a constructor field misusing an imported type, in the importing module" $
-            failsWith [("A", "T a = C a")] "import A\nW = W T\nmain = 1"
+            failsWith [("A", "data T a = C a")] "import A\ndata W = W T\nmain = 1"
                 "In <main>: 2:1: type A.T takes 1 argument(s), but is given 0"
 
         , testCase "a function type applied to arguments in a constructor field" $
-            failsWith [] "W = W ((Int -> Int) Int)\nmain = 1"
+            failsWith [] "data W = W ((Int -> Int) Int)\nmain = 1"
                 "a function type is applied to arguments in constructor W"
 
         , testCase "a type variable used at two kinds in a constructor" $ do
-            failsWith [] "Box f = MkBox (f Int) f\nmain = 1"
+            failsWith [] "data Box f = MkBox (f Int) f\nmain = 1"
                 "type variable f takes 1 argument(s), but is given 0 in constructor MkBox of data type Box"
-            failsWith [] "Both a = MkBoth a (a Int)\nmain = 1"
+            failsWith [] "data Both a = MkBoth a (a Int)\nmain = 1"
                 "type variable a takes 0 argument(s), but is given 1 in constructor MkBoth of data type Both"
 
         , testCase "a type variable used at two kinds in a signature" $
@@ -222,16 +222,16 @@ tests = testGroup "CheckProgram"
                 "type variable a takes 1 argument(s), but is given 0 in the type signature for weird"
 
         , testCase "a type variable applied to itself" $
-            failsWith [] "T f = MkT (f f)\nmain = 1"
+            failsWith [] "data T f = MkT (f f)\nmain = 1"
                 "type variable f would need an infinite kind in constructor MkT of data type T"
 
         , testCase "an argument of the wrong kind" $
-            failsWith [] "Wrap f a = W (f a)\nbad : Wrap Int Int -> Int\nbad w = 0\nmain = 1"
+            failsWith [] "data Wrap f a = W (f a)\nbad : Wrap Int Int -> Int\nbad w = 0\nmain = 1"
                 "type Wrap needs an argument of kind * -> *, but Int has kind *, in the type signature for bad"
 
         , testCase "a type constructor can be a type's argument" $ do
             agrees [] (C8.unlines
-                [ "Wrap f a = W (f a)"
+                [ "data Wrap f a = W (f a)"
                 , "get : Wrap Maybe Int -> Int"
                 , "get w = case w of"
                 , "    W m -> case m of"
@@ -239,8 +239,8 @@ tests = testGroup "CheckProgram"
                 , "        Nothing -> 0"
                 , "main = get (W (Just 4))" ])
             agrees [] (C8.unlines
-                [ "Fix f = In (f (Fix f))"
-                , "ListF a r = NilF | ConsF a r"
+                [ "data Fix f = In (f (Fix f))"
+                , "data ListF a r = NilF | ConsF a r"
                 , "len : Fix (ListF a) -> Int"
                 , "len l = case l of"
                 , "    In x -> case x of"
@@ -249,7 +249,7 @@ tests = testGroup "CheckProgram"
                 , "main = len (In (ConsF 1 (In (ConsF 2 (In NilF)))))" ])
 
         , testCase "an imported type's kind is its own" $
-            agrees [("A", "Wrap f a = W (f a)")]
+            agrees [("A", "data Wrap f a = W (f a)")]
                    "import A\nget : Wrap Maybe Int -> Int\nget w = 0\nmain = get (W (Just 4))"
 
         , testCase "an imported class's kind is its own" $
@@ -257,14 +257,14 @@ tests = testGroup "CheckProgram"
                 "type variable a has kind *, but class A.Sized is of types of kind * -> *"
 
         , testCase "an unconstrained parameter is of kind *" $
-            agrees [] "Phantom a = P\nx : Phantom Int\nx = P\nmain = case x of\n  P -> 1"
+            agrees [] "data Phantom a = P\nx : Phantom Int\nx = P\nmain = case x of\n  P -> 1"
 
         , testCase "well-kinded constructor fields are accepted" $
-            agrees [("A", "T a = C a")]
-                   "import A\nW a = W (T a) (T (T Int)) (a -> Int)\nmain = case W (C 1) (C (C 2)) (\\x. 3) of\n  W _ _ _ -> 1"
+            agrees [("A", "data T a = C a")]
+                   "import A\ndata W a = W (T a) (T (T Int)) (a -> Int)\nmain = case W (C 1) (C (C 2)) (\\x. 3) of\n  W _ _ _ -> 1"
 
         , testCase "an abstract type can be named in a signature" $
-            agrees [("A", "export (T, mk, get)\nT = C Int\nmk = C 1\nget t = case t of\n  C n -> n")]
+            agrees [("A", "export (T, mk, get)\ndata T = C Int\nmk = C 1\nget t = case t of\n  C n -> n")]
                    "import A\nf : T -> Int\nf t = get t\nmain = f mk"
         ]
     ]
@@ -375,7 +375,7 @@ render (Forall vs ps t) = quantified <> context <> renderType t
 -- | A class with a point-free instance for Int, and a generic one for List.
 sizeModule :: ByteString
 sizeModule = C8.unlines
-    [ "List a = Nil | Cons a (List a)"
+    [ "data List a = Nil | Cons a (List a)"
     , "class Size a"
     , "    size : a -> Int"
     , "sizeInt n = n"

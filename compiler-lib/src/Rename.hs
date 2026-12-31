@@ -166,6 +166,7 @@ renameModule self imports exportList md = do
                       , getFunDefns  = map snd prims <> funs
                       , getPrimitives = []
                       , getLinears   = S.map q (getLinears md)
+                      , getNewtypes  = S.map q (getNewtypes md)
                       , getClasses   = classes
                       , getInstances = insts
                       , getPositions = M.mapKeys declared (getPositions md) })

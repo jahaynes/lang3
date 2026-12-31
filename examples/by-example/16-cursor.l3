@@ -3,7 +3,7 @@ import Lists (onto)
 import Show (showList, leftOver)
 
 -- What's before the cursor, nearest first, and what's after it.
-linear Cursor a = Cursor (linear List a) (linear List a)
+linear data Cursor a = Cursor (linear List a) (linear List a)
 
 right : Any a => Cursor a -> Cursor a
 right c = open c of

@@ -1,6 +1,6 @@
 #!/bin/bash
 # native.sh NAME FIRSTSEED COUNT: makes COUNT random programs, builds each natively with and
-# without inlining, and with what's freed overwritten, and says where one gives anything but what the
+# without optimisations, and with what's freed overwritten, and says where one gives anything but what the
 # interpreter does, or leaves linear cells. Only the last line is printed if there's nothing wrong. NAME is Fuzz or
 # Linear, as for run.sh.
 #
@@ -12,9 +12,9 @@ stack $STACK_ARGS exec -- ghc -w -O1 -i"$here" -outputdir "$out/o" -o "$out/run"
 "$out/run" "$2" "$3" "$out/programs" native | grep "^FAULT\|^CRASH"
 one() {
     b=${1%.l3}
-    for m in none inline; do
-        set -- $m $([ $m = none ] && echo --no-inline || echo --inline)
-        "$L3C" --debug $2 -o "$b.$1" "$b.l3" >"$b.err" 2>&1 || { echo "$b.l3 doesn't build, $1: $(head -c 200 "$b.err")"; continue; }
+    for m in none all; do
+        set -- $m $([ $m = none ] && echo --no-inline --no-unwrap)
+        "$L3C" --debug ${@:2} -o "$b.$1" "$b.l3" >"$b.err" 2>&1 || { echo "$b.l3 doesn't build, $1: $(head -c 200 "$b.err")"; continue; }
         timeout 10 "$b.$1" >"$b.$1.txt" 2>&1 || echo "$b.l3 fails, $1"
         awk 'NR % 2 == 0 && $0 != "0" { n++ } END { exit n > 0 }' "$b.$1.txt" || echo "$b.l3 leaves linear cells, $1"
         cmp -s "$b.expected" "$b.$1.txt" || echo "$b.l3 gives something else, $1"

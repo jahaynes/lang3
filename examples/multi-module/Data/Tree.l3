@@ -2,7 +2,7 @@ import Collections.List (List(..)) qualified as L
 
 export (Tree, insert, fromList, toList, size, depth)
 
-Tree a = Leaf | Node (Tree a) a (Tree a)
+data Tree a = Leaf | Node (Tree a) a (Tree a)
 
 instance Foldable Tree
     fold f z t = view t of

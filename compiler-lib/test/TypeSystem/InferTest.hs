@@ -227,7 +227,7 @@ tests = testGroup "Infer"
         compiles "f _ _ () () = 1\nmain = f 1 2 () ()"
 
     , testCase "a data type's duplicate type variables are rejected" $
-        rejectsWith "Pair a b a = Pair a b\nmain = 1" "type variable a is declared more than once in data type Pair"
+        rejectsWith "data Pair a b a = Pair a b\nmain = 1" "type variable a is declared more than once in data type Pair"
 
     , testCase "arithmetic is on two Ints or two Words" $ do
         compiles "f : (Word, Word) -> Word\nf x y = x * y + 1w\ng x = x / 2w\nmain = toInt (f (g 3w) (toWord 4))"
@@ -291,11 +291,11 @@ tests = testGroup "Infer"
             rejectsWith "class D a\n    d : Int\nmain = 1" "doesn't mention class D's type variable a"
 
         , testCase "an instance's head is a constructor applied to distinct variables" $
-            rejectsWith (classC <> "Pair a b = Pair a b\ninstance C (Pair a a)\n    c p = 1\nmain = 1")
+            rejectsWith (classC <> "data Pair a b = Pair a b\ninstance C (Pair a a)\n    c p = 1\nmain = 1")
                 "must be a type constructor applied to distinct type variables"
 
         , testCase "an instance's context only constrains its head's variables" $
-            rejectsWith (classC <> "Box a = Box a\ninstance C Int => C (Box a)\n    c b = 1\nmain = 1")
+            rejectsWith (classC <> "data Box a = Box a\ninstance C Int => C (Box a)\n    c b = 1\nmain = 1")
                 "can only constrain its type variables"
 
         , testCase "an instance must define each method" $
@@ -303,7 +303,7 @@ tests = testGroup "Infer"
                 "instance D Int doesn't define method e"
 
         , testCase "an instance can only define its class's methods" $
-            rejectsWith (classC <> "Box a = Box a\ninstance C (Box a)\n    c b = 1\n    other b = 2\nmain = 1")
+            rejectsWith (classC <> "data Box a = Box a\ninstance C (Box a)\n    c b = 1\n    other b = 2\nmain = 1")
                 "other is not a method of class C"
 
         , testCase "an instance is unique" $
@@ -331,18 +331,18 @@ tests = testGroup "Infer"
             contextIs (functor <> "f x = fmap (\\n. n + 1) x\nmain = 1") "Main.f" ["Main.Functor a0"]
 
         , testCase "a constructor can be given some of its arguments" $
-            compiles (functor <> "Either a b = Left a | Right b\ninstance Functor (Either a)\n    fmap g x = case x of\n        Left l -> Left l\n        Right r -> Right (g r)\nmain = 1")
+            compiles (functor <> "data Either a b = Left a | Right b\ninstance Functor (Either a)\n    fmap g x = case x of\n        Left l -> Left l\n        Right r -> Right (g r)\nmain = 1")
 
         , testCase "an instance must leave as many as the class takes" $ do
             rejectsWith (functor <> "instance Functor Int\n    fmap g x = x\nmain = 1")
                 "class Functor is of types of kind * -> *, but Int has kind *, in instance Functor Int"
             rejectsWith (functor <> "instance Functor (List a)\n    fmap g x = x\nmain = 1")
                 "class Functor is of types of kind * -> *, but List a has kind *"
-            rejectsWith (functor <> "Pair a b = Pair a b\ninstance Functor Pair\n    fmap g x = x\nmain = 1")
+            rejectsWith (functor <> "data Pair a b = Pair a b\ninstance Functor Pair\n    fmap g x = x\nmain = 1")
                 "class Functor is of types of kind * -> *, but Pair has kind * -> * -> *"
 
         , testCase "a class of types can't have one that takes arguments" $
-            rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq List\n    (==) x y = True\nmain = 1"
+            rejectsWith "data List a = Nil | Cons a (List a)\ninstance Eq List\n    (==) x y = True\nmain = 1"
                 "class Eq is of types of kind *, but List has kind * -> *, in instance Eq List"
 
         , testCase "a class's variable always takes the same number" $
@@ -361,7 +361,7 @@ tests = testGroup "Infer"
                 "type variable a has kind *, but class Functor is of types of kind * -> *, in the type signature for f"
 
         , testCase "a missing instance is reported" $
-            rejectsWith (functor <> "Box a = Box a\nmain = case fmap (\\x. x) (Box 1) of\n    Box n -> n") "Functor Box"
+            rejectsWith (functor <> "data Box a = Box a\nmain = case fmap (\\x. x) (Box 1) of\n    Box n -> n") "Functor Box"
 
         , testCase "a method that does its function's effects is pure with a pure one" $ do
             let sized = functor <> "size xs = case xs of\n    Nil -> 0\n    Cons _ _ -> 1\n"
@@ -369,7 +369,7 @@ tests = testGroup "Infer"
             rejectsWith (sized <> "f : List Bytes -> List ()\nf xs = fmap putLine xs\nmain = 1") "effect IO"
 
         , testCase "polymorphic recursion in a method's own type variables is rejected" $
-            rejectsWith (functor <> "Nested a = Done | N a (Nested (List a))\ninstance Functor Nested\n    fmap g x = case x of\n        Done -> Done\n        N y rest -> N (g y) (fmap (\\ys. fmap g ys) rest)\nmain = 1")
+            rejectsWith (functor <> "data Nested a = Done | N a (Nested (List a))\ninstance Functor Nested\n    fmap g x = case x of\n        Done -> Done\n        N y rest -> N (g y) (fmap (\\ys. fmap g ys) rest)\nmain = 1")
                 "instance Functor Nested calls fmap at type"
         ]
 
@@ -393,11 +393,11 @@ tests = testGroup "Infer"
             compiles "class Le a\n    le : (a, a) -> Bool\nclass Le a => Lt a\n    lt : (a, a) -> Bool\ninstance Lt Int\n    lt x y = x < y\ninstance Le Int\n    le x y = x < y || x == y\nmain = 1"
 
         , testCase "a parametric instance's context must give its superclass instance's" $
-            rejectsWith (classLe <> "Box a = Box a\nclass Show a\n    show : a -> Int\ninstance Show a => Eq (Box a)\n    (==) x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
+            rejectsWith (classLe <> "data Box a = Box a\nclass Show a\n    show : a -> Int\ninstance Show a => Eq (Box a)\n    (==) x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
                 "instance Le (Box a) needs Show a for its superclass instance Eq (Box a)"
 
         , testCase "a parametric instance's context can give its superclass instance's through a superclass" $
-            compiles (classLe <> "Box a = Box a\ninstance Eq a => Eq (Box a)\n    (==) x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
+            compiles (classLe <> "data Box a = Box a\ninstance Eq a => Eq (Box a)\n    (==) x y = True\ninstance Le a => Le (Box a)\n    le x y = True\nmain = 1")
 
         , testCase "a superclass must constrain the class's own variable" $
             rejectsWith "class Eq b => A a\n    a : a -> Int\nmain = 1"
@@ -411,7 +411,7 @@ tests = testGroup "Infer"
 
         , testCase "polymorphic recursion through a superclass's instance is rejected" $
             rejectsWith (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "class C a"
                 , "    c : a -> Int"
                 , "instance C a => C (List a)"
@@ -420,7 +420,7 @@ tests = testGroup "Infer"
                 , "    d : a -> Int"
                 , "instance D a => D (List a)"
                 , "    d xs = 0"
-                , "Nested a = N a"
+                , "data Nested a = N a"
                 , "instance D a => D (Nested a)"
                 , "    d n = 0"
                 , "g : D b => b -> Int"
@@ -436,7 +436,7 @@ tests = testGroup "Infer"
 
         [ testCase "a signed function calling itself at a larger type is rejected, though unused" $
             rejectsWith (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "f : (a, Int) -> Int"
                 , "f x n = case n of"
                 , "  0 -> 0"
@@ -446,7 +446,7 @@ tests = testGroup "Infer"
 
         , testCase "a cycle through a signed function is rejected" $
             rejectsWith (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "g : a -> Int"
                 , "g x = h x"
                 , "h x = g (Cons x Nil)"
@@ -455,8 +455,8 @@ tests = testGroup "Infer"
 
         , testCase "recursion over a nested data type is rejected" $
             rejectsWith (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
-                , "Nested a = Done | N a (Nested (List a))"
+                [ "data List a = Nil | Cons a (List a)"
+                , "data Nested a = Done | N a (Nested (List a))"
                 , "depth : Nested a -> Int"
                 , "depth t = case t of"
                 , "  Done -> 0"
@@ -480,7 +480,7 @@ tests = testGroup "Infer"
 
         , testCase "recursion at the same type is accepted" $
             compiles (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "map : (a -> b, List a) -> List b"
                 , "map f xs = case xs of"
                 , "  Nil -> Nil"
@@ -551,7 +551,7 @@ tests = testGroup "Infer"
     rejected src = rejectsWith src "s is defined in terms of itself, so it has to be written as a function"
 
     lists = C8.unlines
-        [ "List a = Nil | Cons a (List a)"
+        [ "data List a = Nil | Cons a (List a)"
         , "hd : List Int -> Int"
         , "hd xs = case xs of"
         , "    Nil -> 0"
@@ -588,7 +588,7 @@ classLe = C8.unlines
 -- | A class C with instances for Int and List.
 functor :: ByteString
 functor = C8.unlines
-    [ "List a = Nil | Cons a (List a)"
+    [ "data List a = Nil | Cons a (List a)"
     , "class Functor f"
     , "    fmap : (a ->e b, f a) ->e f b"
     , "instance Functor List"
@@ -599,7 +599,7 @@ functor = C8.unlines
 
 classC :: ByteString
 classC = C8.unlines
-    [ "List a = Nil | Cons a (List a)"
+    [ "data List a = Nil | Cons a (List a)"
     , "class C a"
     , "    c : a -> Int"
     , "instance C Int"
@@ -613,7 +613,7 @@ classC = C8.unlines
 -- | An instance of C for Nested, with the given alternative, and a main.
 nested :: ByteString -> ByteString
 nested alt = C8.unlines
-    [ "Nested a = N a"
+    [ "data Nested a = N a"
     , "instance C a => C (Nested a)"
     , "    c n = case n of"
     , alt

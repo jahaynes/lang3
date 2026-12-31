@@ -173,15 +173,15 @@ tests = testGroup "TypeSystem.Effects"
             infers ["it = Cons put (Cons (\\x. x) Nil)"] "List (Int ->{IO, a0} Int)"
 
         , testCase "a field's effects are kept" $ do
-            accepts ["Box = Box (Int ->{IO} Int)", "f : Box ->{IO} Int", "f b = case b of", "    Box g -> g 1"]
-            rejects ["Box = Box (Int ->{IO} Int)", "f : Box -> Int", "f b = case b of", "    Box g -> g 1"] "effect IO"
+            accepts ["data Box = Box (Int ->{IO} Int)", "f : Box ->{IO} Int", "f b = case b of", "    Box g -> g 1"]
+            rejects ["data Box = Box (Int ->{IO} Int)", "f : Box -> Int", "f b = case b of", "    Box g -> g 1"] "effect IO"
 
         , testCase "a pure field can't be given IO" $ do
-            accepts ["Box = Box (Int -> Int)", "b = Box (\\x. x)"]
-            rejects ["Box = Box (Int -> Int)", "b = Box put"] "b: effect IO isn't allowed by constructor Box"
+            accepts ["data Box = Box (Int -> Int)", "b = Box (\\x. x)"]
+            rejects ["data Box = Box (Int -> Int)", "b = Box put"] "b: effect IO isn't allowed by constructor Box"
 
         , testCase "IO can't be hidden in a type argument" $
-            rejects [ "Box a = Box a", "unbox b = case b of", "    Box g -> g"
+            rejects [ "data Box a = Box a", "unbox b = case b of", "    Box g -> g"
                     , "f : Int -> Int", "f n = (unbox (Box put)) n" ] "effect IO"
 
         , testCase "nor by a declared type argument" $
@@ -214,8 +214,8 @@ tests = testGroup "TypeSystem.Effects"
             infers (box <> ["it f b = if f 1 == 1 then b else Box f"]) "(Int ->{a0} Int, Box {a0, b0} Int) ->{a0} Box {a0, b0} Int"
 
         , testCase "effects are passed to another data type's" $ do
-            accepts (box <> ["Outer e = Outer (Box e Int)", "f : Outer e ->{e} Int", "f o = case o of", "    Outer b -> open b 1"])
-            rejects (box <> ["Outer e = Outer (Box e Int)", "f : Outer e -> Int", "f o = case o of", "    Outer b -> open b 1"]) "effect e"
+            accepts (box <> ["data Outer e = Outer (Box e Int)", "f : Outer e ->{e} Int", "f o = case o of", "    Outer b -> open b 1"])
+            rejects (box <> ["data Outer e = Outer (Box e Int)", "f : Outer e -> Int", "f o = case o of", "    Outer b -> open b 1"]) "effect e"
         ]
 
     , testGroup "a class of containers"
@@ -283,9 +283,9 @@ tests = testGroup "TypeSystem.Effects"
             -- without a signature
             rejects (stream <> ["un s = case s of", "    Stream g -> Stream (\\k r. g (\\q x. k q (put x)) r)", "f : Stream {} r Int -> Stream {} r Int", "f s = un s"]) "effect"
             -- through a type parameter
-            rejects (stream <> ["Box a = Box a", "f : Box (Stream {IO} r a) -> Box (Stream {} r a)", "f b = b"]) "effect"
+            rejects (stream <> ["data Box a = Box a", "f : Box (Stream {IO} r a) -> Box (Stream {} r a)", "f b = b"]) "effect"
             -- through a higher-kinded one
-            rejects (stream <> ["Hk p e a = Hk (p e a)", "B e a = B (Int ->{e} a)", "f : Hk B {IO} a -> Hk B {} a", "f h = case h of", "    Hk x -> Hk x"]) "effect"
+            rejects (stream <> ["data Hk p e a = Hk (p e a)", "data B e a = B (Int ->{e} a)", "f : Hk B {IO} a -> Hk B {} a", "f h = case h of", "    Hk x -> Hk x"]) "effect"
             -- in a local function
             rejects (stream <> ["f : Int -> Stream {} r Int", "f n = let g = \\k r. k r (put n) in Stream g"]) "effect"
 
@@ -311,7 +311,7 @@ tests = testGroup "TypeSystem.Effects"
             rejects ["f : a ->{a} Int", "f n = 1"] "a is both a type and an effect"
 
         , testCase "an effect variable in a data type" $
-            rejects ["Box = Box (Int ->{e} Int)"] "undeclared effect variable e in constructor Box"
+            rejects ["data Box = Box (Int ->{e} Int)"] "undeclared effect variable e in constructor Box"
 
         , testCase "a data type's effect parameter" $ do
             accepts (box <> ["f : (Box {IO} Int, Box {} Int) -> Int", "f a b = 1", "g : Box {} (Box e a) -> Int", "g b = 1"])
@@ -319,20 +319,20 @@ tests = testGroup "TypeSystem.Effects"
             rejects (box <> ["f : Box {} {} -> Int", "f b = 1"]) "kind"
             rejects (box <> ["f : Box {Net} Int -> Int", "f b = 1"]) "unknown effect Net"
             rejects (box <> ["f : Box e e -> Int", "f b = 1"]) "f"
-            rejects ["Box e = Box e (Int ->{e} Int)"] "e is both a type and an effect"
+            rejects ["data Box e = Box e (Int ->{e} Int)"] "e is both a type and an effect"
             rejects ["f : List {IO} -> Int", "f b = 1"] "kind"
 
         , testCase "two effect variables on a parameter" $
             rejects ["f : (Int ->{e, g} Int) ->{e, g} Int", "f h = h 1"] "more than one effect variable"
 
         , testCase "two effect variables in a data type" $ do
-            rejects ["Two e g a = Two (Int ->{e, g} a)"] "more than one effect variable in {e, g} in constructor Two"
-            rejects (box <> ["Two e g a = Two (Box {e, g} a)"]) "more than one effect variable in {e, g} in constructor Two"
-            rejects ["Two e g a = Two ((Int ->{e, g} a) -> Int)"] "more than one effect variable in {e, g} in constructor Two"
-            accepts ["Two e g a = Two (Int ->{e} a) (Int ->{IO, g} a)"]
+            rejects ["data Two e g a = Two (Int ->{e, g} a)"] "more than one effect variable in {e, g} in constructor Two"
+            rejects (box <> ["data Two e g a = Two (Box {e, g} a)"]) "more than one effect variable in {e, g} in constructor Two"
+            rejects ["data Two e g a = Two ((Int ->{e, g} a) -> Int)"] "more than one effect variable in {e, g} in constructor Two"
+            accepts ["data Two e g a = Two (Int ->{e} a) (Int ->{IO, g} a)"]
 
         , testCase "a type that uses itself at ever larger types" $
-            rejects ["T a = T a (T (T a)) | N"] "used at a larger type"
+            rejects ["data T a = T a (T (T a)) | N"] "used at a larger type"
         ]
 
     , testCase "effects cross modules" $ do
@@ -347,7 +347,7 @@ tests = testGroup "TypeSystem.Effects"
     compose  = ["compose : (b ->{e} c, a ->{e} b, a) ->{e} c", "compose f g x = f (g x)", "inc : Int -> Int", "inc n = n + 1"]
     compose2 = ["compose2 : (b ->{e} c, a ->{g} b, a) ->{e, g} c", "compose2 f g x = f (g x)", "inc : Int -> Int", "inc n = n + 1"]
     runAll   = ["runAll : List (() ->{e} a) ->{e} List a", "runAll xs = map (\\x. x ()) xs"]
-    box      = ["Box e a = Box (Int ->{e} a)", "open : (Box e a, Int) ->{e} a", "open b n = case b of", "    Box g -> g n"]
+    box      = ["data Box e a = Box (Int ->{e} a)", "open : (Box e a, Int) ->{e} a", "open b n = case b of", "    Box g -> g n"]
     fclass   = ["class F f", "    fmap : (a -> b, f a) -> f b"]
     functor  = box <> fclass
                    <> [ "instance F List", "    fmap g xs = map g xs"
@@ -355,14 +355,14 @@ tests = testGroup "TypeSystem.Effects"
     trav     = ["class F f => T f", "    trav : (a ->{e} b, f a) ->{e} f b", "instance T List", "    trav g xs = map g xs"]
     own      = ["later : (a ->{e} b, Box e a) -> Box e b", "later g b = case b of", "    Box h -> Box (\\n. g (h n))"]
     keep     = ["class K f", "    keep : f{IO} Int -> Int", "instance K Box", "    keep b = 1"]
-    wrap     = ["Wrap f e a = Wrap (f{e} a)"]
-    stream   = ["Next r = More r | Done r", "Stream e r a = Stream (((r, a) ->{e} Next r, r) ->{e} Next r)"]
+    wrap     = ["data Wrap f e a = Wrap (f{e} a)"]
+    stream   = ["data Next r = More r | Done r", "data Stream e r a = Stream (((r, a) ->{e} Next r, r) ->{e} Next r)"]
     classRun = ["class Run a", "    run : a ->{IO} Int", "instance Run Int", "    run n = put n"]
 
 -- | There's no real IO yet: put's signature just says it does some.
 prelude :: [ByteString]
 prelude =
-    [ "List a = Nil | Cons a (List a)"
+    [ "data List a = Nil | Cons a (List a)"
     , "put : Int ->{IO} Int"
     , "put n = n"
     , "map : (a ->{e} b, List a) ->{e} List b"

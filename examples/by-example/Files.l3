@@ -2,7 +2,7 @@ export (File, openFile, size, close, stillOpen)
 
 -- Real files: files.c has the foreign functions. A foreign function can only take and give
 -- Int, Word, Bool, Bytes and (), so the FILE * is in an Int, and File wraps it.
-linear File = File Int
+linear newtype File = File Int
 
 foreign openHandle : Bytes ->IO Int
 

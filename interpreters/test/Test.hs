@@ -47,7 +47,7 @@ main = defaultMain $ testGroup "interpreters"
 
     , testCase "a Word can be matched on, passed around and captured" $ do
         runsTo "f x = case x of\n  0w -> 1\n  18446744073709551615w -> 2\n  _ -> 3\nmain = f 0w * 100 + f (toWord (-1)) * 10 + f 5w" "123"
-        runsTo "Box a = Box a\nmain = let y = 3w in case Box (\\x. x + y) of\n  Box f -> toInt (f 4w)" "7"
+        runsTo "data Box a = Box a\nmain = let y = 3w in case Box (\\x. x + y) of\n  Box f -> toInt (f 4w)" "7"
         runsTo "twice : (Word -> Word, Word) -> Word\ntwice f x = f (f x)\nmain = toInt (twice (\\x. x * 3w) 2w)" "18"
 
     , testCase "an Int that overflows is an error" $
@@ -70,7 +70,7 @@ main = defaultMain $ testGroup "interpreters"
         runsTo "main = if toWord (-5) + 5w == 0w then 1 else 0" "1"
 
     , testCase "a program can have its own Word" $
-        runsTo "Word = Word Int\nf : Word -> Int\nf w = case w of\n  Word n -> n\nmain = f (Word 3)" "3"
+        runsTo "data Word = Word Int\nf : Word -> Int\nf w = case w of\n  Word n -> n\nmain = f (Word 3)" "3"
 
     , testCase "comparison and if" $
         runsTo "main = if 3 < 4 && 1 /= 2 then 1 else 0" "1"
@@ -118,7 +118,7 @@ main = defaultMain $ testGroup "interpreters"
 
     , testCase "data and case" $
         runsTo (C8.unlines
-            [ "List a = Nil | Cons a (List a)"
+            [ "data List a = Nil | Cons a (List a)"
             , "sum xs = case xs of"
             , "  Nil -> 0"
             , "  Cons y ys -> y + sum ys"
@@ -127,7 +127,7 @@ main = defaultMain $ testGroup "interpreters"
 
     , testCase "map with a constructor as the function" $
         runsTo (C8.unlines
-            [ "List a = Nil | Cons a (List a)"
+            [ "data List a = Nil | Cons a (List a)"
             , "map : (a -> b, List a) -> List b"
             , "map f xs = case xs of"
             , "  Nil -> Nil"
@@ -141,7 +141,7 @@ main = defaultMain $ testGroup "interpreters"
 
     , testCase "map at a pure function and an IO one" $
         runsTo (C8.unlines
-            [ "List a = Nil | Cons a (List a)"
+            [ "data List a = Nil | Cons a (List a)"
             , "put : Int ->{IO} Int"
             , "put n = n"
             , "map : (a ->{e} b, List a) ->{e} List b"
@@ -158,8 +158,8 @@ main = defaultMain $ testGroup "interpreters"
 
     , testCase "map with a partially applied constructor" $
         runsTo (C8.unlines
-            [ "List a = Nil | Cons a (List a)"
-            , "Pair a b = Pair a b"
+            [ "data List a = Nil | Cons a (List a)"
+            , "data Pair a b = Pair a b"
             , "map : (a -> b, List a) -> List b"
             , "map f xs = case xs of"
             , "  Nil -> Nil"
@@ -171,10 +171,10 @@ main = defaultMain $ testGroup "interpreters"
             ]) "302301"
 
     , testCase "a constructor bound to a name, then called" $
-        runsTo "Pair a b = Pair a b\nmain = case (let p = Pair 1 in p 2) of\n  Pair a b -> 10 * a + b" "12"
+        runsTo "data Pair a b = Pair a b\nmain = case (let p = Pair 1 in p 2) of\n  Pair a b -> 10 * a + b" "12"
 
     , testCase "a partially applied constructor, called" $
-        runsTo "Pair a b = Pair a b\nmain = case (Pair 1) 2 of\n  Pair a b -> 10 * a + b" "12"
+        runsTo "data Pair a b = Pair a b\nmain = case (Pair 1) 2 of\n  Pair a b -> 10 * a + b" "12"
 
     , testCase "nested patterns and literals" $
         runsTo (C8.unlines
@@ -187,7 +187,7 @@ main = defaultMain $ testGroup "interpreters"
 
     , testCase "a pattern with fields tried against a nullary constructor" $
         runsTo (C8.unlines
-            [ "List a = Nil | Cons a (List a)"
+            [ "data List a = Nil | Cons a (List a)"
             , "len xs = case xs of"
             , "  Cons _ ys -> 1 + len ys"
             , "  Nil -> 0"
@@ -307,7 +307,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "passed to a function" $
             prints (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "each : (a ->e (), List a) ->e ()"
                 , "each f xs = case xs of"
                 , "    Nil -> ()"
@@ -424,7 +424,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "at any type" $
             failsWith "no head" (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "head : List a -> a"
                 , "head xs = case xs of"
                 , "    Nil -> error \"no head\""
@@ -476,7 +476,7 @@ main = defaultMain $ testGroup "interpreters"
             runsTo "f m = case m of\n  Nothing -> 1\n  Just () -> 2\nmain = 10 * f Nothing + f (Just ())" "12"
 
         , testCase "isn't a user's Unit" $
-            runsTo "Unit = Unit\nf : Unit -> () -> Int\nf u = \\(). 9\nmain = (f Unit) ()" "9"
+            runsTo "data Unit = Unit\nf : Unit -> () -> Int\nf u = \\(). 9\nmain = (f Unit) ()" "9"
 
         , testCase "isn't an Int" $
             rejected "f () = 1\nmain = f 1"
@@ -494,7 +494,7 @@ main = defaultMain $ testGroup "interpreters"
             rejected "main = Just 1 2"
 
         , testCase "to a partially applied constructor" $
-            rejected "Pair a b = Pair a b\nmain = (Pair 1) 2 3"
+            rejected "data Pair a b = Pair a b\nmain = (Pair 1) 2 3"
 
         , testCase "to a partial application" $
             rejected "plus a b = a + b\ninc = plus 1\nmain = inc 41 1"
@@ -504,7 +504,7 @@ main = defaultMain $ testGroup "interpreters"
 
         [ testCase "a method resolves to its instance at each type" $
             runsTo (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "class Size a"
                 , "    size : a -> Int"
                 , "instance Size Int"
@@ -521,7 +521,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "an instance with a context of two constraints" $
             runsTo (C8.unlines
-                [ "Pair a b = Pair a b"
+                [ "data Pair a b = Pair a b"
                 , "class Size a"
                 , "    size : a -> Int"
                 , "instance Size Int"
@@ -534,9 +534,9 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "a class of type constructors" $
             prints (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
-                , "Either a b = Left a | Right b"
-                , "Rose a = Rose a (List (Rose a))"
+                [ "data List a = Nil | Cons a (List a)"
+                , "data Either a b = Left a | Right b"
+                , "data Rose a = Rose a (List (Rose a))"
                 , "class Functor f"
                 , "    fmap : (a ->e b, f a) ->e f b"
                 , "instance Functor List"
@@ -583,7 +583,7 @@ main = defaultMain $ testGroup "interpreters"
             runsWith (C8.unlines
                 [ "import Data.Sz"
                 , "import Data.Pair"
-                , "Box = Box Int"
+                , "data Box = Box Int"
                 , "instance Size Box"
                 , "    size b = 1000"
                 , "    tag x y = y"
@@ -593,7 +593,7 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "a class, a type and a generic function through a module re-exporting them" $
             runsWith (C8.unlines
                 [ "import Facade"
-                , "Box = Box Int"
+                , "data Box = Box Int"
                 , "instance Size Box"
                 , "    size b = 1000"
                 , "    tag x y = y"
@@ -603,7 +603,7 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "a class and a type imported qualified" $
             runsWith (C8.unlines
                 [ "import Data.Sz (List(..)) qualified as S (Size, size, tag)"
-                , "Box = Box Int"
+                , "data Box = Box Int"
                 , "instance S.Size Box"
                 , "    size b = 1000"
                 , "    tag x y = y"
@@ -615,7 +615,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "cases between constants, and between two-constant types" $
             runsTo (C8.unlines
-                [ "Light = Off | On"
+                [ "data Light = Off | On"
                 , "light b = case b of"
                 , "    True -> On"
                 , "    False -> Off"
@@ -688,8 +688,8 @@ main = defaultMain $ testGroup "interpreters"
             prints (C8.unlines
                 [ "import Collections.List (List(..))"
                 , "import Core.Slice (Slice) qualified as S (fromBytes, at, drop)"
-                , "Result a = Failed | Parsed a Slice"
-                , "Parser e a = Parser (Slice ->e Result a)"
+                , "data Result a = Failed | Parsed a Slice"
+                , "data Parser e a = Parser (Slice ->e Result a)"
                 , "class Later f"
                 , "    later : (a ->e b, f{e} a) -> f{e} b"
                 , "instance Later Parser"
@@ -706,7 +706,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "    Parser g -> case g (S.fromBytes s) of"
                 , "        Failed -> 0 - 1"
                 , "        Parsed n _ -> n"
-                , "Stream r e a = Stream (((r, a) ->e r, r) ->e r)"
+                , "data Stream r e a = Stream (((r, a) ->e r, r) ->e r)"
                 , "instance Later (Stream r)"
                 , "    later f s = case s of"
                 , "        Stream g -> Stream (\\step acc. g (\\r x. step r (f x)) acc)"
@@ -919,7 +919,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "            if x <= y then merge (Cons x done) xs2 (Cons y ys2)"
                 , "            else merge (Cons y done) (Cons x xs2) ys2"
                 , ""
-                , "Halves = Halves (linear List Int) (linear List Int)"
+                , "data Halves = Halves (linear List Int) (linear List Int)"
                 , ""
                 , "split : (linear List Int, linear List Int, linear List Int) -> linear Halves"
                 , "split xs a b = open xs of"
@@ -966,7 +966,7 @@ main = defaultMain $ testGroup "interpreters"
                 , "    if inOrder 0 (sort (reverse (build 40 7 Nil))) then 1 else 0" ]) "1"
 
         , testCase "dropping, viewing and sorting what's linear" $
-            runsTo "import Collections.List (List(..)) qualified as L\nimport Algorithms.Sort.Merge qualified as M\nlinear File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlists : Int -> linear List (linear List Int)\nlists n = if n == 0 then Nil else Cons (Cons n (Cons 1 Nil)) (lists (n - 1))\nwith : (File, view (view File -> Int)) -> Int\nwith f use =\n    let n = use f\n    n + close f\nmain =\n    let ls = lists 5\n    let n = L.length ls\n    drop ls\n    let m = with (File 7) (\\f. L.length (M.sort (L.filter (\\x. x > 1) (Cons 3 (Cons 1 (Cons 2 Nil))))))\n    n * 10 + m" "59"
+            runsTo "import Collections.List (List(..)) qualified as L\nimport Algorithms.Sort.Merge qualified as M\nlinear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlists : Int -> linear List (linear List Int)\nlists n = if n == 0 then Nil else Cons (Cons n (Cons 1 Nil)) (lists (n - 1))\nwith : (File, view (view File -> Int)) -> Int\nwith f use =\n    let n = use f\n    n + close f\nmain =\n    let ls = lists 5\n    let n = L.length ls\n    drop ls\n    let m = with (File 7) (\\f. L.length (M.sort (L.filter (\\x. x > 1) (Cons 3 (Cons 1 (Cons 2 Nil))))))\n    n * 10 + m" "59"
 
         , testCase "a Utf8String is made only by checking" $
             loadSource [] "import String.UTF8\nmain = case Utf8String \"x\" of\n    _ -> 0"
@@ -1099,6 +1099,46 @@ main = defaultMain $ testGroup "interpreters"
                 [ "S.begin (Cons 1 (Cons 2 Nil)) >>= (\\x. S.iterate (\\y. y + 1) x |> S.take 2) |> sum" ]) [] "8"
             given [] (source
                 [ "S.iterate (\\x. x + 1) 1 |> map (\\x. S.iterate (\\y. say \"g\" y) x) |> S.concat |> S.take 3 |> sum" ]) ["g", "g"] "3"
+            -- unfold ends when its function gives Nothing, which isn't called past the last taken.
+            given [] (source
+                [ "S.unfold (\\n. if n == 0 then Nothing else Just (say \"u\" n, n - 1)) 3 |> S.fold (\\a x. a * 10 + x) 0" ]) ["u", "u", "u"] "321"
+            given [] (source
+                [ "S.unfold (\\n. Just (say \"u\" n, n + 1)) 1 |> S.take 2 |> sum" ]) ["u", "u"] "3"
+            given [] (source
+                [ "S.unfold (\\n. if n == 0 then Nothing else Just (n, n - 1)) 0 <> S.begin (Cons 7 Nil) |> sum" ]) [] "7"
+            -- scoped finishes each element after its stages and before the next, even the last one taken,
+            -- or one that's left out.
+            given [] (source
+                [ "S.scoped (\\_. Just (say \"next\" 1)) (\\_. putLine \"finish\") |> S.traverse (\\x. say \"stage\" x) |> S.take 2 |> sum" ])
+                ["next", "stage", "finish", "next", "stage", "finish"] "2"
+            given [] (source
+                [ "S.scoped (\\_. Just 1) (\\_. putLine \"finish\") |> S.take 1 |> S.filter (\\x. x == 2) |> sum" ]) ["finish"] "0"
+
+        , testCase "a newtype is compared as what's in it is" $ do
+            given [] (C8.unlines
+                [ "newtype Id = Id Word", "newtype Outer = Outer Id", "newtype Money = Money Int", "newtype Name = Name Bytes"
+                , "ids : (Outer, Outer) -> Bool", "ids a b = case (a, b) of", "    (Outer (Id x), Outer (Id y)) -> x < y"
+                , "moneys : (Money, Money) -> Bool", "moneys a b = case (a, b) of", "    (Money x, Money y) -> x < y"
+                , "names : (Name, Name) -> Bool", "names a b = case (a, b) of", "    (Name x, Name y) -> x == y"
+                , "one b = if b then 1 else 0"
+                , "main = one (ids (Outer (Id 1w)) (Outer (Id 18446744073709551615w))) + 10 * one (moneys (Money (0 - 1)) (Money 1)) + 100 * one (names (Name (\"a\" <> \"b\")) (Name \"ab\"))"
+                ]) [] "111"
+
+        , testCase "Down is the opposite order, on its own and in a pair" $
+            given [] (C8.unlines
+                [ "import Core.Down (Down(..))", "one b = if b then 1 else 0"
+                , "main = one (Down 2 <= Down 1) + 10 * one (Down 1 <= Down 2) + 100 * one (Down 1 == Down 1) + 1000 * one ((Down 3, \"b\") < (Down 2, \"a\")) + 10000 * one ((Down 2, \"b\") < (Down 2, \"a\"))"
+                ]) [] "1101"
+
+        , testCase "a newtype can be matched anywhere, copied, and hold a function" $ do
+            given [] (C8.unlines
+                [ "import Collections.List", "newtype Id a = Id a", "newtype Fn a b = Fn (a -> b)", "newtype Fix = Fix (List Fix)"
+                , "f : Maybe (Id Int) -> Int", "f m = case m of", "    Just (Id 3) -> 1", "    Just (Id n) -> n", "    Nothing -> 0"
+                , "addOne = Fn (\\n. n + 1)", "run : (Fn a b, a) -> b", "run g x = case g of", "    Fn h -> h x"
+                , "size : Fix -> Int", "size x = case x of", "    Fix xs -> 1 + foldl (\\n y. n + size y) 0 xs"
+                , "kept : Int -> Id (List Int)", "kept n =", "    @tmp", "    copy (Id @tmp (Cons @tmp n Nil))"
+                , "main = case kept 5 of", "    Id ks -> f (Just (Id 3)) + 10 * f (Just (Id 4)) + 100 * run addOne 1 + 1000 * size (Fix (Cons (Fix Nil) Nil)) + 10000 * length ks"
+                ]) [] "12241"
 
         , testCase "a stream is a Monoid, and IO in building one isn't run until its end" $
             given [] (C8.unlines
@@ -1267,7 +1307,7 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "a linear list, and a linear Maybe, of what's linear" $
             prints (C8.unlines
                 [ "import Collections.List (List(..))"
-                , "linear File = File Int"
+                , "linear data File = File Int"
                 , "openFile : Int ->IO File"
                 , "openFile n ="
                 , "    putLine \"open\""
@@ -1433,7 +1473,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "a user's Ord instance" $
             runsTo (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "instance Eq a => Eq (List a)"
                 , "    (==) xs ys = case xs of"
                 , "        Nil -> case ys of"
@@ -1465,7 +1505,7 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "polymorphic recursion through an imported superclass's instance is rejected" $
             rejectedWith (C8.unlines
                 [ "import Data.CD"
-                , "Nested a = N a"
+                , "data Nested a = N a"
                 , "instance D a => D (Nested a)"
                 , "    d n = 0"
                 , "instance D a => C (Nested a)"
@@ -1480,7 +1520,7 @@ main = defaultMain $ testGroup "interpreters"
         , testCase "polymorphic recursion through an imported instance is rejected" $
             rejectedWith (C8.unlines
                 [ "import Data.Sz"
-                , "Nested a = N a"
+                , "data Nested a = N a"
                 , "instance Size a => Size (Nested a)"
                 , "    size n = case n of"
                 , "        N x -> size (Cons (N (Cons x Nil)) Nil)"
@@ -1493,7 +1533,7 @@ main = defaultMain $ testGroup "interpreters"
 
         [ testCase "== and /= use a type's Eq instance" $
             runsTo (C8.unlines
-                [ "Mod3 = Mod3 Int"
+                [ "data Mod3 = Mod3 Int"
                 , "instance Eq Mod3"
                 , "    (==) a b = case a of"
                 , "        Mod3 x -> case b of"
@@ -1504,7 +1544,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "Eq at a parameterised type, through a generic function" $
             runsTo (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "instance Eq a => Eq (List a)"
                 , "    (==) xs ys = case xs of"
                 , "        Nil -> case ys of"
@@ -1524,7 +1564,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "a comparison is a function, which can be passed around" $
             runsTo (C8.unlines
-                [ "P = P Int"
+                [ "data P = P Int"
                 , "instance Eq P"
                 , "    (==) a b = case a of"
                 , "        P x -> case b of"
@@ -1536,7 +1576,7 @@ main = defaultMain $ testGroup "interpreters"
 
         , testCase "a program's own symbols" $
             runsTo (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "class Semi a"
                 , "    (<>) : (a, a) -> a"
                 , "instance Semi Int"
@@ -1563,14 +1603,14 @@ main = defaultMain $ testGroup "interpreters"
             rejected "main = if (\\x. x) == (\\x. x) then 1 else 0"
 
         , testCase "comparing a type with no Eq instance is rejected" $
-            rejected "Box = Box Int\nmain = if Box 1 == Box 1 then 1 else 0"
+            rejected "data Box = Box Int\nmain = if Box 1 == Box 1 then 1 else 0"
         ]
 
     , testGroup "polymorphic recursion"
 
         [ testCase "at a larger type is rejected" $
             rejected (C8.unlines
-                [ "List a = Nil | Cons a (List a)"
+                [ "data List a = Nil | Cons a (List a)"
                 , "f : (a, Int) -> Int"
                 , "f x n = case n of"
                 , "  0 -> 0"
@@ -1591,7 +1631,7 @@ main = defaultMain $ testGroup "interpreters"
 fetch :: ModuleName -> IO (Either ByteString ByteString)
 fetch = \case
     ModuleName ["Data", "List"] -> pure . Right $ C8.unlines
-        [ "List a = Nil | Cons a (List a)"
+        [ "data List a = Nil | Cons a (List a)"
         , "sum xs = case xs of"
         , "  Nil -> 0"
         , "  Cons y ys -> y + sum ys"
@@ -1622,7 +1662,7 @@ fetch = \case
         ]
     ModuleName ["Data", "Sz"] -> pure . Right $ C8.unlines
         [ "export (Size(..), List(..), sizeAll)"
-        , "List a = Nil | Cons a (List a)"
+        , "data List a = Nil | Cons a (List a)"
         , "class Size a"
         , "    size : a -> Int"
         , "    tag : (a, b) -> b"
@@ -1640,7 +1680,7 @@ fetch = \case
         ]
     ModuleName ["Data", "Pair"] -> pure . Right $ C8.unlines
         [ "import Data.Sz"
-        , "Pair a b = Pair a b"
+        , "data Pair a b = Pair a b"
         , "instance (Size a, Size b) => Size (Pair a b)"
         , "    size p = case p of"
         , "        Pair x y -> size x + size y"
@@ -1660,7 +1700,7 @@ fetch = \case
         ]
     ModuleName ["Data", "CD"] -> pure . Right $ C8.unlines
         [ "export (List(..), C(..), D(..), g)"
-        , "List a = Nil | Cons a (List a)"
+        , "data List a = Nil | Cons a (List a)"
         , "class C a"
         , "    c : a -> Int"
         , "instance C a => C (List a)"
@@ -1745,7 +1785,7 @@ needsMoreThan maxCalls src =
             Right ok           -> assertFailure [i|#{stage}, #{show optimisations}: #{if ok then "ran" else "failed" :: String}, without overflowing the stack|]
 
 everyWay :: [Optimisations]
-everyWay = map S.fromList [[], [Inlining]]
+everyWay = map S.fromList [[], [Inlining], [Unwrapping], [Inlining, Unwrapping]]
 
 runsOptimised :: Int -> [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Optimisations -> Assertion
 runsOptimised maxCalls mods input output expected optimisations = do

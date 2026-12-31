@@ -156,7 +156,7 @@ base =
 preamble :: String
 preamble = unlines
     [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (length)"
-    , "linear File = File Int", "Bx a = Bx a", "Du a b = Du a b"
+    , "linear newtype File = File Int", "newtype Bx a = Bx a", "data Du a b = Du a b"
     , "mk : Int -> File", "mk n = File n", "close : File -> Int", "close f = open f of", "    File n -> n", "look : view File -> Int", "look f = view f of", "    File n -> n"
     , "count : Any a => view List a -> Int", "count xs = view xs of", "    Nil -> 0", "    Cons _ xt -> 1 + count xt"
     , "eat : Any a => (view (a -> Int), linear List a) -> Int", "eat f xs = open xs of", "    Nil -> 0", "    Cons x xt -> f x + eat f xt"

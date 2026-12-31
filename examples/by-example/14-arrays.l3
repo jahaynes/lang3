@@ -1,43 +1,43 @@
-import Arrays (Array, newArray, get, set, freeArray)
+import Collections.Array (Array) qualified as A (free, get, make, set)
 import Collections.List (List(..), foldl)
 import Show (show, showList, leftOver)
 
 -- Primes up to n.
 primes : Int -> List Int
 primes n =
-    let marks = sieve 2 n (newArray (n + 1) True)
+    let marks = sieve 2 n (A.make (n + 1) True)
     let found = marked 2 n marks
-    freeArray marks
+    A.free marks
     found
 
 sieve : (Int, Int, Array Bool) -> Array Bool
 sieve p n marks =
     if p * p > n then marks
-    else if get p marks then sieve (p + 1) n (cross (p * p) p n marks)
+    else if A.get p marks then sieve (p + 1) n (cross (p * p) p n marks)
     else sieve (p + 1) n marks
 
 cross : (Int, Int, Int, Array Bool) -> Array Bool
-cross k p n marks = if k > n then marks else cross (k + p) p n (set k False marks)
+cross k p n marks = if k > n then marks else cross (k + p) p n (A.set k False marks)
 
 marked : (Int, Int, view Array Bool) -> List Int
 marked k n marks =
     if k > n then Nil
-    else if get k marks then Cons k (marked (k + 1) n marks)
+    else if A.get k marks then Cons k (marked (k + 1) n marks)
     else marked (k + 1) n marks
 
 ways : (view List Int, Int) -> Int
 ways coins amount =
-    let table = foldl (\t coin. using coin coin amount t) (set 0 1 (newArray (amount + 1) 0)) coins
-    let n = get amount table
-    freeArray table
+    let table = foldl (\t coin. using coin coin amount t) (A.set 0 1 (A.make (amount + 1) 0)) coins
+    let n = A.get amount table
+    A.free table
     n
 
 using : (Int, Int, Int, Array Int) -> Array Int
 using coin k amount t =
     if k > amount then t
     else
-        let n = get k t + get (k - coin) t
-        using coin (k + 1) amount (set k n t)
+        let n = A.get k t + A.get (k - coin) t
+        using coin (k + 1) amount (A.set k n t)
 
 main () =
     showList "primes to 50" (primes 50)

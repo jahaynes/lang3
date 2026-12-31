@@ -93,20 +93,32 @@ tests = testGroup "Parse.Module"
             [Fun "f" (call "==" (call "<" (var "a") (var "b")) (var "c"))]
 
     , testCase "data definition" $
-        dataDefnsAre "List a = Nil | Cons a (List a)"
+        dataDefnsAre "data List a = Nil | Cons a (List a)"
             [DataDefn "List" ["a"]
                 [ DCon "Nil" []
                 , DCon "Cons" [TyVar "a", TyApp (TyCon "List") (TyVar "a")]
                 ]]
 
     , testCase "data definition over several lines" $
-        dataDefnsAre "Either a b\n  = Left a\n  | Right b\nBool2 = T | F"
+        dataDefnsAre "data Either a b\n  = Left a\n  | Right b\ndata Bool2 = T | F"
             [ DataDefn "Either" ["a", "b"] [DCon "Left" [TyVar "a"], DCon "Right" [TyVar "b"]]
             , DataDefn "Bool2" [] [DCon "T" [], DCon "F" []]
             ]
 
+    , testCase "a newtype has one constructor, with one field" $ do
+        parsed "newtype Id a = Id a\nlinear newtype File = File Int\ndata Box a = Box a" $ \pm ->
+            (getNewtypes pm, getLinears pm) @?= (S.fromList ["Id", "File"], S.fromList ["File"])
+        refused "one constructor, with one field" "1:14" "newtype A = A"
+        refused "one constructor, with one field" "1:19" "newtype A = A Int Int"
+        refused "one constructor, with one field" "1:19" "newtype A = A Int | B Int"
+        refused "one constructor, with one field" "2:1" "newtype A = A\nmain = 3"
+
+    , testCase "a type's definition has to say which it is" $ do
+        refused "starts with data or newtype" "1:3" "A = A Int"
+        parsed "data = 1\nnewtype x = x" $ \pm -> map (\(Fun f _) -> f) (getFunDefns pm) @?= ["data", "newtype"]
+
     , testCase "nullary constructor doesn't take the next line" $
-        dataDefnsAre "Unit = Unit\nOther = Other"
+        dataDefnsAre "data Unit = Unit\ndata Other = Other"
             [ DataDefn "Unit"  [] [DCon "Unit" []]
             , DataDefn "Other" [] [DCon "Other" []]
             ]
@@ -193,7 +205,7 @@ tests = testGroup "Parse.Module"
         typeSigsAre "f : List (a, b) -> c" [TypeSig "f" [] (tyArr [TyApp (TyCon "List") (pair TyCon "a" "b")] (TyVar "c"))]
 
     , testCase "pairs print as they're written" $
-        roundTrips "(,) a b = (,) a b\n\
+        roundTrips "data (,) a b = (,) a b\n\
                    \f : ((a, b), linear (a, List (a, b)), (a, b, c)) -> (b, a)\n\
                    \f p q r = case p of\n\
                    \    (x, (y, 1)) -> (y, x)"
@@ -282,7 +294,7 @@ tests = testGroup "Parse.Module"
                 , Fun "main"            (int 1) ]
 
     , testCase "mixed module" $
-        case runModule "Maybe a = Nothing | Just a\nid : a -> a\nid x = x\nmain = id 1" of
+        case runModule "data Maybe a = Nothing | Just a\nid : a -> a\nid x = x\nmain = id 1" of
             Left err -> assertFailure $ "parse error: " <> C8.unpack err
             Right pm -> do
                 getDataDefns pm @?= [DataDefn "Maybe" ["a"] [DCon "Nothing" [], DCon "Just" [TyVar "a"]]]
@@ -321,8 +333,11 @@ tests = testGroup "Parse.Module"
             , "       a" ]
 
     , testCase "pretty-printed module reparses to the same module" $
-        roundTrips "List a = Nil | Cons a (List a)\n\
-                   \Pair a b = Pair a b\n\
+        roundTrips "data List a = Nil | Cons a (List a)\n\
+                   \data Pair a b = Pair a b\n\
+                   \newtype Money = Money Int\n\
+                   \linear newtype File = File Int\n\
+                   \linear data Two = Two Int Int\n\
                    \len : List a -> Int\n\
                    \len xs = 0\n\
                    \apply : (a -> b, a) -> Int -> b\n\
@@ -349,6 +364,14 @@ parsed src k =
     case runModule src of
         Left err -> assertFailure $ "parse error: " <> C8.unpack err
         Right pm -> k pm
+
+-- | With this in the error, and it starting here.
+refused :: ByteString -> ByteString -> ByteString -> Assertion
+refused why at src =
+    case runModule src of
+        Right _                                                         -> assertFailure (C8.unpack src <> " parses")
+        Left err | why `C8.isInfixOf` err, (at <> ":") `C8.isPrefixOf` err -> pure ()
+                 | otherwise                                            -> assertFailure (C8.unpack err)
 
 roundTrips :: ByteString -> Assertion
 roundTrips src = parsed src $ \pm ->

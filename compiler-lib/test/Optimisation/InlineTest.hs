@@ -58,7 +58,7 @@ tests = testGroup "Inline"
     -- might not come, or nothing would free it.
     , testCase "what's linear is opened if it's made" $ do
         fs <- program inlined (C8.unlines
-            [ "linear File = File Int", "close : File -> Int", "close f = open f of", "    File n -> n"
+            [ "linear data File = File Int", "close : File -> Int", "close f = open f of", "    File n -> n"
             , "loop : Int -> Int", "loop n = if n == 0 then 0 else loop (n - 1)"
             , "f : Int -> Int", "f n =", "    let x = File n", "    let a = loop n", "    let y = x", "    a + close y", "main = f 1" ])
         let made   = length [ () | f <- fs, CDataCon _ "Main.File" _ <- complex f ]
@@ -67,7 +67,7 @@ tests = testGroup "Inline"
         opened @?= made
 
     , testCase "what's opened where it's made isn't made" $ do
-        fs <- program inlined "linear File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nmain = close (File 1)"
+        fs <- program inlined "linear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nmain = close (File 1)"
         length [ () | f <- fs, CDataCon _ "Main.File" _ <- complex f ] @?= 0
 
     , testCase "a top-level value is still one" $ do
@@ -135,7 +135,7 @@ tests = testGroup "Inline"
 
 list :: ByteString
 list = C8.unlines
-    [ "List a = Nil | Cons a (List a)"
+    [ "data List a = Nil | Cons a (List a)"
     , "map : (a -> b, List a) -> List b"
     , "map f xs = case xs of"
     , "    Nil -> Nil"

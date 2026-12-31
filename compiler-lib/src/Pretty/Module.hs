@@ -15,9 +15,9 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.List               (intersperse)
 
 buildModule :: (Eq s, Show s) => (s -> ByteString) -> Module (Expr t s) s -> Builder
-buildModule toBS (Module dds fos tss fds _ _ _ prs _ ls) =
+buildModule toBS (Module dds fos tss fds _ _ _ prs _ ls ns) =
     mconcat . intersperse "\n\n" $
-           [ (if any (== t) ls then "linear " else "") <> buildDataDefn toBS d | d@(DataDefn t _ _) <- dds ]
+           [ (if any (== t) ls then "linear " else "") <> (if any (== t) ns then "newtype " else "data ") <> buildDataDefn toBS d | d@(DataDefn t _ _) <- dds ]
         <> map (("foreign " <>) . buildTypeSig toBS) fos
         <> map (("primitive " <>) . buildTypeSig toBS) prs
         <> map funWithSig fds

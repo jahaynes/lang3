@@ -1,6 +1,6 @@
 export (Tree(..), insert, contains, lookupOr, count, remove)
 
-Tree k v = Leaf | Branch k v (Tree k v) (Tree k v)
+data Tree k v = Leaf | Branch k v (Tree k v) (Tree k v)
 
 insert : Ord k => (k, v, linear Tree k v) -> linear Tree k v
 insert k v t = open t of

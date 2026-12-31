@@ -78,5 +78,5 @@ The interpreters don't free arenas either. That matters less, as they're for tes
   function, and never free it. Both are refused now.
 - **The optimisations were written before linear types, and aren't proved.** `Linear` found the inliner leaving out an
   `open` and not what it frees. An `open` now only goes when the constructor is written where it's opened. `native.sh` also
-  compares native code, with and without inlining, with what the interpreter gives, for programs from `Linear` and
+  compares native code, with and without optimisations, with what the interpreter gives, for programs from `Linear` and
   `Fuzz`, and counts the linear cells left.

@@ -1,8 +1,8 @@
 export (Heap(..), Popped(..), join, push, pop)
 
-Heap a = Empty | Node a (Heap a) (Heap a)
+data Heap a = Empty | Node a (Heap a) (Heap a)
 
-linear Popped a = Done | Popped a (linear Heap a)
+linear data Popped a = Done | Popped a (linear Heap a)
 
 join : (Any a, Ord a) => (linear Heap a, linear Heap a) -> linear Heap a
 join g h = open g of

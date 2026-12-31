@@ -2,22 +2,11 @@ import Algorithms.Sort.Merge qualified as M (sort)
 import Collections.List (List(..)) qualified as L
 import Collections.Map (Map) qualified as M
 import Core.Bytes qualified as B
+import Core.Down (Down(..))
 import Core.Int qualified as I
 
 -- How often each word is in the input, most often first. Counting a word makes new
 -- nodes for the map, and the old ones stay, so it needs memory for each word.
-
-Count = Count Int Bytes
-
-instance Eq Count
-    (==) a b = case a of
-        Count m s -> case b of
-            Count n t -> m == n && s == t
-
-instance Ord Count
-    (<=) a b = case a of
-        Count m s -> case b of
-            Count n t -> if m == n then s <= t else m > n
 
 -- Where the word that has the byte at k ends.
 wordEnd : (view Bytes, Int) -> Int
@@ -48,6 +37,6 @@ countLines m =
 main () =
     let counts = countLines empty
     @out
-    let sorted = M.sort @out (M.foldr @out (\w n cs. Cons (Count n w) cs) Nil counts)
+    let sorted = M.sort @out (M.foldr @out (\w n cs. Cons (Down n, w) cs) Nil counts)
     iter (\c. case c of
-        Count n w -> putLine @out ((<>) @out (I.toDecimal @out n) ((<>) @out " " w))) sorted
+        (Down n, w) -> putLine @out ((<>) @out (I.toDecimal @out n) ((<>) @out " " w))) sorted

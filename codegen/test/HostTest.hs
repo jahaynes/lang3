@@ -6,7 +6,7 @@ import CodeGen.Platform           (Platform (..), buildExecutable)
 import CodeGen.Platforms          (linuxX86_64, thisPlatform)
 import CodeGen.RegisterMachine    (registerMachine)
 import Core.Module                (ModuleName (..))
-import Loader                     (loadSource, loadWith)
+import Loader                     (libraryDir, loadSource, loadWith)
 import Optimisation               (Optimisations, allOptimisations)
 import TypeSystem.CheckProgram    (checkProgram)
 
@@ -114,8 +114,8 @@ tests = testGroup "PortableHostInterface"
         printsTo [] (C8.unlines
             [ "import Collections.List (List(..))"
             , "import Core.Slice (Slice) qualified as S (fromBytes, at, drop)"
-            , "Result a = Failed | Parsed a Slice"
-            , "Parser e a = Parser (Slice ->e Result a)"
+            , "data Result a = Failed | Parsed a Slice"
+            , "data Parser e a = Parser (Slice ->e Result a)"
             , "class Later f"
             , "    later : (a ->e b, f{e} a) -> f{e} b"
             , "instance Later Parser"
@@ -132,7 +132,7 @@ tests = testGroup "PortableHostInterface"
             , "    Parser g -> case g (S.fromBytes s) of"
             , "        Failed -> 0 - 1"
             , "        Parsed n _ -> n"
-            , "Stream r e a = Stream (((r, a) ->e r, r) ->e r)"
+            , "data Stream r e a = Stream (((r, a) ->e r, r) ->e r)"
             , "instance Later (Stream r)"
             , "    later f s = case s of"
             , "        Stream g -> Stream (\\step acc. g (\\r x. step r (f x)) acc)"
@@ -376,13 +376,136 @@ tests = testGroup "PortableHostInterface"
                 prelude = \case
                     ModuleName ["Core"] -> Right "import Core.Bool\nexport (Int, Bool(..))"
                     _                   -> Right b
-        withBool "Bool = False | True" >>= (@?= Right ())
-        withBool "Bool = True | False" >>= (@?= Left "the prelude has to define Bool = False | True, in that order")
+        withBool "data Bool = False | True" >>= (@?= Right ())
+        withBool "data Bool = True | False" >>= (@?= Left "the prelude has to define Bool = False | True, in that order")
+
+    , testCase "an array is changed in place, and one from a list has its elements" $ do
+        c <- memoryC
+        printsTo [c] (arrays <> C8.unlines
+            [ "main () ="
+            , "    let a = A.make 4 7 |> A.set 0 1 |> A.modify 3 (\\n. n * 2)"
+            , "    let b = A.fromList (Cons True (Cons False (Cons True Nil)))"
+            , "    let c = A.fromList (Cons 255w Nil)"
+            , "    let d = A.make 0 5"
+            , "    putLine (I.toDecimal (A.fold (\\n x. n * 100 + x) 0 a))"
+            , "    putLine (I.toDecimal (A.fold (\\n x. n * 2 + (if x then 1 else 0)) 0 b))"
+            , "    putLine (I.toDecimal (toInt (A.get 0 c) + A.size b * 1000))"
+            , "    putLine (I.toDecimal (A.fold (+) 0 d))"
+            , "    A.free a"
+            , "    A.free b"
+            , "    A.free c"
+            , "    A.free d"
+            ]) "" "1070714\n5\n3255\n0\n"
+
+    , testCase "an array is mapped, swapped and copied" $ do
+        c <- memoryC
+        printsTo [c] (arrays <> C8.unlines
+            [ "digits : view A.Array Int -> Bytes"
+            , "digits a = I.toDecimal (A.fold (\\n x. n * 10 + x) 0 a)"
+            , "bits : view A.Array Bool -> Bytes"
+            , "bits a = I.toDecimal (A.fold (\\n x. n * 10 + (if x then 1 else 0)) 0 a)"
+            , "main () ="
+            , "    let a = A.generate 5 (\\k. k + 1)"
+            , "    let b = A.copy a |> A.map (\\n. n + 1) |> A.swap 0 4"
+            , "    putLine (digits a)"
+            , "    putLine (digits b)"
+            -- An Int takes 8 bytes and a Bool 1, so these can't be in the same memory.
+            , "    let c = A.map (\\n. n > 3) b"
+            , "    putLine (bits c)"
+            , "    let d = A.mapWithIndex (\\k x. if x then k else 9) c"
+            , "    putLine (digits d)"
+            , "    putLine (I.toDecimal (A.foldWithIndex (\\n k x. n + k * x) 0 a))"
+            , "    putLine (I.toDecimal (foldl (\\n x. n * 10 + x) 0 (A.toList a)))"
+            , "    A.free a"
+            , "    A.free d"
+            ]) "" "12345\n63452\n10110\n9239\n40\n12345\n"
+
+    , testCase "and what's made on the way to its elements is freed" $ do
+        c <- memoryC
+        printsTo [c] ("import Core.Allocator qualified as M (bytesHeld)\nimport Core.Bytes qualified as B\n" <> arrays <> C8.unlines
+            [ "held : Int ->IO Int"
+            , "held n ="
+            , "    @a"
+            , "    let xs = A.generate @a n (\\k. B.length (I.toDecimal k)) |> A.map @a (\\k. A.Byte (toWord k)) |> A.map @a (\\b. case b of A.Byte w -> A.Byte (w + 1w))"
+            , "    let used = M.bytesHeld @a ()"
+            , "    let total = A.fold @a (\\k b. case b of A.Byte w -> k + toInt w) 0 xs"
+            , "    A.free xs"
+            , "    if total > n then used else 0 - 1"
+            , "main () ="
+            , "    let few = held 1000"
+            , "    putLine (if few >= 0 && held 2000 == few then \"yes\" else \"no\")"
+            ]) "" "yes\n"
+
+    , testCase "or has nothing in it" $ do
+        c <- memoryC
+        printsTo [c] (arrays <> C8.unlines
+            [ "main () ="
+            , "    let a = A.generate 0 (\\k. k) |> A.map (\\n. n > 3)"
+            , "    let b = A.fromList Nil |> A.map (\\n. n + 1)"
+            , "    let c = A.copy b"
+            , "    putLine (I.toDecimal (A.size a + A.size b + A.size c + length (A.toList c)))"
+            , "    A.free a"
+            , "    A.free b"
+            , "    A.free c"
+            ]) "" "0\n"
+
+    , testCase "a Byte is packed, and can't be more than 255" $ do
+        c <- memoryC
+        let source w = arrays <> "main () =\n    let a = A.make 3 (A.Byte 255w) |> A.set 1 (A.Byte " <> w <> ")\n    let n = A.fold (\\n x. case x of A.Byte b -> n * 1000 + toInt b) 0 a\n    A.free a\n    putLine (I.toDecimal n)"
+        printsTo [c] (source "7w") "" "255007255\n"
+        runWithErrors [c] (source "256w") "" >>= (@?= Right (ExitFailure 1, "", "a Byte can't be more than 255\n"))
+
+    , testCase "an index outside an array is an error" $ do
+        c <- memoryC
+        mapM_ (\e -> runWithErrors [c] (arrays <> "main () =\n    let a = A.make 3 0" <> e <> "\n    let n = A.get 0 a\n    A.free a\n    putLine (I.toDecimal n)") ""
+                >>= (@?= (e, Right (ExitFailure 1, "", "index out of range\n"))) . (,) e)
+            [ " |> A.set 3 1", " |> A.set (0 - 1) 1", " |> A.swap 0 3", " |> A.modify 3 (\\n. n)" ]
+
+    , testCase "a buffer is filled again and again, and bytes taken from it are a copy" $ do
+        c <- memoryC
+        printsTo [c] (C8.unlines
+            [ "import Collections.Array (Byte(..)) qualified as A"
+            , "import Collections.Buffer qualified as B"
+            , "main () ="
+            , "    let one = B.fill (A.make 4 (Byte 0w))"
+            , "    let kept = B.toBytes 1 3 one"
+            , "    let two = B.fill one"
+            , "    B.write 0 (A.size two) two"
+            , "    putLine kept"
+            , "    let three = B.fill two"
+            , "    putLine (if A.size three == 0 then \"end\" else \"more\")"
+            , "    A.free three"
+            ]) "abcdef" "efbc\nend\n"
+
+    , testCase "sift keeps what it's told to, from one chunk to the next" $ do
+        c <- memoryC
+        let source = "import Collections.Buffer (Choice(..)) qualified as B\nmain () = case B.sift (\\n _ _. n + 1) (\\_ b. if b == 45w then Drop else if b == 35w then DropLine else Keep) 0 of\n    (n, last) -> putLine (if n == 7 then \"seven\" else if last == 10w then \"newline\" else \"other\")"
+        printsTo [c] source "a-b--c-" "abcseven\n"
+        printsTo [c] source "" "newline\n"
+        printsTo [c] source "a#b-c\n#\nd#" "a\n\ndseven\n"
+        printsTo [c] source (C8.concat (replicate 50000 "ab-")) (C8.concat (replicate 50000 "ab") <> "other\n")
+        -- What's left out of a line can be in more than one chunk.
+        printsTo [c] source ("a#" <> C8.replicate 200000 'x' <> "\nb\n") "a\nb\nnewline\n"
+
+    , testCase "and it's given each byte with the one before" $ do
+        c <- memoryC
+        printsTo [c] "import Collections.Buffer (Choice(..)) qualified as B\nmain () = case B.sift (\\_ before b. if before == b then 1 else 0) (\\same _. if same == 1 then Drop else Keep) 0 of\n    (_, _) -> putLine \"\"" "\naabbbc" "abc\n"
+
+    , testCase "a program is given its arguments" $ do
+        c <- libraryDir >>= \lib -> C8.readFile (lib </> "System" </> "args.c")
+        printsTo [c] "import Collections.List (length)\nimport Core.Int qualified as I\nimport System.Args (args)\nmain () = putLine (I.toDecimal (length (args ())))" "" "0\n"
 
     , testCase "a symbol includes its module, so two modules can use one name" $
         map (\n -> hostSymbol (HostFunction n [] HostUnit)) ["Main.f", "List.f", "Data.List.f"]
             @?= ["l3_host_Main_f", "l3_host_List_f", "l3_host_Data_List_f"]
     ]
+
+-- | The C for the standard library's arrays and buffers.
+memoryC :: IO ByteString
+memoryC = libraryDir >>= \lib -> C8.readFile (lib </> "Collections" </> "memory.c")
+
+arrays :: ByteString
+arrays = "import Collections.Array qualified as A\nimport Collections.List (List(..), foldl, length)\nimport Core.Int qualified as I\n"
 
 selfCalls :: ByteString
 selfCalls = C8.unlines

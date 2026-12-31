@@ -48,7 +48,7 @@ tests = testGroup "Pipeline"
 
     , testCase "only the prelude's functions are from the prelude" $
         compiled (C8.unlines
-            [ "Box = Box Int"
+            [ "data Box = Box Int"
             , "instance Eq Box"
             , "    (==) a b = True"
             , "class Size a"
@@ -121,7 +121,7 @@ tests = testGroup "Pipeline"
             rejectsWith "main () =\n    putLine \"a\"\n    _" "In <main>: 3:5: main has a hole _ : Int"
 
         , testCase "in an instance" $
-            rejectsWith "Box = Box Int\ninstance Eq Box\n    (==) a b = _\nmain = 1"
+            rejectsWith "data Box = Box Int\ninstance Eq Box\n    (==) a b = _\nmain = 1"
                 "In <main>: 3:16: instance Eq Box has a hole _ : Bool\n    a : Box\n    b : Box"
 
         , testCase "with a let's variables, and not a () or _ parameter" $ do
@@ -132,29 +132,29 @@ tests = testGroup "Pipeline"
     , testGroup "a missing instance"
 
         [ testCase "names the definition and the operator" $
-            rejectsWith "List a = Nil | Cons a (List a)\nf : List Int -> Bool\nf xs = xs == xs\nmain = 1"
+            rejectsWith "data List a = Nil | Cons a (List a)\nf : List Int -> Bool\nf xs = xs == xs\nmain = 1"
                 "In <main>: 3:11: f needs Eq (List Int) for its use of ==, but there is no such instance"
 
         , testCase "names a function's use" $
-            rejectsWith "List a = Nil | Cons a (List a)\nhas x xs = case xs of\n  Nil -> False\n  Cons y ys -> x == y\nf = has (\\z. z) Nil\nmain = 1"
+            rejectsWith "data List a = Nil | Cons a (List a)\nhas x xs = case xs of\n  Nil -> False\n  Cons y ys -> x == y\nf = has (\\z. z) Nil\nmain = 1"
                 "In <main>: 5:5: f needs Eq (a0 -> a0) for its use of has, but there is no such instance"
 
         , testCase "names the instance it got stuck at" $
-            rejectsWith "List a = Nil | Cons a (List a)\ninstance Eq a => Eq (List a)\n    (==) xs ys = True\nf = Cons (\\z. z + 1) Nil == Nil\nmain = 1"
+            rejectsWith "data List a = Nil | Cons a (List a)\ninstance Eq a => Eq (List a)\n    (==) xs ys = True\nf = Cons (\\z. z + 1) Nil == Nil\nmain = 1"
                 "In <main>: 4:26: f needs Eq (List (Int -> Int)) for its use of ==, which needs Eq (Int -> Int), but there is no such instance"
 
         , testCase "in an instance's method, names the instance" $
-            rejectsWith "Pair a b = Pair a b\ninstance Eq (Pair a b)\n    (==) p q = case p of\n        Pair x y -> case q of\n            Pair u v -> x == u\nmain = 1"
+            rejectsWith "data Pair a b = Pair a b\ninstance Eq (Pair a b)\n    (==) p q = case p of\n        Pair x y -> case q of\n            Pair u v -> x == u\nmain = 1"
                 "In <main>: 3:5: instance Eq (Pair a b) needs Eq a, which its context doesn't provide"
 
         , testCase "qualifies other modules' names" $
-            rejectsWithModules [("A", "export (T(..))\nT = T")] "import A\nf = T == T\nmain = 1"
+            rejectsWithModules [("A", "export (T(..))\ndata T = T")] "import A\nf = T == T\nmain = 1"
                 "In <main>: 2:7: f needs Eq A.T for its use of ==, but there is no such instance"
         ]
     ]
 
 list :: ByteString
-list = "List a = Nil | Cons a (List a)\n"
+list = "data List a = Nil | Cons a (List a)\n"
 
 int, bool :: MType ByteString
 int  = MTyCon "Int"

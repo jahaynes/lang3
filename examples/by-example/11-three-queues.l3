@@ -9,7 +9,7 @@ class Any f => Frontier f
     add : (At, f At) -> f At
     take : f At -> Took (f At)
 
-linear Took q = None | Took At q
+linear data Took q = None | Took At q
 
 search : (Any f, Frontier f) => (view Tree Int (List Edge), f At, linear Tree Int Int) -> linear Tree Int Int
 search graph queue found = open take queue of
@@ -33,14 +33,18 @@ addAll d edges queue = foldl (\q e. case e of
     Edge to far -> add (At (d + far) to) q) queue edges
 
 -- The nearest first: Dijkstra's search.
-instance Frontier (linear Heap)
-    add at h = push at h
-    take h = open pop h of
-        Done -> None
-        Popped at rest -> Took at rest
+linear newtype Nearest a = Nearest (linear Heap a)
+
+instance Frontier Nearest
+    add at q = open q of
+        Nearest h -> Nearest (push at h)
+    take q = open q of
+        Nearest h -> open pop h of
+            Done -> None
+            Popped at rest -> Took at (Nearest rest)
 
 -- The oldest first. If every edge is 1, this finds the fewest steps.
-linear Queue a = Queue (linear List a) (linear List a)
+linear data Queue a = Queue (linear List a) (linear List a)
 
 instance Frontier Queue
     add at q = open q of
@@ -53,11 +57,15 @@ instance Frontier Queue
                 Cons at rest -> Took at (Queue rest Nil)
 
 -- The newest first. This only finds what can be reached.
-instance Frontier (linear List)
-    add at s = Cons at s
-    take s = open s of
-        Nil -> None
-        Cons at rest -> Took at rest
+linear newtype Stack a = Stack (linear List a)
+
+instance Frontier Stack
+    add at q = open q of
+        Stack s -> Stack (Cons at s)
+    take q = open q of
+        Stack s -> open s of
+            Nil -> None
+            Cons at rest -> Took at (Stack rest)
 
 -- How far 5 is from 1, by the search that the queue decides.
 farBy : (Any f, Frontier f) => f At -> Int
@@ -67,16 +75,8 @@ farBy empty =
     drop found
     far
 
--- These say which kind they are. A bare Empty or Nil would be taken as an ordinary one,
--- which isn't a Frontier.
-emptyHeap : () -> linear Heap At
-emptyHeap () = Empty
-
-emptyStack : () -> linear List At
-emptyStack () = Nil
-
 main () =
-    show "nearest first" (farBy (emptyHeap ()))
+    show "nearest first" (farBy (Nearest Empty))
     show "oldest first" (farBy (Queue Nil Nil))
-    show "newest first" (farBy (emptyStack ()))
+    show "newest first" (farBy (Stack Nil))
     leftOver ()

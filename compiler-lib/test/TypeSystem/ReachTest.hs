@@ -52,7 +52,7 @@ tests = testGroup "Reach"
 
         , testCase "a function in a data type" $
             refused "may still need what's in @tmp"
-                "F a = F (Int -> a)\nf : Int -> F (List Int)\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    F (\\k. xs)\nmain = 0"
+                "data F a = F (Int -> a)\nf : Int -> F (List Int)\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    F (\\k. xs)\nmain = 0"
 
         , testCase "a list, from a function with no signature" $
             refused "may still need what's in @tmp"
@@ -64,7 +64,7 @@ tests = testGroup "Reach"
 
         , testCase "what a class's method gets out of something" $
             refused "may still need what's in @tmp"
-                "W = W (List Int)\nclass G a\n    get : a -> List Int\n\ninstance G W\n    get w = case w of\n        W xs -> xs\n\ng : G a => a -> List Int\ng x = get x\nf : Int -> List Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    g (W xs)\nmain = 0"
+                "data W = W (List Int)\nclass G a\n    get : a -> List Int\n\ninstance G W\n    get w = case w of\n        W xs -> xs\n\ng : G a => a -> List Int\ng x = get x\nf : Int -> List Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    g (W xs)\nmain = 0"
 
         , testCase "a list in every element of a new one" $
             refused "may still need what's in @tmp"
@@ -88,7 +88,7 @@ tests = testGroup "Reach"
 
         , testCase "what's taken out of a data type's function" $
             refused "may still need what's in @tmp"
-                "F = F (Int -> List Int)\nf : Int -> List Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    case F (\\k. xs) of\n        F h -> h 0\nmain = 0"
+                "data F = F (Int -> List Int)\nf : Int -> List Int\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    case F (\\k. xs) of\n        F h -> h 0\nmain = 0"
 
         , testCase "what a fold's step holds" $
             refused "may still need what's in @tmp"
@@ -152,7 +152,7 @@ tests = testGroup "Reach"
     , testGroup "view makes no difference to what's ordinary, which can be kept"
 
         [ testCase "a parameter" $
-            accepted "Rose a = Rose a (List (Rose a))\nf : view Rose a -> Rose a\nf xs = xs\nmain = 0"
+            accepted "data Rose a = Rose a (List (Rose a))\nf : view Rose a -> Rose a\nf xs = xs\nmain = 0"
 
         , testCase "inside something new" $
             accepted "f : view a -> Maybe a\nf x = Just x\nmain = 0"
@@ -311,19 +311,19 @@ tests = testGroup "Reach"
 
         , testCase "nor of a class of type constructors" $
             refused "may still need what's in @tmp"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nF a = F Bytes a\nclass G f\n    seen : f Int -> Bytes\ninstance G F\n    seen x = case x of\n        F s _ -> s\nh : G f => (() -> f Int) -> Bytes\nh mk =\n    @tmp\n    seen (mk @tmp ())\nmain = 0"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\ndata F a = F Bytes a\nclass G f\n    seen : f Int -> Bytes\ninstance G F\n    seen x = case x of\n        F s _ -> s\nh : G f => (() -> f Int) -> Bytes\nh mk =\n    @tmp\n    seen (mk @tmp ())\nmain = 0"
 
         , testCase "two types that turn out to be one" $
             refused "may still need what's in @tmp"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nT a = T a Bytes\nfstT : view T a -> a\nfstT t = view t of\n    T x _ -> x\nf : ((view T Bytes) -> Bytes, Int) -> Bytes\nf g n =\n    @tmp\n    g (T (bang @tmp \"hello\") \"a\")\nmain = 0"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\ndata T a = T a Bytes\nfstT : view T a -> a\nfstT t = view t of\n    T x _ -> x\nf : ((view T Bytes) -> Bytes, Int) -> Bytes\nf g n =\n    @tmp\n    g (T (bang @tmp \"hello\") \"a\")\nmain = 0"
 
         , testCase "what a callback might keep" $
             refused "isn't a top-level function, so it's taken to keep all"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nBox a = Box a\nunBox : view Box a -> a\nunBox b = view b of\n    Box x -> x\nneed : ((() -> a), (view a -> b), (b -> Int)) -> Int\nneed mk cb k =\n    let r =\n            @tmp\n            cb (mk @tmp ())\n    k r\nexp : ((() -> Box Bytes, (view Box Bytes -> Bytes), Bytes -> Int) -> Int) -> Int\nexp h = h (\\u. Box (bang \"hello\")) unBox (\\s. if s == \"hello!\" then 1 else 0)\nmain () = exp need"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\ndata Box a = Box a\nunBox : view Box a -> a\nunBox b = view b of\n    Box x -> x\nneed : ((() -> a), (view a -> b), (b -> Int)) -> Int\nneed mk cb k =\n    let r =\n            @tmp\n            cb (mk @tmp ())\n    k r\nexp : ((() -> Box Bytes, (view Box Bytes -> Bytes), Bytes -> Int) -> Int) -> Int\nexp h = h (\\u. Box (bang \"hello\")) unBox (\\s. if s == \"hello!\" then 1 else 0)\nmain () = exp need"
 
         , testCase "what a function in data gives back" $
             refused "may still need what's in @tmp"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nFn a b = Fn (a -> b)\napp : (Fn a b, a) -> b\napp f x = case f of\n    Fn g -> g x\nf : Int -> Bytes\nf n =\n    @tmp\n    app (Fn (\\x. x)) (bang @tmp \"hello\")\nmain = 0"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\ndata Fn a b = Fn (a -> b)\napp : (Fn a b, a) -> b\napp f x = case f of\n    Fn g -> g x\nf : Int -> Bytes\nf n =\n    @tmp\n    app (Fn (\\x. x)) (bang @tmp \"hello\")\nmain = 0"
 
         , testCase "a function that only has an arena" $
             refused "may still need what's in @b"
@@ -339,7 +339,7 @@ tests = testGroup "Reach"
 
         , testCase "part of what's of a type variable's type, which could have itself in it" $
             refused "may still need what's in @tmp"
-                "Shape a = Shape Int\nD = D (Shape D)\nf : (a -> Shape a, () -> a) -> Shape a\nf g mk =\n    @tmp\n    g (mk @tmp ())\nshape : D -> Shape D\nshape d = case d of\n    D s -> s\nnum : Shape D -> Int\nnum s = case s of\n    Shape b -> b\nmake : () -> D\nmake () = D (Shape 5)\nmain = 0"
+                "data Shape a = Shape Int\ndata D = D (Shape D)\nf : (a -> Shape a, () -> a) -> Shape a\nf g mk =\n    @tmp\n    g (mk @tmp ())\nshape : D -> Shape D\nshape d = case d of\n    D s -> s\nnum : Shape D -> Int\nnum s = case s of\n    Shape b -> b\nmake : () -> D\nmake () = D (Shape 5)\nmain = 0"
         ]
     ]
 

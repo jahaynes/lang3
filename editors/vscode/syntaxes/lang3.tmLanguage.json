@@ -112,10 +112,12 @@
         },
 
         "data": {
-            "begin": "^(?:([A-Z][A-Za-z0-9]*)|(\\(\\s*\\)))",
+            "begin": "^(?:(linear)\\s+)?(data|newtype)\\s+(?:([A-Z][A-Za-z0-9]*)|(\\([\\s,]*\\)))",
             "beginCaptures": {
-                "1": { "name": "entity.name.type.lang3" },
-                "2": { "name": "entity.name.type.unit.lang3" }
+                "1": { "name": "storage.modifier.lang3" },
+                "2": { "name": "keyword.other.$2.lang3" },
+                "3": { "name": "entity.name.type.lang3" },
+                "4": { "name": "entity.name.type.unit.lang3" }
             },
             "end": "^(?=\\S)(?!--)",
             "patterns": [
@@ -123,7 +125,7 @@
                     "comment": "The constructor can be on a later line than its = or |.",
                     "begin": "[=|]",
                     "beginCaptures": { "0": { "name": "keyword.operator.definition.lang3" } },
-                    "end": "^(?=\\S)(?!--)|([A-Z][A-Za-z0-9]*)|(\\(\\s*\\))|(?=\\S)(?!--)",
+                    "end": "^(?=\\S)(?!--)|([A-Z][A-Za-z0-9]*)|(\\([\\s,]*\\))|(?=\\S)(?!--)",
                     "endCaptures": {
                         "1": { "name": "variable.other.enummember.constructor.lang3" },
                         "2": { "name": "constant.language.unit.lang3" }

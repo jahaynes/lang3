@@ -14,7 +14,7 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 928 in compiler-lib, 154 in interpreters, 179 in codegen
+    stack test                          # 936 in compiler-lib, 158 in interpreters, 192 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
@@ -33,7 +33,9 @@ compiler, the stdlib and `proofs/core/Infer.lean` now follow. `map` is pure, `tr
 **Decided on 2026-12-30:**
 
 - The dataflow pass is gone, and inlining (`Inline.hs`, `WithoutClosures.hs` and `IdleArenas.hs`) stays.
-- `linear File = File Int` is the syntax.
+- `data` or `newtype` starts a type's definition, after `linear` if it's always linear: `linear newtype File = File Int`.
+  A newtype costs nothing: `Optimisation/Unwrap.hs` takes it off, in values and in types, after everything's checked. One
+  that's made from itself stays as `data`. `l3c --no-unwrap` leaves them all. The proof has no newtypes, as to the checker one is `data`.
 - The doc doesn't have `Dup` as a class any more. A type is ordinary or it isn't, as in the compiler. The proof still
   calls that `Cap.dup`.
 - A `let` that uses itself has to be written as a function, `let f n = ..`, as in the proof. `let xs = Cons 1 xs` and
@@ -79,6 +81,6 @@ The checker, the language and the standard library, in this order. Breaking chan
 - **`S.fold` keeps every element that it's given**, and `S.iterate`'s stages have no arena. `S.lines` and `S.generate` keep
   only what comes out of the last stage. See `memory-problems.md`.
 - **To decide: should declaring a type `linear` always rule out `Drop`?** It does now. That's right for a `File`, but a type
-  that only holds memory, like an array, then needs a function of its own to free it: see `freeArray` in
-  `examples/by-example/Arrays.l3`.
+  that only holds memory, like an array, then needs a function of its own to free it: see `free` in the
+  library's `Collections/Array.l3`.
 - **Wasm never frees anything**, linear things included. Put off on purpose. See `memory-problems.md`.

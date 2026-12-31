@@ -4,10 +4,10 @@ import Tree (Tree(..))
 export (Edge(..), At(..), roads)
 
 -- To a place, and how far it is.
-Edge = Edge Int Int
+data Edge = Edge Int Int
 
 -- A distance from the start, and the place that's that far.
-linear At = At Int Int
+linear data At = At Int Int
 
 instance Eq At
     (==) a b = view a of

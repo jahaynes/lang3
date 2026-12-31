@@ -258,8 +258,8 @@ block env d t = weighted $
 preamble :: String
 preamble = unlines
     [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (length)"
-    , "Bx a = Bx a", "Pr a b = Pr a b", "Tb a = Tb a Bytes", "Th a = Th (() -> a)", "Fn a b = Fn (a -> b)", "Vw a b = Vw (view a -> b)"
-    , "Se a r = Se (((r, view a) -> r, r) -> r)", "Tl a = Tl a (List Bytes)", "Sl a = Sl (Int -> a)", "unsl : Sl a -> a", "unsl s = case s of", "    Sl g -> g 1"
+    , "newtype Bx a = Bx a", "data Pr a b = Pr a b", "data Tb a = Tb a Bytes", "newtype Th a = Th (() -> a)", "newtype Fn a b = Fn (a -> b)", "newtype Vw a b = Vw (view a -> b)"
+    , "data Se a r = Se (((r, view a) -> r, r) -> r)", "data Tl a = Tl a (List Bytes)", "data Sl a = Sl (Int -> a)", "unsl : Sl a -> a", "unsl s = case s of", "    Sl g -> g 1"
     , "bang : Bytes -> Bytes", "bang s = s <> \"!\"", "dup2 : (view Bytes, view Bytes) -> Bytes", "dup2 a b = copy a <> copy b", "copyb : view Bytes -> Bytes", "copyb s = copy s"
     , "shal : view Bx a -> Bx a", "shal b = view b of", "    Bx x -> Bx x", "unbx : view Bx a -> a", "unbx b = view b of", "    Bx x -> x"
     , "untb : view Tb a -> a", "untb b = view b of", "    Tb x _ -> x", "sndtb : Tb a -> Bytes", "sndtb b = case b of", "    Tb _ x -> x"
@@ -270,7 +270,7 @@ preamble = unlines
     , "class K a", "    mix : (a, Bytes) -> a", "    out : a -> Bytes", "    withf : (a, a -> Int) -> a", ""
     , "instance K Bytes", "    mix x y = y", "    out x = x", "    withf x f = x", ""
     , "instance K (Bx a)", "    mix x y = x", "    out x = \"bx\"", "    withf x f = x", ""
-    , "Tk = Tk (() -> Bytes)", "unk : Tk -> Bytes", "unk t = case t of", "    Tk g -> g ()", "Fk = Fk (Int -> Int)", "unfk : (Fk, Int) -> Int", "unfk t n = case t of", "    Fk g -> g n", "instance K Tk", "    mix x y = Tk (\\_. y)", "    out x = unk x", "    withf x f = Tk (\\_. if f x == 0 then unk x else \"n\")", ""
+    , "newtype Tk = Tk (() -> Bytes)", "unk : Tk -> Bytes", "unk t = case t of", "    Tk g -> g ()", "newtype Fk = Fk (Int -> Int)", "unfk : (Fk, Int) -> Int", "unfk t n = case t of", "    Fk g -> g n", "instance K Tk", "    mix x y = Tk (\\_. y)", "    out x = unk x", "    withf x f = Tk (\\_. if f x == 0 then unk x else \"n\")", ""
     , "instance K Fk", "    mix x y = Fk (\\n. n + B.length y)", "    out x = \"fn\"", "    withf x f = Fk (\\n. n + f x)", ""
     , "tList : (a -> Int, List a) -> Int", "tList f xs = L.foldl (\\n x. n + f x) 0 xs", "tBx : (a -> Int, Bx a) -> Int", "tBx f b = case b of", "    Bx x -> f x"
     , "tPr : (a -> Int, b -> Int, Pr a b) -> Int", "tPr f g b = case b of", "    Pr x y -> f x + g y", "tTb : (a -> Int, Tb a) -> Int", "tTb f b = case b of", "    Tb x y -> f x + B.length y"

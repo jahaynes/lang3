@@ -13,6 +13,7 @@ import Loader                         (LoadedModule)
 import Optimisation                   (Optimisation (..), Optimisations)
 import Optimisation.IdleArenas        (withoutIdleArenas)
 import Optimisation.Inline            (inlineModules)
+import Optimisation.Unwrap            (unwrap, wrappers)
 import Optimisation.WithoutClosures   (withoutClosures)
 import Transform.Anf                  (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..), anf)
 import Transform.ClosureConvert       (closureConvert)
@@ -48,7 +49,8 @@ compileModules :: Optimisations -> [CheckedModule] -> Either ByteString [(Module
 compileModules optimisations checked = do
     checkInstanceOrigins (map cmInterface checked)
     saturated <- traverse saturate checked
-    ms <- traverse (lower optimisations) (inlineWith optimisations saturated)
+    let unwrapped = map (unwrapWith optimisations (map cmTyped checked)) saturated
+    ms <- traverse (lower optimisations) (inlineWith optimisations unwrapped)
     NModule fs <- link (foreignsOf checked) ms
     pure [ (cmName c, if cmName c == mainModuleName then NModule (gs <> [start fs]) else m)
          | (c, m@(NModule gs)) <- zip checked ms ]
@@ -59,6 +61,12 @@ foreignsOf :: [CheckedModule] -> Set ByteString
 foreignsOf checked = S.fromList [ f | c <- checked, TypeSig f _ _ <- getForeigns (cmTyped c) ]
 
 type Saturated = Module (Expr (MType ByteString) ByteString) ByteString
+
+-- | Given the whole program, for its newtypes.
+unwrapWith :: Optimisations -> [Module a ByteString] -> Saturated -> Saturated
+unwrapWith optimisations mds
+    | Unwrapping `S.member` optimisations = unwrap (wrappers (foldMap getNewtypes mds) (concatMap getDataDefns mds))
+    | otherwise                           = id
 
 inlineWith :: (Functor f, Foldable f) => Optimisations -> f Saturated -> f Saturated
 inlineWith optimisations
@@ -75,7 +83,7 @@ compileTyped :: Optimisations
              -> Module (Expr (Type ByteString) ByteString) ByteString
              -> Either ByteString (NModule (MType ByteString) ByteString)
 compileTyped optimisations typed = do
-    saturated <- monomorphise typed >>= etaSaturateWith mempty
+    saturated <- unwrapWith optimisations [typed] <$> (monomorphise typed >>= etaSaturateWith mempty)
     withStart <$> lower optimisations (runIdentity (inlineWith optimisations (Identity saturated)))
 
 -- | Add the program's start, which calls the entry point, with () if it's a

@@ -1,4 +1,4 @@
-Day = Saturday | Sunday | Monday | Tuesday | Wednesday | Thursday | Friday
+data Day = Saturday | Sunday | Monday | Tuesday | Wednesday | Thursday | Friday
 
 mod : (Int, Int) -> Int
 mod a b = a - a / b * b

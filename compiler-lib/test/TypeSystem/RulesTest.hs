@@ -52,8 +52,8 @@ before = [__i|
         import Collections.List (List(..)) qualified as L
         import Collections.Map (Map) qualified as M
 
-        Node = End | Node Int Node
-        Box a = Box a
+        data Node = End | Node Int Node
+        data Box a = Box a
 
         look : view Node -> Int
         look n = view n of
@@ -118,7 +118,7 @@ examples =
     , ("A3. What a function makes goes in the arena that it's called in, wherever the function was",
         [ [__i|
               -- works
-              Make a = Make (Int -> a)
+              data Make a = Make (Int -> a)
               run : Make a -> a
               run m = case m of
                   Make g -> g 1
@@ -129,7 +129,7 @@ examples =
           |]
         , [__i|
               -- works: it's called in the caller's
-              Make a = Make (Int -> a)
+              data Make a = Make (Int -> a)
               run : Make a -> a
               run m = case m of
                   Make g -> g 1
@@ -138,7 +138,7 @@ examples =
           |]
         , [__i|
               -- refused: may still need what's in @tmp
-              Make a = Make (Int -> a)
+              data Make a = Make (Int -> a)
               run : Make a -> a
               run m = case m of
                   Make g -> g 1
@@ -149,7 +149,7 @@ examples =
           |]
         , [__i|
               -- refused: may still need what's in @tmp
-              Make a = Make (Int -> a)
+              data Make a = Make (Int -> a)
               run : (Int -> Make a) -> a
               run h = case h 1 of
                   Make g -> g 1
@@ -231,8 +231,8 @@ examples =
     , ("C1. The compiler writes every Copy",
         [ [__i|
               -- works
-              Name = Name Bytes (Maybe Int)
-              Tagged a = Tagged a (List Name)
+              data Name = Name Bytes (Maybe Int)
+              data Tagged a = Tagged a (List Name)
               f : Bytes -> Tagged Bytes
               f s =
                   @tmp
@@ -240,13 +240,13 @@ examples =
           |]
         , [__i|
               -- refused: the compiler writes every Copy
-              Name = Name Bytes
+              data Name = Name Bytes
               instance Copy Name
                   copy n = Name (case n of Name b -> copy b)
           |]
         , [__i|
               -- refused: Copy
-              Later = Later (Int -> Int)
+              data Later = Later (Int -> Int)
               f : Later -> Later
               f l = copy l
           |]
@@ -260,7 +260,7 @@ examples =
           |]
         , [__i|
               -- refused: view only goes on a function's parameter
-              Ref a = Ref (view a)
+              data Ref a = Ref (view a)
           |]
         , [__i|
               -- refused: view goes in front of a parameter, and not inside one
@@ -274,7 +274,7 @@ examples =
           |]
         , [__i|
               -- works
-              Looker = Looker (view Node -> Int)
+              data Looker = Looker (view Node -> Int)
               f : (List Looker, Node) -> Int
               f ls n = case ls of
                   Nil -> 0

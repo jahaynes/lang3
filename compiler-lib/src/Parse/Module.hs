@@ -26,8 +26,7 @@ import qualified Data.Set as S
 import qualified Data.Vector as V
 import           Data.Vector     ((!?))
 
-data ModuleElement s = ModuleDataDefn (DataDefn s)
-                     | ModuleLinear (DataDefn s)
+data ModuleElement s = ModuleDataDefn (Declaration s)
                      | ModuleForeign (TypeSig s)
                      | ModulePrimitive (TypeSig s)
                      | ModuleTypeSig (TypeSig s)
@@ -40,8 +39,10 @@ parseDefns = foldMap (uncurry element) . V.toList <$> many ((,) <$> here <*> par
 
     where
     element pos = \case
-        ModuleDataDefn dd@(DataDefn t _ _) -> (at (DataType t)) { getDataDefns = [dd] }
-        ModuleLinear dd@(DataDefn t _ _)   -> (at (DataType t)) { getDataDefns = [dd], getLinears = S.singleton t }
+        ModuleDataDefn (Declaration isLinear isNewtype dd@(DataDefn t _ _)) ->
+            (at (DataType t)) { getDataDefns = [dd]
+                              , getLinears   = S.fromList [ t | isLinear ]
+                              , getNewtypes  = S.fromList [ t | isNewtype ] }
         ModuleForeign ts@(TypeSig f _ _)   -> (at (Function f)) { getForeigns = [ts] }
         ModulePrimitive ts@(TypeSig f _ _) -> (at (Function f) <> at (Signature f)) { getPrimitives = [ts] }
         ModuleTypeSig ts@(TypeSig f _ _)   -> (at (Signature f)) { getTypeSigs = [ts] }
@@ -119,10 +120,10 @@ parseDefn = atLineStart definition <?> "a definition at the start of a line"
              <|> (uncurry ModuleInstance <$> parseInstanceDefn)
              <|> (ModuleForeign <$> parseForeign)
              <|> (ModulePrimitive <$> parsePrimitive)
-             <|> (ModuleLinear <$> parseLinearDefn)
-             <|> (ModuleDataDefn <$> parseDataDefn)
+             <|> (ModuleDataDefn <$> parseDeclaration)
              <|> (ModuleTypeSig <$> parseTypeSig)
              <|> (ModuleFunDefn <$> parseFunDefn)
+             <|> (parseUpperStart *> because "a type's definition starts with data or newtype")
 
 parseClassDefn :: Parser ParseState (ClassDefn ByteString)
 parseClassDefn = do
@@ -168,31 +169,49 @@ parseFunDefn = do
     expr <- parseBlock
     pure $ Fun name (parameters pos params expr)
 
--- | () = () and (,) a b = (,) a b, in the prelude
+-- | data () = () and data (,) a b = (,) a b, in the prelude
 parseDefinedName :: Parser ParseState ByteString
 parseDefinedName = parseUpperStart <|> ("()" <$ parseUnit) <|> parseTupleName
 
-parseDataDefn :: Parser ParseState (DataDefn ByteString)
-parseDataDefn = do
-    name <- atLineStart parseDefinedName
-    parseDefinition name
+-- | Whether it's linear, and whether it's a newtype.
+data Declaration s = Declaration !Bool !Bool (DataDefn s)
 
--- | linear File = File Int: a File is always linear. It's an ordinary name anywhere else.
-parseLinearDefn :: Parser ParseState (DataDefn ByteString)
-parseLinearDefn = atLineStart (token (TLowerStart "linear")) *> notAtLineStart parseUpperStart >>= parseDefinition
+parseDataDefn :: Parser ParseState (DataDefn ByteString)
+parseDataDefn = (\(Declaration _ _ dd) -> dd) <$> parseDeclaration
+
+-- | data Maybe a = Nothing | Just a, newtype Money = Money Int, or either after linear: a File
+-- is always linear, given linear newtype File = File Int. These are ordinary names anywhere
+-- else.
+parseDeclaration :: Parser ParseState (Declaration ByteString)
+parseDeclaration = (atLineStart (word "linear") *> declared True notAtLineStart) <|> declared False atLineStart
+
+    where
+    word = token . TLowerStart
+
+    declared isLinear place = do
+        isNewtype <- place ((False <$ word "data") <|> (True <$ word "newtype"))
+        name      <- notAtLineStart parseDefinedName
+        Declaration isLinear isNewtype <$> (if isNewtype then parseNewtype name else parseDefinition name)
 
 parseDefinition :: ByteString -> Parser ParseState (DataDefn ByteString)
 parseDefinition name = do
-    tyVars <- notAtLineStarts parseLowerStart
-    _      <- notAtLineStart (token TEq)
-    dc1    <- notAtLineStart parseDataConstructor
-    dcs    <- V.toList <$> many (notAtLineStart (token TPipe) *> notAtLineStart parseDataConstructor)
+    tyVars <- notAtLineStarts parseLowerStart <* notAtLineStart (token TEq)
+    dc1    <- parseDataConstructor
+    dcs    <- V.toList <$> many (notAtLineStart (token TPipe) *> parseDataConstructor)
     pure $ DataDefn name tyVars (dc1:dcs)
 
     where
-    parseDataConstructor :: Parser ParseState (DCon ByteString)
-    parseDataConstructor = DCon <$> parseDefinedName
-                                <*> notAtLineStarts parseAtomicType
+    parseDataConstructor = DCon <$> notAtLineStart parseDefinedName <*> notAtLineStarts parseAtomicType
+
+parseNewtype :: ByteString -> Parser ParseState (DataDefn ByteString)
+parseNewtype name = do
+    tyVars <- notAtLineStarts parseLowerStart <* notAtLineStart (token TEq)
+    con    <- notAtLineStart parseDefinedName
+    field  <- notAtLineStart parseAtomicType <|> onlyOne
+    DataDefn name tyVars [DCon con [field]] <$ (atDefinitionsEnd <|> onlyOne)
+
+    where
+    onlyOne = because "a newtype has one constructor, with one field"
 
 parseForeign :: Parser ParseState (TypeSig ByteString)
 parseForeign = token TForeign *> notAtLineStart parseSignature
@@ -301,6 +320,12 @@ notAtLineStart p = Parser $ \ps ->
 
 notAtLineStarts :: Parser ParseState a -> Parser ParseState [a]
 notAtLineStarts p = V.toList <$> many (notAtLineStart p)
+
+atDefinitionsEnd :: Parser ParseState ()
+atDefinitionsEnd = Parser $ \ps ->
+    if isAtLineStart ps || ps_pos ps >= length (ps_positions ps)
+        then success ps ()
+        else failure [] ps
 
 isAtLineStart :: ParseState -> Bool
 isAtLineStart ps =

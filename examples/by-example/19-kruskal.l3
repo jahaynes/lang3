@@ -3,7 +3,7 @@ import Show (show, leftOver)
 import Tree (Tree(..), insert, lookupOr)
 
 -- How long it is, and the two places.
-linear Road = Road Int Int Int
+linear data Road = Road Int Int Int
 
 instance Eq Road
     (==) r s = view r of

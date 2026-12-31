@@ -32,7 +32,7 @@ tests = testGroup "Compile"
             arithmetic "Main.f" "f : (Bool, Bool) -> Bool\nf a b = a || b\nmain = if f True False then 1 else 2" [Or]
 
         , testCase "on a program's own type" $
-            arithmetic "Main.f" "Light = Off | On\nf l = case l of\n    On -> Off\n    _ -> On\nmain = case f On of\n    On -> 1\n    Off -> 2" [Minus]
+            arithmetic "Main.f" "data Light = Off | On\nf l = case l of\n    On -> Off\n    _ -> On\nmain = case f On of\n    On -> 1\n    Off -> 2" [Minus]
 
         , testCase "but not if it would evaluate what a branch wouldn't" $
             function "Main.f" "f : (Bool, Int) -> Bool\nf a n = a && 1 / n == 1\nmain = if f False 0 then 1 else 2" >>= \f ->
@@ -48,7 +48,7 @@ tests = testGroup "Compile"
             traps "Main.f" "f m = case m of\n    Just n -> n\n    Nothing -> 0\nmain = f (Just 1)" 0
 
         , testCase "a type's only constructor" $
-            traps "Main.f" "Box = Box Int\nf b = case b of\n    Box n -> n\nmain = f (Box 1)" 0
+            traps "Main.f" "data Box = Box Int\nf b = case b of\n    Box n -> n\nmain = f (Box 1)" 0
 
         , testCase "unless it's been left out" $
             traps "Main.f" "f o = case o of\n    LT -> 1\n    EQ -> 2\nmain = f (compare 1 2)" 1
@@ -110,7 +110,7 @@ list = MTyApp (MTyCon "Main.List") (MTyCon "Int")
 -- | Compile letrec xs = this in 0.
 recursiveValue :: NExpr (MType ByteString) ByteString -> IO (Either ByteString ())
 recursiveValue xs = do
-    loaded <- loadSource [] "List a = Nil | Cons a (List a)\ntl : List Int -> List Int\ntl xs = case xs of\n    Nil -> Nil\n    Cons _ ys -> ys\nmain = case tl Nil of\n    _ -> 0\n"
+    loaded <- loadSource [] "data List a = Nil | Cons a (List a)\ntl : List Int -> List Int\ntl xs = case xs of\n    Nil -> Nil\n    Cons _ ys -> ys\nmain = case tl Nil of\n    _ -> 0\n"
     checked <- either (assertFailure . C8.unpack) pure (loaded >>= checkProgram)
     ms <- either (assertFailure . C8.unpack) pure (compileModules mempty checked)
     pure (() <$ compileUnits (concatMap (getDataDefns . cmTyped) checked)

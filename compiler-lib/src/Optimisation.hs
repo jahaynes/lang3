@@ -14,7 +14,8 @@ import qualified Data.Set as S
 -- | What can be done to make a program faster. Each can be done without the
 -- others, and none changes what a program does.
 data Optimisation
-    = Inlining  -- ^ see 'Optimisation.Inline'
+    = Inlining    -- ^ see 'Optimisation.Inline'
+    | Unwrapping  -- ^ see 'Optimisation.Unwrap'
         deriving (Bounded, Enum, Eq, Ord, Show)
 
 type Optimisations = Set Optimisation
@@ -24,7 +25,8 @@ allOptimisations = S.fromList [minBound ..]
 
 optimisationName :: Optimisation -> String
 optimisationName = \case
-    Inlining -> "inline"
+    Inlining   -> "inline"
+    Unwrapping -> "unwrap"
 
 optimisationNamed :: String -> Maybe Optimisation
 optimisationNamed name = find ((== name) . optimisationName) [minBound ..]

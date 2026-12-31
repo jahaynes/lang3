@@ -88,8 +88,8 @@ tests = testGroup "WebAssembly"
         printsTo (C8.unlines
             [ "import Collections.List (List(..))"
             , "import Core.Slice (Slice) qualified as S (fromBytes, at, drop)"
-            , "Result a = Failed | Parsed a Slice"
-            , "Parser e a = Parser (Slice ->e Result a)"
+            , "data Result a = Failed | Parsed a Slice"
+            , "data Parser e a = Parser (Slice ->e Result a)"
             , "class Later f"
             , "    later : (a ->e b, f{e} a) -> f{e} b"
             , "instance Later Parser"
@@ -106,7 +106,7 @@ tests = testGroup "WebAssembly"
             , "    Parser g -> case g (S.fromBytes s) of"
             , "        Failed -> 0 - 1"
             , "        Parsed n _ -> n"
-            , "Stream r e a = Stream (((r, a) ->e r, r) ->e r)"
+            , "data Stream r e a = Stream (((r, a) ->e r, r) ->e r)"
             , "instance Later (Stream r)"
             , "    later f s = case s of"
             , "        Stream g -> Stream (\\step acc. g (\\r x. step r (f x)) acc)"
@@ -235,7 +235,7 @@ tests = testGroup "WebAssembly"
 
     , testCase "closures, partial application and data" $
         gives (C8.unlines
-            [ "List a = Nil | Cons a (List a)"
+            [ "data List a = Nil | Cons a (List a)"
             , "map : (a -> b, List a) -> List b"
             , "map f xs = case xs of"
             , "    Nil -> Nil"
@@ -334,7 +334,7 @@ tests = testGroup "WebAssembly"
     where
     mainOne = "import Lib\n\nmain = if greeting == \"hello\" then twice inc 1 + four + (adder 10) 5 + size (shout \"hi\") else 0\n"
     -- Lib and Main each have a copy of boxed at List Int.
-    tickLib  = "import Collections.List\n\nexport (Pair(..), boxed, ints)\n\nPair a b = Pair a b\n\nforeign tick : () -> Int\n\nboxed = Pair (tick ()) Nil\n\nints : Pair Int (List Int)\nints = boxed\n"
+    tickLib  = "import Collections.List\n\nexport (Pair(..), boxed, ints)\n\ndata Pair a b = Pair a b\n\nforeign tick : () -> Int\n\nboxed = Pair (tick ()) Nil\n\nints : Pair Int (List Int)\nints = boxed\n"
     tickMain = "import Lib\nimport Collections.List\n\nfirst : Pair a b -> a\nfirst p = case p of\n    Pair a _ -> a\n\nmine : Pair Int (List Int)\nmine = boxed\n\nmain = first ints * 10 + first mine\n"
     mainTwo = "import Pad\nimport Lib\n\nmain = size (shout \"hey\") + (adder 100) 5 + four + (if pad == greeting then 1000 else twice inc 1) + padded - 2\n"
 

@@ -2,10 +2,10 @@ import Heap (Heap(..), Popped(..), push, pop)
 import Show (leftOver)
 import Tree (Tree(..), insert, lookupOr)
 
-Huffman = Symbol Bytes | Split Huffman Huffman
+data Huffman = Symbol Bytes | Split Huffman Huffman
 
 -- How often everything in a tree is used.
-linear Weighed = Weighed Int (linear Huffman)
+linear data Weighed = Weighed Int (linear Huffman)
 
 instance Eq Weighed
     (==) a b = view a of

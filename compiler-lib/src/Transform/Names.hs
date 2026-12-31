@@ -12,6 +12,7 @@ module Transform.Names ( anfTemp
                        , specialisationName
                        , startPoint
                        , unitParam
+                       , unwrapped
                        , withRenames
                        ) where
 
@@ -93,6 +94,10 @@ unitParam = numbered "unit_"
 
 ignoredParam :: IsString s => Int -> s
 ignoredParam = numbered "ignored_"
+
+-- | A function that's the value of a top level, once its wrapper has gone.
+unwrapped :: IsString s => s
+unwrapped = "unwrap$"
 
 numbered :: IsString s => String -> Int -> s
 numbered prefix n = fromString (prefix ++ show n)

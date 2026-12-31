@@ -2,9 +2,9 @@ import Collections.List (List(..)) qualified as L
 
 export (RedBlackTree, insert, contains, fromList, toList, size, depth)
 
-Color = Red | Black
+data Color = Red | Black
 
-RedBlackTree a = E | T Color (RedBlackTree a) a (RedBlackTree a)
+data RedBlackTree a = E | T Color (RedBlackTree a) a (RedBlackTree a)
 
 instance Foldable RedBlackTree
     fold f z t = view t of
