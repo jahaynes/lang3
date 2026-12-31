@@ -12,7 +12,6 @@ module TypeSystem.Common ( GroupState (..)
                          , matchInstantiation
                          , numToVar
                          , renameTypeVars
-                         , substituteRaw
                          , substituteType
                          , traverseExprType
                          , substituteEffect
@@ -69,20 +68,10 @@ substituteType :: Ord s => Subst s -> Type s -> Type s
 substituteType         _       t@TyCon{} = t
 substituteType (Subst s)     t@(TyVar a) = M.findWithDefault t a s
 substituteType         s (TyArr ps e r)  = TyArr (map (substituteType s) ps) (substituteEffect s e) (substituteType s r)
-substituteType         s (t1 `TyApp` t2) = substituteType s t1 `tyApp` substituteType s t2
+substituteType         s (t1 `TyApp` t2) = substituteType s t1 `TyApp` substituteType s t2
 substituteType         s (TyEff e)       = TyEff (substituteEffect s e)
-substituteType         s (TyNoSlot t)      = TyNoSlot (substituteType s t)
 substituteType         s (TyView t)      = TyView (substituteType s t)
 substituteType         s (TyKind k t)      = TyKind (substituteType s k) t
-
--- | Leave each 'TyNoSlot' that's given an effect as it is, to see what effect
--- that is.
-substituteRaw :: Ord s => Subst s -> Type s -> Type s
-substituteRaw s = \case
-    TyArr ps e r -> TyArr (map (substituteRaw s) ps) (substituteEffect s e) (substituteRaw s r)
-    TyApp f x    -> substituteRaw s f `TyApp` substituteRaw s x
-    TyNoSlot t   -> TyNoSlot (substituteRaw s t)
-    t            -> substituteType s t
 
 substituteEffect :: Ord s => Subst s -> Effect s -> Effect s
 substituteEffect (Subst s) (Effect ns vs) = Effect ns mempty <> foldMap image vs
@@ -118,7 +107,6 @@ varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
         TyArr ps _ r -> concatMap typeVars ps <> typeVars r
         TyApp f x    -> typeVars f <> typeVars x
         TyEff _      -> []
-        TyNoSlot t   -> typeVars t
         TyView t   -> typeVars t
         TyKind _ _   -> []
 
@@ -126,7 +114,6 @@ varsInOrder ts = nubOrd (concatMap typeVars ts <> concatMap effects ts)
         TyArr ps e r -> concatMap effects ps <> S.toList (effectVars e) <> effects r
         TyApp f x    -> effects f <> effects x
         TyEff e      -> S.toList (effectVars e)
-        TyNoSlot t   -> effects t
         TyView t   -> effects t
         TyKind k _   -> typeVars k
         _            -> []
@@ -200,12 +187,6 @@ matchInstantiation qs generalised concrete = go generalised concrete
     go (TyKind k c) (TyCon c')
         | c == c' = go k (TyCon "ordinary")
 
-    go (TyNoSlot t) (TyNoSlot t') = go t t'
-
-    -- f{e} at a type with no slot.
-    go (TyApp f@(TyVar _) (TyEff _)) t
-        | not (givenEffect t) = go f (TyNoSlot t)
-
     go (TyApp f x) (TyApp f' x') = do
         a <- go f f'
         b <- go x x'
@@ -222,10 +203,6 @@ matchInstantiation qs generalised concrete = go generalised concrete
             can't match generalised type #{renderType generalised}
             against concrete instantiation #{renderType concrete}
         |]
-
-    givenEffect = \case
-        TyApp _ (TyEff _) -> True
-        _                 -> False
 
     merge a b
         | and (M.intersectionWith (==) a b) = pure (a <> b)

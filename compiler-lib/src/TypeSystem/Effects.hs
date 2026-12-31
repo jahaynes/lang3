@@ -46,7 +46,6 @@ inputEffects = go Covariant
         TyArr ps e r -> foldMap (go (opposite p)) ps <> (if p == Covariant then mempty else effectVars e) <> go p r
         TyApp f x    -> go p f <> go Invariant x
         TyEff e      -> if p == Covariant then mempty else effectVars e
-        TyNoSlot t   -> go p t
         _            -> mempty
 
 -- | Find the effects each effect variable stands for: the fewest that

@@ -78,7 +78,6 @@ library
                       TypeSystem.Recursion
                       TypeSystem.RecursiveValues
                       TypeSystem.Signatures
-                      TypeSystem.Slots
                       TypeSystem.Types
                       TypeSystem.TypesCallGraph
     other-modules:    Paths_compiler_lib

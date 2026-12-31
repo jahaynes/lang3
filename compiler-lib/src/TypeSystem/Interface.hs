@@ -18,12 +18,10 @@ import TypeSystem.ConstraintSolver (freeInType)
 import Core.Position               (renderLocated)
 import TypeSystem.InferModule      (Imported (..), constructorTypes)
 import TypeSystem.Kinds            (Kind, classKinds, typeKinds)
-import TypeSystem.Slots            (Slots, slotsOf)
 import TypeSystem.Types            (DataDefn (..), Polytype (..), Type (..), renderName)
 
 import           Data.ByteString         (ByteString)
 import           Data.Bifunctor          (first)
-import           Data.Foldable           (fold)
 import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
 import           Data.Set                (Set)
@@ -57,10 +55,6 @@ data Interface =
                 -- another module can use any of their methods
               , ifaceClassKinds   :: !(Map ByteString Kind)
                 -- ^ the kind of the types each of those classes is of
-              , ifaceSlots        :: !(Slots ByteString)
-                -- ^ what every type visible in the module keeps in the types
-                -- it's given, exported or not: a function's type can have one
-                -- that isn't
               , ifaceData         :: !(Map ByteString (DataDefn ByteString))
                 -- ^ every data type visible in the module, exported or not: to
                 -- drop something linear takes its constructors
@@ -115,11 +109,6 @@ interfaceOf name exports deps md = do
 
         instanceFuns = S.fromList [ f | (_, ii) <- M.elems instances, f <- M.elems (iiMethods ii) ]
 
-        importedSlots' = foldMap ifaceSlots deps
-
-        -- Checked when the module was.
-        slots = fold (slotsOf importedSlots' (getDataDefns md)) `M.union` importedSlots'
-
         datas = M.fromList [ (t, d) | d@(DataDefn t _ _) <- getDataDefns md ] `M.union` foldMap ifaceData deps
 
         linears = getLinears md <> foldMap ifaceLinears deps
@@ -152,10 +141,10 @@ interfaceOf name exports deps md = do
         arities = M.restrictKeys (ownArities `M.union` importedArities) (funsOut <> usedByGenerics <> instanceFuns)
 
         hash = fingerprintString (show ( M.toList types, M.toList ctors', M.toList funs, M.toList arities
-                                       , M.toList generics, M.toList classes, M.toList clKinds, M.toList slots, M.toList instances
+                                       , M.toList generics, M.toList classes, M.toList clKinds, M.toList instances
                                        , M.toList datas, S.toList linears ))
 
-    pure (Interface types ctors' funs arities generics classes clKinds slots datas linears instances hash)
+    pure (Interface types ctors' funs arities generics classes clKinds datas linears instances hash)
 
 classEnvOfInterface :: Interface -> ClassEnv ByteString
 classEnvOfInterface iface = ClassEnv (ifaceClasses iface) (M.map snd (ifaceInstances iface))
@@ -187,7 +176,7 @@ reachable available = go M.empty
 
 imported :: [Interface] -> Imported ByteString
 imported = foldMap $ \iface ->
-    Imported (ifaceConstructors iface <> ifaceFunctions iface) (ifaceTypes iface) (classEnvOfInterface iface) (ifaceClassKinds iface) (ifaceSlots iface)
+    Imported (ifaceConstructors iface <> ifaceFunctions iface) (ifaceTypes iface) (classEnvOfInterface iface) (ifaceClassKinds iface)
 
 isGeneric :: (IsString s, Ord s) => Expr (Type s) s -> Bool
 isGeneric = not . S.null . freeInType . typeOf

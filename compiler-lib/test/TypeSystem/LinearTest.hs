@@ -94,13 +94,9 @@ tests = testGroup "Linear"
             accepted
                 "linear File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nclass Any f => LFunctor f\n    lmap : (Any a, Any b) => (a ->e b, f a) ->e f b\ninstance LFunctor (linear List)\n    lmap f xs = open xs of\n        Nil -> Nil\n        Cons x xt -> Cons (f x) (lmap f xt)\nf : linear List File -> linear List Int\nf xs = lmap close xs\nmain = 0"
 
-        , testCase "through a function that says as much" $
-            accepted
+        , testCase "through a function, which could be given something ordinary" $
+            refused "which could be ordinary, so it can't have in it what is linear, or might be"
                 "linear File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nclass Any f => LFunctor f\n    lmap : (Any a, Any b) => (a ->e b, f a) ->e f b\ninstance LFunctor (linear List)\n    lmap f xs = open xs of\n        Nil -> Nil\n        Cons x xt -> Cons (f x) (lmap f xt)\nlboth : (Any f, Any a, Any b, Any c, LFunctor f) => (a ->e b, b ->e c, f a) ->e f c\nlboth f g xs = lmap g (lmap f xs)\nf : linear List Int -> linear List Int\nf xs = lboth File close xs\nmain = 0"
-
-        , testCase "one that doesn't, at files" $
-            refused "lboth's type variable b0 is only for what's ordinary"
-                "linear File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nclass Any f => LFunctor f\n    lmap : (Any a, Any b) => (a ->e b, f a) ->e f b\ninstance LFunctor (linear List)\n    lmap f xs = open xs of\n        Nil -> Nil\n        Cons x xt -> Cons (f x) (lmap f xt)\nlboth : (Any f, Any a, Any c, LFunctor f) => (a ->e b, b ->e c, f a) ->e f c\nlboth f g xs = lmap g (lmap f xs)\nf : linear List Int -> linear List Int\nf xs = lboth File close xs\nmain = 0"
 
         , testCase "a method that doesn't, at files" $
             refused "lmap's type variable a is only for what's ordinary"
@@ -114,9 +110,26 @@ tests = testGroup "Linear"
             refused "xs isn't used up"
                 "class Any f => LFunctor f\n    lmap : (Any a, Any b) => (a ->e b, f a) ->e f b\ninstance LFunctor (linear List)\n    lmap f xs = Nil\nmain = 0"
 
-        , testCase "an instance for something ordinary" $
-            refused "so what it's put in has to be too"
+        , testCase "an instance for something ordinary, whose elements are" $ do
+            accepted
                 "class Any f => LFunctor f\n    lmap : (Any a, Any b) => (a ->e b, f a) ->e f b\ninstance LFunctor List\n    lmap f xs = case xs of\n        Nil -> Nil\n        Cons x xt -> Cons (f x) (lmap f xt)\nmain = 0"
+            accepted
+                "class Any f => Twice f\n    twice : (Any a, Any b) => (a -> b, f a) -> f b\ninstance Twice List\n    twice f xs = case xs of\n        Nil -> Nil\n        Cons x xt -> Cons (f x) (Cons (f x) (twice f xt))\nmain = 0"
+
+        , testCase "that one, at files" $
+            refused "which is ordinary, so it can't have anything linear in it: linear File"
+                "linear File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nclass Any f => LFunctor f\n    lmap : (Any a, Any b) => (a ->e b, f a) ->e f b\ninstance LFunctor List\n    lmap f xs = case xs of\n        Nil -> Nil\n        Cons x xt -> Cons (f x) (lmap f xt)\nf : Int -> Int\nf n =\n    let fs = lmap File (Cons n Nil)\n    n\nmain = 0"
+
+        , testCase "one that only views its elements, for either, and through a function" $ do
+            accepted
+                "linear File = File Int\nbig : view File -> Int\nbig f = view f of\n    File n -> n\nclass Any f => Fold f\n    fold1 : (Any a, Any b) => ((b, view a) ->e b, b, view f a) ->e b\ninstance Fold List\n    fold1 f z xs = view xs of\n        Nil -> z\n        Cons x xt -> fold1 f (f z x) xt\ninstance Fold (linear List)\n    fold1 f z xs = view xs of\n        Nil -> z\n        Cons x xt -> fold1 f (f z x) xt\ntotal : (Any f, Any a, Fold f) => (view a -> Int, view f a) -> Int\ntotal g xs = fold1 (\\n x. n + g x) 0 xs\nf : view linear List File -> Int\nf xs = total big xs\ng : List Int -> Int\ng xs = total (\\x. 1) xs\nmain = 0"
+            -- What it adds up can be linear, whatever it's over.
+            accepted
+                "class Any f => Fold f\n    fold1 : (Any a, Any b) => ((b, view a) ->e b, b, view f a) ->e b\ninstance Fold List\n    fold1 f z xs = view xs of\n        Nil -> z\n        Cons x xt -> fold1 f (f z x) xt\ninstance Fold (linear List)\n    fold1 f z xs = view xs of\n        Nil -> z\n        Cons x xt -> fold1 f (f z x) xt\nf : (Fold f) => f Int -> linear List Int\nf xs = fold1 (\\ys x. Cons x ys) Nil xs\nmain = 0"
+
+        , testCase "an ordinary one that has a linear one's class in its context" $
+            refused "which could be ordinary"
+                "class Any f => LFunctor f\n    lmap : (Any a, Any b) => (a ->e b, f a) ->e f b\ninstance LFunctor List\n    lmap f xs = case xs of\n        Nil -> Nil\n        Cons x xt -> Cons (f x) (lmap f xt)\nWrap f a = Wrap (f a)\ninstance (Any f, LFunctor f) => LFunctor (linear Wrap f)\n    lmap f w = open w of\n        Wrap x -> Wrap (lmap f x)\nmain = 0"
 
         , testCase "a method that says Drop, so an instance can throw one away" $
             accepted

@@ -115,7 +115,7 @@ lower reached = go
                 pure (bindF . bx, e)
 
     -- Given too few arguments, it's the call with the rest that's marked.
-    marked tmp t g xs = case withoutSlot (exprType g) of
+    marked tmp t g xs = case (exprType g) of
         TyArr ps e r | length xs < length ps -> do
             ys <- traverse (const fresh) (drop (length xs) ps)
             let rest = drop (length xs) ps
@@ -167,11 +167,6 @@ arenaEnter, arenaLeave, arenaFree :: Name
 arenaEnter = "arenaEnter"
 arenaLeave = "arenaLeave"
 arenaFree  = "arenaFree"
-
-withoutSlot :: Type s -> Type s
-withoutSlot = \case
-    TyNoSlot t -> withoutSlot t
-    t          -> t
 
 exprType :: E -> Type Name
 exprType = \case

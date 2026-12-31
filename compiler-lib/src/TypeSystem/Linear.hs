@@ -83,7 +83,6 @@ isOrdinary anys = go
         TyVar v     -> v `S.notMember` anys
         TyKind _ _  -> False
         TyApp f x   -> go f && go x
-        TyNoSlot t  -> go t
         TyView t    -> not (isFunction t) && go t
         _           -> True
 
@@ -111,7 +110,6 @@ canDrop sigs ctx = go S.empty
         t@(TyApp f x)
             | headIsOrdinary f -> isOrdinary anys t
             | otherwise        -> go seen f && go seen x
-        TyNoSlot t -> go seen t
         TyView t -> go seen t
         _          -> True
 
@@ -161,7 +159,6 @@ headIsLinear = (== Just linear) . kindOf
 isView :: Ty -> Bool
 isView = \case
     TyView _   -> True
-    TyNoSlot t -> isView t
     _          -> False
 
 -- | Whether two types, which are the same but for their marks, say view for the same
@@ -172,8 +169,6 @@ agree anys = go
     go a b = case (a, b) of
         (TyView t, _)                -> go t b
         (_, TyView t)                -> go a t
-        (TyNoSlot t, _)                -> go t b
-        (_, TyNoSlot t)                -> go a t
         (TyArr ps _ r, TyArr ps' _ r') -> and (zipWith parameter ps ps') && go r r'
         (TyApp f x, TyApp f' x')       -> go f f' && go x x'
         _                              -> True
@@ -372,7 +367,6 @@ use sigs ctx = go
 
         withoutMark = \case
             TyView t -> withoutMark t
-            TyNoSlot t -> withoutMark t
             t          -> t
 
     -- A call's arguments, with the parameters that they're for, and those of a call that
@@ -473,10 +467,17 @@ use sigs ctx = go
 
     -- A type variable is only for what's ordinary, unless its signature says Any.
     instantiated n v = case M.lookup v (sgFunctions sigs) of
-        Just (Scheme asked s) | hasLinear t -> do
+        Just (Scheme says s) | hasLinear t -> do
             let g = withoutMarks (tidy s)
             case matchInstantiation (S.fromList (typeVarsInOrder g)) g t of
                 Right su -> do
+                    let container = [ c | Just (_, cv, _) <- [M.lookup v (sgMethods sigs)], Just c <- [M.lookup cv su] ]
+                        asked     = foldr elementsOf says container
+                    forM_ [ (c, x) | c <- container, Pred e (TyVar a) <- says, e == anyElement, Pred "Any" (TyVar a) `notElem` asked
+                                   , Just x <- [M.lookup a su], not (ordinary x) ] $ \(c, x) ->
+                        refuse (nodePos n) $ if isJust (splitTyCon c)
+                            then [iii|#{renderName v} is used on #{shown c} here, which is ordinary, so it can't have anything linear in it: #{shown x}. A linear one can|]
+                            else [iii|#{renderName v} is used on #{shown c} here, which could be ordinary, so it can't have in it what is linear, or might be: #{shown x}|]
                     forM_ [ (a, x) | (a, x) <- M.toList su, a `S.notMember` anyIn sigs asked, not (ordinary x) ] $ \(a, x) ->
                         refuse (nodePos n) [iii|#{renderName v}'s type variable #{renderName a} is only for what's ordinary, and this is linear, or might be: #{shown x}|]
                     forM_ [ (c, x) | Pred c (TyVar a) <- asked, Just x <- [M.lookup a su], not (provides sigs ctx c x) ] $ \(c, x) ->
@@ -493,7 +494,6 @@ use sigs ctx = go
         TyVar v      -> v `S.member` anys
         TyArr ps _ r -> any hasLinear (r : ps)
         TyApp f x    -> hasLinear f || hasLinear x
-        TyNoSlot t   -> hasLinear t
         TyView t   -> hasLinear t
         _            -> False
 

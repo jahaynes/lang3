@@ -34,9 +34,6 @@ data Constraint s
       -- | A class constraint, and the variable whose use needs it, solved
       -- after the group's types are: see 'TypeSystem.InferModule'.
     | Has s (Pred s)
-      -- | What's used, and the type its scheme has there: the effects it says
-      -- are kept in a type have to be ones it can keep. See 'TypeSystem.Slots'.
-    | Keeps s (Type s)
       -- | A hole, and what's in scope there, reported once the group's types
       -- are solved.
     | Hole (Map s (Polytype s)) (Type s)
@@ -158,19 +155,12 @@ unifies t1@(TyArr ps e r) t2@(TyArr qs e' t)
 
 unifies (TyEff e) (TyEff e') = unifyMany (effectVar e) (effectVar e')
 
-unifies (TyNoSlot t1) (TyNoSlot t2) = unifies t1 t2
-
 -- One whose kind isn't known yet is whichever the other is.
 unifies (TyKind k c) (TyKind k' c') | c == c' = unifies k k'
 unifies (TyKind k@(TyVar _) c) (TyCon c') | c == c' = unifies k ordinary
 unifies (TyCon c') (TyKind k@(TyVar _) c) | c == c' = unifies k ordinary
 unifies (TyKind (TyCon k) c) (TyCon c') | c == c', TyCon k == ordinary = pure (Subst mempty)
 unifies (TyCon c') (TyKind (TyCon k) c) | c == c', TyCon k == ordinary = pure (Subst mempty)
-
--- f{e} at a type with no slot. That e is {} is for whoever has the f's type
--- scheme to say: see 'Keeps'.
-unifies (TyApp (TyVar f) (TyEff _)) t | not (givenEffect t) = f `bind` TyNoSlot t
-unifies t (TyApp (TyVar f) (TyEff _)) | not (givenEffect t) = f `bind` TyNoSlot t
 
 unifies (TyApp f1 x1) (TyApp f2 x2) = unifyMany [f1, x1] [f2, x2]
 
@@ -190,14 +180,8 @@ settleKinds given = go
         TyKind _ c                      -> TyCon c
         TyArr ps e r                    -> TyArr (map go ps) e (go r)
         TyApp f x                       -> TyApp (go f) (go x)
-        TyNoSlot t                      -> TyNoSlot (go t)
         TyView t                      -> TyView (go t)
         t                               -> t
-
-givenEffect :: Type s -> Bool
-givenEffect = \case
-    TyApp _ (TyEff _) -> True
-    _                 -> False
 
 effectVar :: Effect s -> [Type s]
 effectVar = map TyVar . S.toList . effectVars
@@ -217,7 +201,6 @@ freeInType (TyVar a)       = S.singleton a
 freeInType (TyArr ps _ r)  = foldMap freeInType ps `S.union` freeInType r
 freeInType (t1 `TyApp` t2) = freeInType t1 `S.union` freeInType t2
 freeInType TyEff{}         = S.empty
-freeInType (TyNoSlot t)      = freeInType t
 freeInType (TyView t)      = freeInType t
 freeInType (TyKind k _)      = freeInType k
 

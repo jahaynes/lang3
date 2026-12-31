@@ -1,20 +1,20 @@
 # Next
 
-As of 2026-12-30, on `any-linear`. What's wrong is in `memory-problems.md`.
+As of 2026-12-31, on `any-linear`. What's wrong is in `memory-problems.md`.
 
 ## 0. Start here
 
 Written on 2026-12-30, to carry on from another computer. lang3 is on `any-linear` and lang3-stdlib on `strip-linear`.
 Each needs the other as it was on that day: the compiler and the stdlib changed together.
 
-**The aim:** bring lang3, then lang3-stdlib, in line with the design doc, "lang3 feature matrix"
+**The aim:** bring lang3, then lang3-stdlib, in line with the design doc, "lang3 memory feature matrix"
 (https://claude.ai/artifact/LyHspVKNKGcd5owePL4z3w), as far as `proofs/core/` proves it sound. The doc comes first, then
 the compiler, then the stdlib. Breaking changes are fine. John makes the commits and branches.
 
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 934 in compiler-lib, 153 in interpreters, 176 in codegen
+    stack test                          # 928 in compiler-lib, 154 in interpreters, 179 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
@@ -24,6 +24,11 @@ Linear's seeds up to about 30,000 have been used in places, so start higher to f
 with a fault smaller, build `Shrink.hs` as `run.sh` builds the others, and give it the file.
 
 **To do:** what's below: section 1 for the proofs, and 2 and 3 for the compiler and the stdlib.
+
+**Decided on 2026-12-31:** the collection classes, in https://claude.ai/artifact/VBVFFdWwydFnLUE5EHYzNF, which the
+compiler, the stdlib and `proofs/core/Infer.lean` now follow. `map` is pure, `traverse` is for functions with effects, and
+`Any a` in a class's method goes by the container (`anyElement` in `TypeSystem/Types.hs`, and `own` in the proof). What let
+`f{e}` be a type with nowhere to keep an effect, `TypeSystem/Slots.hs`, is gone.
 
 **Decided on 2026-12-30:**
 
@@ -56,8 +61,9 @@ The checker, the language and the standard library, in this order. Breaking chan
    `let view f = \n. size x + n` it can have views in it. What it views is the proof's `lend`: it can't be used up until
    the end of the block that f is in, so using it up afterwards takes a block of its own for f.
 2. **The standard library's temporary lists are linear now**, in `Collections.List` and the merge sort. Streams
-   pass linear cells between their stages. Maps and sets don't use anything linear yet, and there's no `LFunctor` there:
-   only a test has one.
+   pass linear cells between their stages. `List`, `Maybe` and `Map` have linear instances of `Functor`,
+   `Traverse` and `Foldable`, so a `linear List` can be of files. Nothing makes a `linear Map` yet but `copy`, and only of a
+   linear one.
 3. **Arenas: done.** `TypeSystem/Reach.hs` has the proved rule for leaving one, in place of the old rules and of
    `sealed`, which is gone. What each function keeps is recorded for each module, and an error names the function that's
    called. It isn't itself proved either. `proofs/fuzz/Fuzz.hs` tests it, and finds each of nine faults put in it on
@@ -72,4 +78,7 @@ The checker, the language and the standard library, in this order. Breaking chan
   Top-level functions can already call each other, without using up the stack.
 - **`S.fold` keeps every element that it's given**, and `S.iterate`'s stages have no arena. `S.lines` and `S.generate` keep
   only what comes out of the last stage. See `memory-problems.md`.
+- **To decide: should declaring a type `linear` always rule out `Drop`?** It does now. That's right for a `File`, but a type
+  that only holds memory, like an array, then needs a function of its own to free it: see `freeArray` in
+  `examples/by-example/Arrays.l3`.
 - **Wasm never frees anything**, linear things included. Put off on purpose. See `memory-problems.md`.

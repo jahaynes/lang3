@@ -54,7 +54,6 @@ unqualifyMain md =
         TyArr ps e r -> TyArr (map ty ps) e (ty r)
         TyApp f x    -> TyApp (ty f) (ty x)
         TyEff e      -> TyEff e
-        TyNoSlot t   -> TyNoSlot (ty t)
         TyView t   -> TyView (ty t)
         TyKind k t   -> TyKind (ty k) (u t)
 

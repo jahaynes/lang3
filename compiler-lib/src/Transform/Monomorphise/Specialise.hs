@@ -67,7 +67,6 @@ monoType (TyCon c)      = pure (MTyCon c)
 monoType (TyArr ps _ r) = MTyArr <$> traverse monoType ps <*> monoType r
 monoType (TyApp f x)    = MTyApp <$> monoType f <*> monoType x
 monoType (TyEff _)      = pure (MTyCon "{}")
-monoType (TyNoSlot t)     = monoType t
 monoType (TyKind _ t)   = pure (MTyCon (linearName t))
 monoType (TyView t)   = monoType t
 
@@ -155,7 +154,6 @@ dropping datas t body = case t of
         where
         go args = \case
             TyApp f x  -> go (x : args) f
-            TyNoSlot f -> go args f
             f          -> (f, args)
 
 totalise :: (IsString s, Ord s) => Set s -> Map s (Type s) -> Map s (Type s)

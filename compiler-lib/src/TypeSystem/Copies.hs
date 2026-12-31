@@ -115,7 +115,6 @@ hasLinear = \case
     TyApp f x   -> hasLinear f || hasLinear x
     TyArr ps _ r -> any hasLinear (r : ps)
     TyView t  -> hasLinear t
-    TyNoSlot t  -> hasLinear t
     _           -> False
 
 copying :: Pos -> [DCon Name] -> Expr Pos Name

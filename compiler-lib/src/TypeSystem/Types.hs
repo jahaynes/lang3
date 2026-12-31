@@ -9,7 +9,9 @@ module TypeSystem.Types ( DataDefn (..)
                         , Type (..)
                         , TypeLike (..)
                         , TypeView (..)
+                        , anyElement
                         , arity
+                        , elementsOf
                         , eraseEffects
                         , isKindVar
                         , isMemoryClass
@@ -25,7 +27,6 @@ module TypeSystem.Types ( DataDefn (..)
                         , renderName
                         , renderType
                         , splitTyCon
-                        , tyApp
                         , withItself
                         , tyArr
                         , typeBool
@@ -58,10 +59,6 @@ data Type s = TyVar s
             | TyArr ![Type s] !(Effect s) !(Type s)
             | TyApp !(Type s) !(Type s)
             | TyEff !(Effect s)  -- ^ a data type's argument that's an effect: the e of Parser e a
-            | TyNoSlot !(Type s)
-              -- ^ A type that has no slot for an effect, where one that has is
-              -- needed: the f of f{e} a, at List a. Given an effect, which can
-              -- only be {}, it's just the type (see 'tyApp').
             | TyView !(Type s)
               -- ^ A parameter that's only looked at. Only 'TypeSystem.Marks' and
               -- 'TypeSystem.Linear' see these: see 'withoutMarks'.
@@ -85,7 +82,6 @@ withItself kind self = go False
         TyCon c | around || c == self -> TyKind kind c
         TyApp f x | around || mentions f || mentions x -> TyApp (go True f) (go False x)
         TyArr ps e r -> TyArr (map (go False) ps) e (go False r)
-        TyNoSlot t'  -> TyNoSlot (go around t')
         TyView t'  -> TyView (go around t')
         _            -> t
 
@@ -93,7 +89,6 @@ withItself kind self = go False
         TyCon c      -> c == self
         TyApp f x    -> mentions f || mentions x
         TyArr ps _ r -> any mentions (r : ps)
-        TyNoSlot t   -> mentions t
         TyView t   -> mentions t
         _            -> False
 
@@ -101,7 +96,32 @@ withItself kind self = go False
 -- a, it can be linear, and with Drop a too, it can be dropped. Neither has instances or
 -- methods, so inference passes them on, and 'TypeSystem.Linear' checks them.
 isMemoryClass :: (IsString s, Eq s) => s -> Bool
-isMemoryClass c = c `elem` ["Any", "Drop"]
+isMemoryClass c = c `elem` ["Any", "Drop", anyElement]
+
+-- | What Any a is, in the type of a class's method that has the class's own type of a, as
+-- in class Any f => Functor f, with
+--
+--     map : (Any a, Any b) => (a -> b, f a) -> f b
+--
+-- What's ordinary only holds what's ordinary, so a and b can be linear just where f is: for
+-- a linear List, but not for a List, or for an f that could be either. A view f a makes no
+-- difference, as looking at something is the same for both. It can't be written:
+-- 'Core.Module.withElements' finds which these are.
+anyElement :: IsString s => s
+anyElement = "Any$"
+
+-- | What a method asks of its type variables, for the class's type at one of its uses, or in
+-- an instance.
+elementsOf :: (IsString s, Eq s) => Type s -> [Pred s] -> [Pred s]
+elementsOf container = concatMap $ \case
+    Pred c t | c == anyElement -> [ Pred "Any" t | isLinear container ]
+    p                          -> [p]
+    where
+    isLinear = \case
+        TyApp f _  -> isLinear f
+        TyView t   -> isLinear t
+        TyKind k _ -> k == linear
+        _          -> False
 
 -- | What a linear one is called where types are only names.
 linearName :: (IsString s, Show s) => s -> s
@@ -116,7 +136,6 @@ withoutMarks :: Type s -> Type s
 withoutMarks = \case
     TyArr ps e r -> TyArr (map withoutMarks ps) e (withoutMarks r)
     TyApp f x    -> TyApp (withoutMarks f) (withoutMarks x)
-    TyNoSlot t   -> TyNoSlot (withoutMarks t)
     TyView t   -> withoutMarks t
     t            -> t
 
@@ -133,11 +152,6 @@ instance Ord s => Semigroup (Effect s) where
 instance Ord s => Monoid (Effect s) where
     mempty = Effect mempty mempty
 
--- | Apply a type to an argument: List has no slot, so List{} is List.
-tyApp :: Type s -> Type s -> Type s
-tyApp (TyNoSlot t) (TyEff _) = t
-tyApp f          x         = TyApp f x
-
 mapEffects :: (Effect s -> Effect s) -> Type s -> Type s
 mapEffects f = go
     where
@@ -145,7 +159,6 @@ mapEffects f = go
         TyArr ps e r -> TyArr (map go ps) (f e) (go r)
         TyApp g x    -> TyApp (go g) (go x)
         TyEff e      -> TyEff (f e)
-        TyNoSlot t   -> TyNoSlot (go t)
         TyView t   -> TyView (go t)
         t            -> t
 
@@ -176,7 +189,6 @@ instance TypeLike Type where
         TyArr ps e r -> ArrView ps e r
         TyApp f x    -> AppView f x
         TyEff e      -> EffView e
-        TyNoSlot t   -> viewType t
         TyView t   -> viewType t
         TyKind (TyCon _) t -> LinearView t
         TyKind _ t   -> ConView t
@@ -261,7 +273,7 @@ layoutTypeAt p0 name = go p0
 
     isTuple n = isTupleName n . renderName
 
-    -- A type variable's effect is next to it, f{e} a, to say it's kept there.
+    -- A type variable's effect is next to it, f{e} a.
     argument f x = case (viewType f, viewType x) of
         (VarView _, EffView e) -> layoutEffect name e
         _                      -> " " <> go 2 x
@@ -303,7 +315,6 @@ splitTyCon = go []
     go args = \case
         TyCon c   -> Just (c, args)
         TyApp f x -> go (x : args) f
-        TyNoSlot t  -> go args t
         TyKind k c | k == linear -> Just (linearName c, args)
         _         -> Nothing
 

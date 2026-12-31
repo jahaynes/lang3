@@ -39,7 +39,7 @@ module Core.Module ( ClassDefn (..)
 
 import Core.Position    (Declared (..), Positions)
 import Transform.Names  (instanceFunName, isSymbolChar, startPoint)
-import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), linear, splitTyCon, withItself, withoutMarks)
+import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), anyElement, linear, splitTyCon, withItself, withoutMarks)
 
 import           Control.Monad           (foldM)
 import           Data.Bifunctor          (first)
@@ -139,17 +139,55 @@ markLinear declared md
         TyCon c | c `S.member` declared -> TyKind linear c
         TyArr ps e r                    -> TyArr (map go ps) e (go r)
         TyApp f x                       -> TyApp (go f) (go x)
-        TyNoSlot t                      -> TyNoSlot (go t)
         TyView t                      -> TyView (go t)
         t                               -> t
 
 -- | With what says which kind of data each type is, given the data types that it uses,
 -- and those that are declared linear.
 withKinds :: Map ByteString (DataDefn ByteString) -> Set ByteString -> Module a ByteString -> Module a ByteString
-withKinds datas linears md = eitherKind (\k -> "kind$" <> C8.pack (show k)) (own <> datas) declared (markLinear declared md)
+withKinds datas linears md = eitherKind (\k -> "kind$" <> C8.pack (show k)) (own <> datas) declared (withElements (markLinear declared md))
     where
     declared = getLinears md <> linears
     own      = M.fromList [ (t, d) | d@(DataDefn t _ _) <- getDataDefns md ]
+
+-- | Say which Any a in a class's methods goes by what the class's type is: see 'anyElement'.
+withElements :: (IsString s, Ord s) => Module a s -> Module a s
+withElements md = md { getClasses = [ ClassDefn ctx c v (map (method v) ms) | ClassDefn ctx c v ms <- getClasses md ] }
+    where
+    method v (TypeSig m asks t) = TypeSig m (map (ask (elements v t)) asks) t
+
+    ask found = \case
+        Pred "Any" (TyVar a) | a `S.member` found -> Pred anyElement (TyVar a)
+        p                                         -> p
+
+    elements v = go
+        where
+        go = \case
+            TyArr ps _ r            -> foldMap go (r : ps)
+            TyView t@TyArr{}        -> go t
+            TyView _                -> mempty
+            t@TyApp{} | isV (hd t)  -> foldMap variables (args t)
+                      | otherwise   -> foldMap go (args t)
+            _                       -> mempty
+
+        isV = \case
+            TyVar v' -> v == v'
+            _        -> False
+
+    hd = \case
+        TyApp f _ -> hd f
+        t         -> t
+
+    args = \case
+        TyApp f x -> args f <> [x]
+        _         -> []
+
+    variables = \case
+        TyVar a      -> S.singleton a
+        TyApp f x    -> variables f <> variables x
+        TyArr ps _ r -> foldMap variables (r : ps)
+        TyView t     -> variables t
+        _            -> mempty
 
 -- | In a signature, view List a is a view of a List a or of a linear List a. So its kind
 -- is a type variable, that's as fixed as any other in the signature. It's so for any data
@@ -179,7 +217,6 @@ eitherKind kindVar datas linears md = md { getTypeSigs = [ TypeSig f ctx (signat
     within t = \case
         TyApp f x    -> within t f || mentions t x
         TyArr ps _ r -> any (mentions t) (r : ps)
-        TyNoSlot x   -> within t x
         TyView x   -> within t x
         _            -> False
 
@@ -188,7 +225,6 @@ eitherKind kindVar datas linears md = md { getTypeSigs = [ TypeSig f ctx (signat
         TyKind _ c   -> c == t
         TyApp f x    -> mentions t f || mentions t x
         TyArr ps _ r -> any (mentions t) (r : ps)
-        TyNoSlot x   -> mentions t x
         TyView x   -> mentions t x
         _            -> False
 

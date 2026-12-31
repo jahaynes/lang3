@@ -218,132 +218,51 @@ tests = testGroup "TypeSystem.Effects"
             rejects (box <> ["Outer e = Outer (Box e Int)", "f : Outer e -> Int", "f o = case o of", "    Outer b -> open b 1"]) "effect e"
         ]
 
-    , testGroup "a class of types that keep effects"
+    , testGroup "a class of containers"
 
-        [ testCase "one with a slot keeps any, and runs nothing" $ do
-            accepts (functor <> ["f : Box {IO} Int -> Box {IO} Int", "f b = fmap put b"])
-            accepts (functor <> ["f : Box {IO} Int -> Box {IO} Int", "f b = fmap (\\x. x + 1) b"])
-            accepts (functor <> ["f : (a ->{e} b, Box e a) -> Box e b", "f g b = fmap g b"])
-            accepts (functor <> ["f : Int -> Box {IO} Int", "f n = fmap put (Box (\\x. x))"])
-
-        , testCase "the effects have to be those it has" $ do
-            rejects (functor <> ["f : Box {} Int -> Box {} Int", "f b = fmap put b"]) "effect IO"
-            rejects (functor <> ["f : Box {} Int -> Box {IO} Int", "f b = fmap put b"]) "effect IO"
-            rejects (functor <> ["f : (a ->{e} b, Box {} a) ->{e} Box {} b", "f g b = fmap g b"]) "effect e"
-
-        , testCase "one without a slot only has pure functions" $ do
+        [ testCase "mapping has no effects, for one that keeps them too" $ do
             accepts (functor <> ["f : List Int -> List Int", "f xs = fmap (\\x. x + 1) (fmap (\\x. x) xs)"])
-            accepts (functor <> ["f : Pure Int -> Pure Int", "f p = fmap (\\x. x + 1) p"])
-            rejects (functor <> ["f : Pure Int ->{IO} Pure Int", "f p = fmap put p"]) "f: effect IO isn't allowed in its use of fmap at Pure"
-            rejects (functor <> ["f : List Int ->{IO} List Int", "f xs = fmap put xs"])
-                "f: effect IO isn't allowed in its use of fmap at List, which has nowhere to keep it for later: to run it now, use traverse"
+            accepts (functor <> ["f : Box {IO} Int -> Box {IO} Int", "f b = fmap (\\x. x + 1) b"])
+            accepts (functor <> ["f : (a -> b, Box e a) -> Box e b", "f g b = fmap g b"])
+            rejects (functor <> ["f : List Int ->{IO} List Int", "f xs = fmap put xs"]) "f: effect IO isn't allowed by the type of fmap"
+            rejects (functor <> ["f : Box {IO} Int -> Box {IO} Int", "f b = fmap put b"]) "f: effect IO isn't allowed by the type of fmap"
             rejects (functor <> ["f : (a ->{e} b, List a) ->{e} List b", "f g xs = fmap g xs"]) "effect e"
 
-        , testCase "wherever it's found out which it is" $ do
-            rejects (functor <> ["f : () ->{IO} List Int", "f () = let g = (\\x. fmap put x) in g (Cons 1 Nil)"]) "at List"
-            rejects (functor <> ["same : (a, a) -> a", "same x y = x", "f : List Int ->{IO} List Int", "f xs = same (fmap put xs) xs"]) "at List"
-            rejects (functor <> ["same : (a, a) -> a", "same x y = x", "f : List Int ->{IO} List Int", "f xs = same xs (fmap put xs)"]) "at List"
-
         , testCase "without a signature" $ do
-            infers (functor <> ["it g x = fmap g x"]) "(a0 ->{d0} b0, c0{d0} a0) -> c0{d0} b0"
-            infers (functor <> ["it g h x = fmap g (fmap h x)"]) "(a0 ->{e0} b0, c0 ->{e0} a0, d0{e0} c0) -> d0{e0} b0"
+            infers (functor <> ["it g x = fmap g x"]) "(a0 -> b0, c0 a0) -> c0 b0"
             infers (functor <> ["it g xs = fmap g (Cons 1 xs)"]) "(Int -> a0, List Int) -> List a0"
-            infers (functor <> ["it b = fmap put b"]) "a0{IO, b0} Int -> a0{IO, b0} Int"
 
-        , testCase "its instance's methods can't run anything either" $ do
-            rejects (fclass <> ["One a = One a", "instance F One", "    fmap g o = case o of", "        One x -> let y = put 1 in One (g x)"])
-                "instance F One: effect IO isn't allowed"
-            rejects (fclass <> ["Lazy e a = End | More a (() ->{e} Lazy e a)", "instance F Lazy", "    fmap g l = case l of"
-                               , "        End -> End", "        More x t -> More (g x) (\\u. fmap g (t ()))"])
-                "isn't allowed by its type (a0 ->{c0} b0, Lazy c0 a0) -> Lazy c0 b0"
-            accepts (fclass <> ["Lazy e a = Lazy (() ->{e} Step e a)", "Step e a = End | More a (Lazy e a)", "instance F Lazy", "    fmap g l = case l of"
-                               , "        Lazy go -> Lazy (\\u. case go () of", "            End -> End", "            More x t -> More (g x) (fmap g t))"])
+        , testCase "the prelude's says what to use" $
+            rejects ["f : Maybe Int ->{IO} Maybe Int", "f m = Core.map put m"] "traverse is for a function with effects"
 
-        , testCase "a method that needs somewhere to keep one" $ do
-            accepts (box <> ["class K f", "    keep : f{IO} Int -> Int", "instance K Box", "    keep b = 1"])
-            rejects ["class K f", "    keep : f{IO} Int -> Int", "instance K List", "    keep xs = 1"]
-                "instance K List: the type of keep, f{IO} Int -> Int, keeps effects {IO} in f, but List has nowhere to keep one"
-
-        , testCase "an instance's kind" $ do
-            rejects (fclass <> ["instance F Int", "    fmap g x = x"]) "class F is of types of kind effect -> * -> *, but Int has kind *"
-            rejects (fclass <> ["instance F (List a)", "    fmap g x = x"]) "has kind *"
-            rejects (functor <> ["f : F f => f Int -> f Int", "f x = x"])
-                "class F is of types of kind effect -> * -> *, in the type signature for f: f can keep effects, so write f{e}, or f{} for none"
-
-        , testCase "one that runs them now" $ do
+        , testCase "one for functions with effects, that runs them now" $ do
             accepts (functor <> trav <> ["f : List Int ->{IO} List Int", "f xs = trav put (fmap (\\x. x + 1) xs)"])
             rejects (functor <> trav <> ["f : List Int -> List Int", "f xs = trav put xs"]) "effect IO"
-            accepts (functor <> trav <> ["f : (T f, T g) => (f{} Int, g{} Int) ->{IO} f{} Int", "f x y = let z = trav put y in trav put (fmap (\\n. n) x)"])
-            rejects (functor <> trav <> ["f : T f => f{} Int ->{IO} f{IO} Int", "f x = fmap put x"]) "effect IO"
+            accepts (functor <> trav <> ["f : (T f, T g) => (f Int, g Int) ->{IO} f Int", "f x y = let z = trav put y in trav put (fmap (\\n. n) x)"])
+            rejects (functor <> trav <> ["f : T f => f Int -> f Int", "f x = trav put x"]) "effect IO"
+
+        , testCase "a type's own, that keeps its function's effects for later" $ do
+            accepts (box <> own <> ["f : Box {IO} Int -> Box {IO} Int", "f b = later put b"])
+            rejects (box <> own <> ["f : Box {} Int -> Box {} Int", "f b = later put b"]) "effect IO"
+
+        , testCase "an instance's kind" $ do
+            rejects (functor <> ["instance F Int", "    fmap g x = x"]) "class F is of types of kind * -> *, but Int has kind *"
+            rejects (box <> fclass <> ["instance F Box", "    fmap g x = x"]) "class F is of types of kind * -> *, but Box has kind effect -> * -> *"
+            rejects (functor <> ["f : F f => f{e} Int -> Int", "f x = 1"]) "type variable f has kind effect -> * -> *, but class F is of types of kind * -> *"
         ]
 
-    , testGroup "generic code"
+    , testGroup "a type variable that's given an effect"
 
-        [ testCase "keeps effects in anything with a slot" $ do
-            accepts (functor <> each <> ["f : Box {IO} Int -> Box {IO} Int", "f b = each (each b)"])
-            rejects (functor <> each <> ["f : List Int ->{IO} List Int", "f xs = each xs"]) "in its use of each at List"
-            rejects (functor <> ["each x = fmap put x", "f : List Int ->{IO} List Int", "f xs = each xs"]) "in its use of each at List"
+        [ testCase "stands for a type that has one, and nothing else" $ do
+            accepts (box <> keep <> ["f : Box {IO} Int -> Int", "f b = keep b"])
+            rejects (box <> keep <> ["instance K List", "    keep xs = 1"]) "class K is of types of kind effect -> * -> *, but List has kind * -> *"
+            rejects (box <> keep <> ["f : Box {} Int -> Int", "f b = keep b", "g : Box e Int -> Int", "g b = keep b"]) "g: "
+            rejects (box <> ["f : g{IO} Int -> Int", "f x = 1", "h : List Int -> Int", "h xs = f xs"]) "Unification fail"
 
-        , testCase "is as pure as what it's given" $ do
-            let twice = ["twice : F f => (a ->{e} a, f{e} a) -> f{e} a", "twice g x = fmap g (fmap g x)"]
-            accepts (functor <> twice <> ["f : List Int -> List Int", "f xs = twice (\\n. n) xs"])
-            accepts (functor <> twice <> ["f : Box {IO} Int -> Box {IO} Int", "f b = twice put b"])
-            rejects (functor <> twice <> ["f : List Int ->{IO} List Int", "f xs = twice put xs"]) "in its use of twice at List"
-
-        , testCase "through a type that has one in it" $ do
-            accepts (functor <> wrap <> ["f : List Int -> Int", "f xs = case fmap (\\x. x + 1) (Wrap xs) of", "    Wrap ys -> 1"])
-            accepts (functor <> wrap <> ["f : Wrap Box {IO} Int -> Wrap Box {IO} Int", "f w = fmap put w"])
-            rejects (functor <> wrap <> ["f : List Int ->{IO} Int", "f xs = case fmap put (Wrap xs) of", "    Wrap ys -> 1"]) "at List"
-            rejects (functor <> wrap <> ["f : Wrap Box {} Int -> Wrap Box {} Int", "f w = fmap put w"]) "effect IO"
-            rejects (functor <> wrap <> ["f : List Int ->{IO} Int", "f xs = case fmap put (Wrap (Wrap xs)) of", "    Wrap ys -> 1"]) "at List"
-
-        , testCase "whose type can be written" $ do
-            infers (functor <> wrap <> ["it xs = Wrap (Cons 1 xs)"]) "List Int -> Wrap List {} Int"
-            accepts (functor <> wrap <> ["f : Wrap List {} Int -> Wrap List {} Int", "f w = fmap (\\x. x + 1) w"])
-            accepts (functor <> wrap <> ["f : Wrap (Wrap List) {} Int -> Int", "f w = 1", "g = f (Wrap (Wrap (Cons 1 Nil)))"])
-            accepts (functor <> wrap <> ["Rows = Rows (Wrap List {} Int) Rows | None", "f : List Int -> Rows", "f xs = Rows (Wrap xs) None"])
-            accepts (functor <> wrap <> ["class R a", "    rows : a -> Wrap List {} a", "instance R Int", "    rows n = Wrap (Cons n Nil)"])
-            rejects (functor <> wrap <> ["f : Wrap List {} Int ->{IO} Wrap List {} Int", "f w = fmap put w"]) "effect IO"
-
-        , testCase "but not with effects it can't have" $ do
-            rejects (functor <> wrap <> ["f : Wrap List {IO} Int -> Int", "f w = 1"])
-                "List has nowhere to keep effects {IO} in the type signature for f: they can only be {}"
-            rejects (functor <> wrap <> ["f : Wrap List e Int -> Int", "f w = 1"]) "nowhere to keep effects {e}"
-            rejects (functor <> wrap <> ["f : Wrap (Wrap List) {IO} Int -> Int", "f w = 1"]) "List has nowhere to keep effects {IO}"
-            rejects (functor <> wrap <> ["Rows e = Rows (Wrap List e Int)"]) "nowhere to keep effects {e} in constructor Rows"
-            rejects (functor <> wrap <> ["class R a", "    rows : a -> Wrap List {IO} a"]) "nowhere to keep effects {IO} in the type of method rows"
-            rejects (functor <> wrap <> ["f : Wrap Int {} Int -> Int", "f w = 1"]) "Wrap needs an argument of kind effect -> * -> *, but Int has kind *"
-
-        , testCase "can't keep an effect its type doesn't show" $ do
-            let new = ["class N f", "    new : a -> f{e} a", "instance N List", "    new x = Cons x Nil", "with : (f{e} a, f{g} b) -> Int", "with x y = 1"]
-            rejects (functor <> new <> ["f : (F f, N f) => f{} Int -> Int", "f x = with x (fmap put (new 1))"]) "f uses"
-            rejects (functor <> new <> ["f x = with (fmap (\\n. n) x) (fmap put (new 1))", "g : List Int -> Int", "g xs = f xs"]) "f uses"
-            accepts (functor <> new <> ["f : (F f, N f) => f{IO} Int -> Int", "f x = with x (fmap put (new 1))"])
-            accepts (functor <> new <> ["f : (F f, N f) => f{} Int -> Int", "f x = with x (fmap (\\n. n) (new 1))"])
-
-        , testCase "nor one kept in what it's wrapped in" $ do
-            let new  = ["class N f", "    new : a -> f{e} a", "instance N List", "    new x = Cons x Nil", "instance N f => N (Wrap f)", "    new x = Wrap (new x)"]
-            rejects (functor <> wrap <> new <> ["f : List Int ->{IO} Int", "f xs = case fmap put (new 1) of", "    Wrap ys -> case Cons ys (Cons xs Nil) of", "        _ -> 1"]) "at List"
-
-        , testCase "through a superclass" $ do
-            let sub = ["class F f => G f", "    size : f{e} a -> Int", "instance G List", "    size p = 1", "instance G Box", "    size p = 2", "g : G f => f{IO} Int -> Int", "g x = size (fmap put x)"]
-            accepts (functor <> sub <> ["f : Box {IO} Int -> Int", "f b = g b"])
-            rejects (functor <> sub <> ["f : List Int -> Int", "f xs = g xs"]) "in its use of g at List"
-
-        , testCase "across modules" $ do
-            let m = ("M", C8.unlines ( ["export (F(..), Box, box, Pure, hold, Wrap, wrapped, new, each, loose, put)"] <> take 6 prelude <> functor <> each <> wrap
-                                       <> ["loose x = fmap put x", "box : (Int ->{e} a) -> Box e a", "box g = Box g", "hold : (Int -> a) -> Pure a", "hold g = Pure g"
-                                          , "Hidden = Hidden", "new : () -> Pure Int", "new () = Pure (\\x. x)"
-                                          , "wrapped : f{e} a -> Wrap f e a", "wrapped x = Wrap x"] ))
-                use src = compiles [m] (C8.unlines ("import M" : src <> ["main = 1"]))
-                ok src  = use src >>= either (assertFailure . C8.unpack) pure
-            ok ["f : Box {IO} Int -> Box {IO} Int", "f b = each (loose (fmap put b))"]
-            ok ["f : Pure Int -> Pure Int", "f p = fmap (\\x. x + 1) p"]
-            use ["f : Box {} Int ->{IO} Box {} Int", "f b = fmap put b"]    >>= fails "effect IO"
-            use ["f : Pure Int ->{IO} Pure Int", "f p = each p"]            >>= fails "in its use of M.each at M.Pure"
-            use ["f : Pure Int ->{IO} Pure Int", "f p = loose p"]           >>= fails "in its use of M.loose at M.Pure"
-            use ["f : Pure Int ->{IO} Pure Int", "f p = fmap put p"]        >>= fails "at M.Pure"
-            use ["g x = 1", "f : Int ->{IO} Int", "f n = g (fmap put (wrapped (new ())))"] >>= fails "at M.Pure"
+        , testCase "in a data type" $ do
+            accepts (box <> wrap <> ["f : Wrap Box {IO} Int -> Box {IO} Int", "f w = case w of", "    Wrap b -> b"])
+            rejects (box <> wrap <> ["f : Wrap Box {IO} Int -> Box {} Int", "f w = case w of", "    Wrap b -> b"]) "effect IO"
+            rejects (box <> wrap <> ["f : Wrap List {} Int -> Int", "f w = 1"]) "Wrap needs an argument of kind effect -> * -> *, but List has kind * -> *"
         ]
 
     , testGroup "a type that would hide an effect"
@@ -413,7 +332,7 @@ tests = testGroup "TypeSystem.Effects"
             accepts ["Two e g a = Two (Int ->{e} a) (Int ->{IO, g} a)"]
 
         , testCase "a type that uses itself at ever larger types" $
-            rejects ["T h f e a = T (h f {e} a) (T h (h f) e a)"] "ever larger types"
+            rejects ["T a = T a (T (T a)) | N"] "used at a larger type"
         ]
 
     , testCase "effects cross modules" $ do
@@ -429,16 +348,15 @@ tests = testGroup "TypeSystem.Effects"
     compose2 = ["compose2 : (b ->{e} c, a ->{g} b, a) ->{e, g} c", "compose2 f g x = f (g x)", "inc : Int -> Int", "inc n = n + 1"]
     runAll   = ["runAll : List (() ->{e} a) ->{e} List a", "runAll xs = map (\\x. x ()) xs"]
     box      = ["Box e a = Box (Int ->{e} a)", "open : (Box e a, Int) ->{e} a", "open b n = case b of", "    Box g -> g n"]
-    fclass   = ["class F f", "    fmap : (a ->{e} b, f{e} a) -> f{e} b"]
+    fclass   = ["class F f", "    fmap : (a -> b, f a) -> f b"]
     functor  = box <> fclass
                    <> [ "instance F List", "    fmap g xs = map g xs"
-                      , "instance F Box", "    fmap g b = case b of", "        Box h -> Box (\\n. g (h n))"
-                      , "Pure a = Pure (Int -> a)"
-                      , "instance F Pure", "    fmap g p = case p of", "        Pure h -> Pure (\\n. g (h n))" ]
-    trav     = ["class F f => T f", "    trav : (a ->{e} b, f{} a) ->{e} f{} b", "instance T List", "    trav g xs = map g xs"]
+                      , "instance F (Box e)", "    fmap g b = case b of", "        Box h -> Box (\\n. g (h n))" ]
+    trav     = ["class F f => T f", "    trav : (a ->{e} b, f a) ->{e} f b", "instance T List", "    trav g xs = map g xs"]
+    own      = ["later : (a ->{e} b, Box e a) -> Box e b", "later g b = case b of", "    Box h -> Box (\\n. g (h n))"]
+    keep     = ["class K f", "    keep : f{IO} Int -> Int", "instance K Box", "    keep b = 1"]
+    wrap     = ["Wrap f e a = Wrap (f{e} a)"]
     stream   = ["Next r = More r | Done r", "Stream e r a = Stream (((r, a) ->{e} Next r, r) ->{e} Next r)"]
-    wrap     = [ "Wrap f e a = Wrap (f{e} a)", "instance F f => F (Wrap f)", "    fmap g w = case w of", "        Wrap x -> Wrap (fmap g x)" ]
-    each     = ["each : F f => f{IO} Int -> f{IO} Int", "each x = fmap put x"]
     classRun = ["class Run a", "    run : a ->{IO} Int", "instance Run Int", "    run n = put n"]
 
 -- | There's no real IO yet: put's signature just says it does some.

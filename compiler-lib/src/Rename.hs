@@ -369,7 +369,6 @@ renameType env = go
         TyArr ps e r -> (`TyArr` e) <$> traverse go ps <*> go r
         TyApp f x    -> TyApp <$> go f <*> go x
         TyEff e      -> pure (TyEff e)
-        TyNoSlot t   -> TyNoSlot <$> go t
         TyKind k t   -> TyKind k <$> resolve env Types t
         TyView t   -> TyView <$> go t
 

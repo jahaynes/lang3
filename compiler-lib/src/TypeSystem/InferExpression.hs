@@ -173,11 +173,17 @@ inferTerm env = \case
     Var pos x   -> do
         scheme@(Forall _ _ general) <- lookupVar env x
         (ps, t)  <- instantiateQual scheme
-        (cs, t') <- openEffects Covariant [iii|by the type of #{renderName x}, #{renderType general}|] t
-        pure (map (Located (Just pos)) (Keeps x t' : cs ++ map (Has x) ps), Var t' x)
+        (cs, t') <- openEffects Covariant [iii|by the type of #{renderName x}, #{renderType general}#{insteadOf x}|] t
+        pure (map (Located (Just pos)) (cs ++ map (Has x) ps), Var t' x)
     LitInt n    -> pure ([], LitInt n)
     LitWord n   -> pure ([], LitWord n)
     LitString s -> pure ([], LitString s)
+
+-- | What to use when it's given a function with effects.
+insteadOf :: Show s => s -> String
+insteadOf x
+    | renderName x == "Core.Functor.map" = ": traverse is for a function with effects, or for a Stream or a Parser, that module's own traverse"
+    | otherwise                          = ""
 
 -- Each sub-pattern's own type is threaded up through its parent constructor's
 -- instantiated field types, rather than fixed ahead of time, so nested
@@ -281,8 +287,7 @@ constructorApp c ct ts =
 
 instantiateCon :: (IsString s, Ord s, Show s) => Polarity -> s -> Polytype s -> Infer s ([Constraint s], Type s)
 instantiateCon p c scheme = do
-    (cs, t) <- openEffects p [iii|by constructor #{renderName c}|] =<< instantiate scheme
-    pure (Keeps c t : cs, t)
+    openEffects p [iii|by constructor #{renderName c}|] =<< instantiate scheme
 
 -- | Give each arrow, and effect that's a type's argument, an effect
 -- variable, constrained by the effect it has:
@@ -309,7 +314,6 @@ openEffects polarity why = go polarity
         TyEff e -> do
             v <- freshEffect
             pure (within p e v, TyEff v)
-        TyNoSlot t -> fmap TyNoSlot <$> go p t
         t -> pure ([], t)
 
     within p e v = map Allow $ case p of

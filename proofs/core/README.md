@@ -32,8 +32,11 @@
    once on each path, can't be put in something ordinary, and takes `Drop a` to drop: `use_once`, `not_ignored`,
    `any_not_held`, `any_drop`. Neither is inferred. **So is a class's own `a`**, unless it's `class Any a =>`, and then only
    something ordinary can have an instance: `class_plain`. An `Any a` that has such a class is ordinary too, as it has to be.
-   `class Functor f` is for ordinary types of ordinary things. To map over files takes another class, with an `Any` for
-   each: `class Any f => LFunctor f`, with `lmap : (Any a, Any b) => (a ->e b, f a) ->e f b`.
+   `class Functor f` is for ordinary types of ordinary things, and `class Any f => LFunctor f`, with
+   `lmap : (Any a, Any b) => (a ->e b, f a) ->e f b`, is for linear ones, of anything.
+   **One class for both** is made out of two of those, in inference: `own` in `SMethod`, and `Source.expand`. In
+   `class Any f => Functor f`, with `map : (Any a, Any b) => (a -> b, f a) -> f b`, a and b can be linear where f is, and
+   not for a `List`, or for an f that could be either. The checker sees two ordinary classes, so the proof covers it as it is.
 5. **Leaving an arena** goes by the type of what's given (nothing ordinary in it), or by what its last line uses. A
    copy will do, and so will anything from outside the block, or a call that keeps nothing from inside it. So will a
    lambda, if all that it captures could leave and it doesn't name the block's arena: its type wouldn't say, but it can
@@ -81,12 +84,18 @@ or are written.
 - `view T` being for either kind where T has itself inside another type, like a tree with a list of children. It's
   only of the ordinary one. So is a `view List a` in a class's method, or inside a function's type
 - Giving a function that takes an `a` to what wants one that takes a `view a`, where `a` is ordinary. A lambda will do
-- One function, or class, that maps over both ordinary lists and files, and gives a list of the same kind. `copy` doesn't turn a type into its linear twin
+- One function that maps over both ordinary lists and files, and gives a list of the same kind. A class can: see rule 4. `copy` doesn't turn a type into its linear twin
 - `List File` having Dup. Its only value could be shared safely, but its type says it can't be, or dropped if it's of files
 - An ordinary value that's dropped on one path and not on another. The checker refuses it, and the typing rules don't
+- Using an ordinary value after `drop`. The checker and the typing rules refuse it, and the compiler doesn't. It's harmless,
+  as dropping something ordinary does nothing
 - The allocator. Here a freed cell's number is never used again, so that nothing uses a freed cell is what's proved. That the
   allocator can then give its memory to another is taken for granted
 - Freeing an arena before a tail call
+- C functions. The compiler believes a `view` on one's parameter, so C that gives back or keeps what it only views is unsafe
+- Giving a function only some of its arguments
+- `Cons @tmp x xs`, which puts a constructor's cell in an arena
+- That a type whose constructors have no fields, like `Bool`, uses no memory, and so can always leave an arena
 - Data types with more or fewer than two constructors, and patterns inside patterns. Both are written out as what they come to
 - Default methods, and instances of `Drop`, `Dup` and `Copy` that aren't the compiler's.
   Nothing stops two instances for one type

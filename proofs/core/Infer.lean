@@ -68,9 +68,14 @@ structure SFun where
   body : Src
   deriving Inhabited
 
+/-- `own` is those that say `Any a`, and that what the class is of is a container of: the a and b of
+    `class Any f => Functor f`, with `map : (Any a, Any b) => (a -> b, f a) -> f b`. They can be linear
+    where f is, and not where it's ordinary, or could be: see `Source.expand`. A `view f a` doesn't
+    make a one of these, so Foldable's are in `any`. -/
 structure SMethod where
   name : String
   any : List Nat := []
+  own : List Nat := []
   caps : List (Nat × Cap) := []
   preds : List Pred := []
   ps : Ty
@@ -175,8 +180,21 @@ def eithers (ds : List SData) (vs : List Nat) : Ty → List Nat → List (Nat ×
   | .arg v t r, any, caps => let (r, any, caps) := eithers ds vs r any caps; (.arg v t r, any, caps)
   | t, any, caps => (t, any, caps)
 
+/-- Whether it's of a data type that's linear. -/
+def Source.linear (ds : List SData) (t : Ty) : Bool := match t.head with
+  | some d => (ds[d]?.map (·.lin)).getD false
+  | none => false
+
+/-- Whether any of its methods has an `own`. -/
+def SClass.owns (C : SClass) : Bool := C.methods.any fun m => !m.own.isEmpty
+
 /-- Adds what each class extends to what a signature asks for: `Ord a =>` is `(Ord a, Eq a) =>`.
-    Drop, Dup and Copy can only be asked of type variables, so `Num (f a) =>` doesn't add one. -/
+    Drop, Dup and Copy can only be asked of type variables, so `Num (f a) =>` doesn't add one.
+
+    The core has nothing like `own`. Each class is two there: with n classes, number c is where they're
+    ordinary, and number n + c is where they can be anything. An instance for something linear is in
+    both, with the same methods. No signature asks for the second, as only a type that's known to be linear has it:
+    `finish` picks which of them each use of a method is of. -/
 partial def Source.expand (S : Source) : Source :=
   let rec preds (seen : List Pred) : List Pred → List Pred
     | [] => seen
@@ -193,10 +211,15 @@ partial def Source.expand (S : Source) : Source :=
       let (qs, any, ks) := eithers (twins S.datas) ((List.range 8).filter (!used.contains ·)) F.ps F.any []
       { F with preds := ps, caps := ks ++ caps F.caps ps, ps := qs, any }
     tops := S.tops.map fun F => let ps := preds [] F.preds; { F with preds := ps, caps := caps F.caps ps }
-    insts := S.insts.map fun I => let ps := preds [] I.preds; { I with preds := ps, caps := caps I.caps ps }
+    insts :=
+      let insts := S.insts.map fun I => let ps := preds [] I.preds; { I with preds := ps, caps := caps I.caps ps }
+      insts ++ (insts.filter fun I => Source.linear (twins S.datas) I.head && ((S.classes[I.cls]?.map (·.owns)).getD false)).map
+        fun I => { I with cls := S.classes.length + I.cls }
     -- The class says whether its own type variable can be linear, for each of its methods.
-    classes := S.classes.map fun C => { C with methods := C.methods.map fun M => let ps := preds [] M.preds
-      { M with preds := ps, caps := caps M.caps ps, any := (if C.any then [0] else []) ++ M.any.filter (· != 0) } } }
+    classes :=
+      let classes := S.classes.map fun C => { C with methods := C.methods.map fun M => let ps := preds [] M.preds
+        { M with preds := ps, caps := caps M.caps ps, any := (if C.any then [0] else []) ++ M.any.filter (· != 0) } }
+      classes ++ classes.map fun C => { C with supers := [], methods := C.methods.map fun M => { M with any := M.any ++ M.own } } }
 
 /-- The core counts a data type's arguments from the last. -/
 def SData.flip (d : SData) (t : Ty) : Ty :=
@@ -666,6 +689,8 @@ partial def finish (Ψ : List Pred) (Δ : Caps) (f : Ty → Ty) (g : Eff → Eff
   | .meth c _ m ts es _ => do
     let (ts, es) := (ts.map f, es.map g)
     let ps := ((S.classes[c]?.bind (·.methods[m]?)).map (·.preds)).getD []
+    let owns := (S.classes[c]?.map (·.owns)).getD false
+    let c := if owns && Source.linear S.datas (tyAt ts 0) then S.classes.length / 2 + c else c
     pure (.meth c (← resolve S Ψ (c, tyAt ts 0)) m ts es (← dicts ts es ps))
   | .lam k p e r m b => do pure (.lam k (f p) (g e) (f r) m (← finish Ψ Δ f g b))
   | .locl k p e r m b c => do pure (.locl k (f p) (g e) (f r) m (← finish Ψ Δ f g b) (← finish Ψ Δ f g c))

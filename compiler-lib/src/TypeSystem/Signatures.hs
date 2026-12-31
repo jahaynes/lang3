@@ -24,7 +24,6 @@ import           Data.Map.Strict (Map)
 import qualified Data.Map.Strict as M
 import           Data.Maybe      (listToMaybe)
 import           Data.Set        (Set)
-import qualified Data.Set as S
 
 -- What a program's types say about memory, with view and linear, for
 -- 'TypeSystem.Reach' and 'TypeSystem.Linear'.
@@ -106,7 +105,6 @@ methodOf methods c m =
 overlay :: Ty -> Ty -> Ty
 overlay written t = case (written, t) of
     (TyView w, _)                -> TyView (overlay w t)
-    (_, TyNoSlot t')               -> TyNoSlot (overlay written t')
     (TyArr ps _ r, TyArr ps' e r') | length ps == length ps' -> TyArr (zipWith overlay ps ps') e (overlay r r')
     (TyApp f x, TyApp f' x')       -> TyApp (overlay f f') (overlay x x')
     _                              -> t
@@ -116,7 +114,6 @@ writtenViews :: Expr t Name -> Ty -> Ty
 writtenViews e t = case (e, t) of
     (Lam _ vs b, TyArr ps eff r) | length vs == length ps ->
         TyArr [ if viewed then TyView p else p | (viewed, p) <- zip (viewedParams vs b) ps ] eff (writtenViews (inside b) r)
-    (_, TyNoSlot t') -> TyNoSlot (writtenViews e t')
     _                -> t
     where
     inside = \case
@@ -150,25 +147,18 @@ spine = along []
     where
     along xs = \case
         TyApp f x  -> along (x : xs) f
-        TyNoSlot f -> along xs f
         TyView f   -> along xs f
         t          -> (t, xs)
 
--- | Without effects, which nothing here depends on, or slots that aren't there.
+-- | Without effects, which nothing here depends on.
 tidy :: Ty -> Ty
 tidy = go . eraseEffects
     where
     go = \case
         TyArr ps e r -> TyArr (map go ps) e (go r)
-        TyApp f x    -> tyApp (go' f) (go x)
-        TyNoSlot t   -> go t
-        TyView t   -> TyView (go t)
+        TyApp f x    -> TyApp (go f) (go x)
+        TyView t     -> TyView (go t)
         t            -> t
-
-    go' = \case
-        TyNoSlot t -> TyNoSlot (go t)
-        TyView t -> TyView (go' t)
-        t          -> go t
 
 typeOfExpr :: Expr Ty Name -> Ty
 typeOfExpr = \case
@@ -187,5 +177,4 @@ arrowOf :: Ty -> Maybe ([Ty], Ty)
 arrowOf = \case
     TyArr ps _ r -> Just (ps, r)
     TyView t   -> arrowOf t
-    TyNoSlot t   -> arrowOf t
     _            -> Nothing

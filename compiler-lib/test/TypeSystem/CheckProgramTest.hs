@@ -309,17 +309,19 @@ written = M.filterWithKey (\f _ -> not ("Copy$" `BS.isPrefixOf` f))
 -- type, so they're left out here: see LinearTest and RulesTest.
 coreInstances :: [(ByteString, ByteString)]
 coreInstances = [ ("Eq", "(,)"), ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word"), ("Eq", "linear (,)")
-                , ("Foldable", "Maybe"), ("Functor", "Maybe")
+                , ("Foldable", "Maybe"), ("Foldable", "linear Maybe"), ("Functor", "Maybe"), ("Functor", "linear Maybe")
                 , ("Monoid", "Bytes")
                 , ("Ord", "(,)"), ("Ord", "Bytes"), ("Ord", "Int"), ("Ord", "Word"), ("Ord", "linear (,)")
                 , ("Semigroup", "Bytes")
-                , ("Traverse", "Maybe") ]
+                , ("Traverse", "Maybe"), ("Traverse", "linear Maybe") ]
 
 -- | The methods of the generic ones.
 coreGenerics :: [ByteString]
 coreGenerics = [ "Core.Pair.atMost", "Core.Pair.equal", "Eq$(,)$Core.Eq.=="
-               , "Eq$linear (,)$Core.Eq.==", "Foldable$Maybe$Core.Foldable.fold", "Functor$Maybe$Core.Functor.map", "Ord$(,)$Core.Ord.<="
-               , "Ord$linear (,)$Core.Ord.<=", "Traverse$Maybe$Core.Traverse.traverse" ]
+               , "Eq$linear (,)$Core.Eq.==", "Foldable$Maybe$Core.Foldable.fold", "Foldable$linear Maybe$Core.Foldable.fold"
+               , "Functor$Maybe$Core.Functor.map", "Functor$linear Maybe$Core.Functor.map", "Ord$(,)$Core.Ord.<="
+               , "Ord$linear (,)$Core.Ord.<=", "Traverse$Maybe$Core.Traverse.traverse"
+               , "Traverse$linear Maybe$Core.Traverse.traverse" ]
 
 coreArities :: [(ByteString, Int)]
 coreArities = [ ("Core.Bool.not", 1), ("Core.Pair.atMost", 2), ("Core.Pair.equal", 2) ] <> [ (c <> "$" <> t <> "$Core." <> c <> "." <> m, arity c) | (c, t) <- coreInstances, m <- methods c ]
