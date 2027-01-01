@@ -1,5 +1,5 @@
 #!/bin/bash
-# planted.sh [COUNT]: puts faults in a copy of the linear checker, one for each rule, and
+# planted.sh [COUNT]: puts faults in a copy of the checker, one for each rule, and
 # says how many Linear finds with programs that break it. Contain should have none, as
 # another check refuses the same programs, and all the rest some.
 #
@@ -29,4 +29,4 @@ stack $STACK_ARGS exec -- ghc -w -O1 -j4 -hide-package compiler-lib -XHaskell201
     -XOverloadedStrings -XQuasiQuotes -i"$here" -i"$out/src" -outputdir "$out/o" -o "$out/run" "$here/Linear.hs" >&2 || exit 1
 one() { echo "$1: $(BUG=$1 "$out/run" 1 "$count" "$out/faults" "$1" | grep -c '^FAULT') faults"; }
 export -f one; export out count
-printf '%s\n' Again Viewed Forget Branch Order Capture LetView NotAny NotDrop Contain Partial Wild Marks | xargs -P "${JOBS:-4}" -I{} bash -c 'one {}'
+printf '%s\n' Again Viewed Forget Branch Order Capture LetView NotAny NotDrop Contain Partial Wild Marks Leave | xargs -P "${JOBS:-4}" -I{} bash -c 'one {}'

@@ -71,9 +71,11 @@ con = [ ("Nil", ["a"], []), ("Cons", ["a"], [V "a", C "List" [V "a"]]), ("Bx", [
       , ("Se", ["a", "b"], [F [(False, F [(False, V "b"), (True, V "a")] (V "b")), (False, V "b")] (V "b")])
       , ("Sl", ["a"], [F [(False, I)] (V "a")])
       , ("Tk", [], [F [] B]), ("Fk", [], [F [(False, I)] I])
-      , ("Tl", ["a"], [V "a", C "List" [B]]) ]
+      , ("Tl", ["a"], [V "a", C "List" [B]])
+      -- These are given what holds something, and their types go by that too: see conT.
+      , ("Wr", ["a"], [C "List" [C "List" [V "a"]]]), ("Wf", ["a"], [C "Bx" [F [] (V "a")]]) ]
 conT :: String -> String
-conT = \case { "Nil" -> "List"; "Cons" -> "List"; c -> c }
+conT = \case { "Nil" -> "List"; "Cons" -> "List"; "Wr" -> "Wr List"; "Wf" -> "Wf Bx"; c -> c }
 
 base :: [Glob]
 base =
@@ -97,6 +99,8 @@ base =
     , Glob "appvw" ["a", "b"] [] [(False, C "Vw" [a, b]), (True, a)] b
     , Glob "runse" ["a", "b"] [] [(False, C "Se" [a, b]), (False, F [(False, b), (True, a)] b), (False, b)] b
     , Glob "unsl" ["a"] [] [(False, C "Sl" [a])] a
+    , Glob "unwr" ["a"] [] [(True, C "Wr List" [a])] (l (l a))
+    , Glob "unwf" ["a"] [] [(True, C "Wf Bx" [a])] (C "Bx" [F [] a])
     , Glob "mix" ["a"] [("K", "a")] [(False, a), (False, B)] a
     , Glob "out" ["a"] [("K", "a")] [(False, a)] B
     , Glob "withf" ["a"] [("K", "a")] [(False, a), (False, F [(False, a)] I)] a
@@ -129,7 +133,8 @@ ty env d = weighted $
     [ (4, (\t -> C "List" [t]) <$> ty env (d - 1)), (3, (\t -> C "Bx" [t]) <$> ty env (d - 1)), (2, (\t -> C "Tb" [t]) <$> ty env (d - 1))
     , (2, (\t -> C "Th" [t]) <$> ty env (d - 1)), (1, (\t -> C "Tl" [t]) <$> ty env (d - 1)), (2, (\t u -> C "Pr" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
     , (1, (\t u -> C "Fn" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (1, (\t u -> C "Vw" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
-    , (1, (\t u -> C "Se" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (3, fun env (d - 1)), (2, (\t -> C "Sl" [t]) <$> ty env (d - 1)) ]
+    , (1, (\t u -> C "Se" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1)), (3, fun env (d - 1)), (2, (\t -> C "Sl" [t]) <$> ty env (d - 1))
+    , (2, (\t -> C "Wr List" [t]) <$> ty env (d - 1)), (2, (\t -> C "Wf Bx" [t]) <$> ty env (d - 1)) ]
 
 fun :: Env -> Int -> G T
 fun env d = do
@@ -260,6 +265,7 @@ preamble = unlines
     [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (append, copyRange, length)"
     , "newtype Bx a = Bx a", "data Pr a b = Pr a b", "data Tb a = Tb a Bytes", "newtype Th a = Th (() -> a)", "newtype Fn a b = Fn (a -> b)", "newtype Vw a b = Vw (view a -> b)"
     , "data Se a r = Se (((r, view a) -> r, r) -> r)", "data Tl a = Tl a (List Bytes)", "data Sl a = Sl (Int -> a)", "unsl : Sl a -> a", "unsl s = case s of", "    Sl g -> g 1"
+    , "data Wr f a = Wr (f (List a))", "data Wf f a = Wf (f (() -> a))", "unwr : view Wr f a -> f (List a)", "unwr w = view w of", "    Wr x -> x", "unwf : view Wf f a -> f (() -> a)", "unwf w = view w of", "    Wf x -> x"
     , "bang : Bytes -> Bytes", "bang s = s <> \"!\"", "dup2 : (view Bytes, view Bytes) -> Bytes", "dup2 a b = B.append a b", "copyb : view Bytes -> Bytes", "copyb s = B.copyRange s 0 (B.length s)"
     , "shal : view Bx a -> Bx a", "shal b = view b of", "    Bx x -> Bx x", "unbx : view Bx a -> a", "unbx b = view b of", "    Bx x -> x"
     , "untb : view Tb a -> a", "untb b = view b of", "    Tb x _ -> x", "sndtb : Tb a -> Bytes", "sndtb b = case b of", "    Tb _ x -> x"
@@ -284,6 +290,8 @@ touch env t e = case t of
     B -> pure ("(B.length " <> e <> ")")
     C "Bool" [] -> pure ("(if " <> e <> " then 1 else 0)")
     C c [a] | c `elem` ["List", "Bx", "Tb", "Tl", "Th"] -> do { f <- lam a; pure ("(t" <> c <> " " <> f <> " " <> e <> ")") }
+    C "Wr List" [a] -> touch env (C "List" [C "List" [a]]) ("(unwr " <> e <> ")")
+    C "Wf Bx" [a] -> touch env (C "Bx" [F [] a]) ("(unwf " <> e <> ")")
     C "Sl" [a] -> touch env a ("(unsl " <> e <> ")")
     C "Tk" [] -> pure ("(B.length (unk " <> e <> "))")
     C "Fk" [] -> pure ("(unfk " <> e <> " 3)")

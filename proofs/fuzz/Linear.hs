@@ -66,6 +66,7 @@ data Rule
     | Partial  -- ^ gives something linear to a call that isn't finished
     | Wild     -- ^ matches something linear with _
     | Marks    -- ^ gives a function that views to what wants one that uses up, or the other way
+    | Leave    -- ^ gives what's in an arena that's freed, inside something linear
     deriving (Bounded, Enum, Eq, Show)
 
 wrongly :: Env -> Rule -> G Bool
@@ -107,14 +108,22 @@ cons k c ts = case (c, ts) of
     ("List", [a]) -> [("Nil", []), ("Cons", [a, D k c ts])]
     ("Bx", [a]) -> [("Bx", [a])]
     ("Du", [a, b]) -> [("Du", [a, b])]
+    _ | Just (n, f, u) <- held c, [a] <- ts -> [(n, [D L f [u a]])]
     _ -> []
+
+-- | The types that are given what holds something, as Wr (linear List) is, go by that whole
+-- name: the constructor, what it's given, and what that holds.
+held :: String -> Maybe (String, String, T -> T)
+held c = lookup c [ (n <> " (linear " <> f <> ")", (n, f, \a -> D k "List" [a])) | (n, k) <- [("Wr", O), ("Wl", L)], f <- ["List", "Bx"] ]
 
 ty :: Env -> Int -> G T
 ty env d = weighted $ [ (3, pure I), (1, pure B), (4, pure File) ] <> [ (8, V . fst <$> pick (tvs env)) | not (null (tvs env)) ]
     <> if d <= 0 then [] else
     [ (5, (\t -> D L "List" [t]) <$> ty env (d - 1)), (3, (\t -> D L "Bx" [t]) <$> ty env (d - 1)), (3, (\t u -> D L "Du" [t, u]) <$> ty env (d - 1) <*> ty env (d - 1))
-    , (2, (\t -> D O "List" [t]) <$> plain (ty env (d - 1))), (if breaks env == Just Contain then 4 else 1, (\t -> D O "Bx" [t]) <$> plain (ty env (d - 1))) ]
-    where plain g = g >>= \t -> if linear env t && breaks env /= Just Contain then pure I else pure t
+    , (2, (\t -> D O "List" [t]) <$> plain (ty env (d - 1))), (if breaks env == Just Contain then 4 else 1, (\t -> D O "Bx" [t]) <$> plain (ty env (d - 1)))
+    , (3, (\f t -> D L ("Wr (linear " <> f <> ")") [t]) <$> pick ["List", "Bx"] <*> simple (ty env (d - 1))), (2, (\f t -> D L ("Wl (linear " <> f <> ")") [t]) <$> pick ["List", "Bx"] <*> ty env (d - 1)) ]
+    where simple g = g >>= \t -> pure (if linear env t then I else t)
+          plain g = g >>= \t -> if linear env t && breaks env /= Just Contain then pure I else pure t
 
 param :: Env -> G (Bool, T)
 param env = do
@@ -135,6 +144,7 @@ base =
     , g "mapL" [a', b'] [(True, F [(False, a)] b), (False, l a)] (l b)
     , g "lmap" [a', b'] [(False, F [(False, a)] b), (False, l a)] (l b)
     , g "unBx" [a'] [(False, D L "Bx" [a])] a
+    , g "unWr" [("a", Plain)] [(False, D L "Wr (linear List)" [a])] (l (D O "List" [a])), g "unWr" [("a", Plain)] [(False, D L "Wr (linear Bx)" [a])] (D L "Bx" [D O "List" [a]])
     , g "swapD" [a', b'] [(False, D L "Du" [a, b])] (D L "Du" [b, a])
     , g "with" [a'] [(False, a), (True, F [(True, a)] I), (True, F [(False, a)] I)] I
     , g "app" [] [(True, F [(False, I)] I)] I
@@ -156,7 +166,7 @@ base =
 preamble :: String
 preamble = unlines
     [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (length)"
-    , "linear newtype File = File Int", "newtype Bx a = Bx a", "data Du a b = Du a b"
+    , "linear newtype File = File Int", "newtype Bx a = Bx a", "data Du a b = Du a b", "data Wr f a = Wr (f (List a))", "data Wl f a = Wl (f (linear List a))"
     , "mk : Int -> File", "mk n = File n", "close : File -> Int", "close f = open f of", "    File n -> n", "look : view File -> Int", "look f = view f of", "    File n -> n"
     , "count : Any a => view List a -> Int", "count xs = view xs of", "    Nil -> 0", "    Cons _ xt -> 1 + count xt"
     , "eat : Any a => (view (a -> Int), linear List a) -> Int", "eat f xs = open xs of", "    Nil -> 0", "    Cons x xt -> f x + eat f xt"
@@ -170,6 +180,11 @@ preamble = unlines
     -- Nothing else says that one that's only made here is linear.
     , "isL : Any a => linear List a -> linear List a", "isL xs = xs"
     , "unBx : Any a => linear Bx a -> a", "unBx b = open b of", "    Bx x -> x"
+    , "unWr : Any f => linear Wr f a -> f (List a)", "unWr w = open w of", "    Wr x -> x"
+    , "eatWrList : (view (linear List (List a) -> Int), linear Wr (linear List) a) -> Int", "eatWrList f w = open w of", "    Wr x -> f x"
+    , "eatWrBx : (view (linear Bx (List a) -> Int), linear Wr (linear Bx) a) -> Int", "eatWrBx f w = open w of", "    Wr x -> f x"
+    , "eatWlList : Any a => (view (linear List (linear List a) -> Int), linear Wl (linear List) a) -> Int", "eatWlList f w = open w of", "    Wl x -> f x"
+    , "eatWlBx : Any a => (view (linear Bx (linear List a) -> Int), linear Wl (linear Bx) a) -> Int", "eatWlBx f w = open w of", "    Wl x -> f x"
     , "swapD : (Any a, Any b) => linear Du a b -> linear Du b a", "swapD d = open d of", "    Du x y -> Du y x"
     , "with : Any a => (a, view (view a -> Int), view (a -> Int)) -> Int", "with r f k =", "    let n = f r", "    n + k r"
     , "app : view (Int -> Int) -> Int", "app f = f 1 + f 2", "app2 : (view (Int -> Int), Int) -> Int", "app2 f n = f (f n)"
@@ -368,8 +383,11 @@ consume env t x = case t of
     File -> pick ["(close " <> x <> ")", "(" <> fins env t <> " " <> x <> ")"]
     V v | cls env v == AnySh -> pure ("(" <> fins env t <> " " <> x <> ")")
         | cls env v == AnyC -> (\s -> "(" <> sn s <> " " <> x <> ")") <$> pick [ s | s <- slots env, sty s == F [(False, t)] I ]
+    -- This reads it, which finds what's been freed.
+    D O "List" _ -> pick ["(count " <> x <> ")", "(count " <> x <> ")", "(dropB " <> x <> ")", "1"]
     D L c ts -> weighted $ [ (3, pure ("(dropB " <> x <> ")")) | droppable env t ] <> [ (3, pure ("(" <> fins env t <> " " <> x <> ")")) | shows' env t ]
-        <> [ (3, do { fs <- mapM (\u -> do { y <- nm "z"; e <- consume env u y; pure ("(\\" <> y <> ". " <> e <> ")") }) ts; pure ("(" <> unwords ((case c of { "List" -> "eat"; "Bx" -> "eatBx"; _ -> "eatDu" }) : fs <> [x]) <> ")") }) ]
+        <> [ (6, do { y <- nm "z"; e <- consume env (D L f [u a]) y; pure ("(eat" <> n <> f <> " (\\" <> y <> ". " <> e <> ") " <> x <> ")") }) | Just (n, f, u) <- [held c], [a] <- [ts] ]
+        <> [ (3, do { fs <- mapM (\u -> do { y <- nm "z"; e <- consume env u y; pure ("(\\" <> y <> ". " <> e <> ")") }) ts; pure ("(" <> unwords ((case c of { "List" -> "eat"; "Bx" -> "eatBx"; _ -> "eatDu" }) : fs <> [x]) <> ")") }) | isNothing (held c) ]
     _ | droppable env t -> pick ["(dropB " <> x <> ")", "1"]
     _ -> mzero
 
@@ -421,6 +439,20 @@ body env d t = weighted $ (5, finish) : if d <= 0 then [] else
         h <- nm "h"
         rest <- body (add [Slot h (F ps r) Own, Slot h (F ps r) Own, Slot h (F ps r) Own] env') (d - 1) t
         pure (("let " <> h <> " = " <> gname g <> " " <> e) : rest))
+    , (if breaks env == Just NotAny then 12 else 0, do
+        -- Makes two of it.
+        s <- pick (owned env)
+        v <- nm "v"
+        let two = D L "Du" [sty s, sty s]
+        rest <- body (add [Slot v two Own] (gone (sn s) env)) (d - 1) t
+        pure (("let " <> v <> " = " <> pinned env two ("(dup " <> sn s <> ")")) : rest))
+    , (if breaks env == Just Leave then 30 else 0, do
+        u <- pick [ u | D L c [x] <- [t], u <- case held c of { Just (_, _, f) -> [f x]; _ -> [x] } ]
+        w <- pick [ w | D O "List" [w] <- [u] ]
+        a <- nm "t"; v <- nm "v"
+        (e, env') <- expr env 1 w
+        rest <- body (add (replicate 6 (Slot v u Own)) env' { arenas = [a] }) 0 t
+        pure (["@" <> a, "let " <> v <> " = Cons @" <> a <> " " <> e <> " Nil"] <> rest))
     , (if breaks env `elem` map Just [LetView, Capture] then 12 else 0, do
         -- Called when what it views has been used up.
         s <- pick (owned env)
@@ -518,7 +550,8 @@ decl rules gs name = do
     let env0 = Env [] [] vs0 gs (if rule then Just how else Nothing)
     k <- (+ 1) <$> rnd 3
     ps0 <- replicateM k (param env0)
-    r <- weighted [(2, pure I), (3, ty env0 2)]
+    let leaving = pick [ D L c [x] | u <- I : [ V v | (v, Plain) <- vs0 ], (c, x) <- [("Wr (linear List)", u), ("Wr (linear Bx)", u), ("List", D O "List" [u])] ]
+    r <- if breaks env0 == Just Leave then leaving else weighted [(2, pure I), (3, ty env0 2)]
     let vs  = [ v | v <- vs0, fst v `elem` concatMap vars (r : map snd ps0) ]
         env = env0 { tvs = vs }
     extra <- chance 25
