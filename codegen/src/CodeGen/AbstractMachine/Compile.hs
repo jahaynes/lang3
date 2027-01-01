@@ -4,6 +4,7 @@ module CodeGen.AbstractMachine.Compile ( compileUnits
 
 import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..), Width (..))
 import CodeGen.Arena                          (linearSizes)
+import CodeGen.Arena                          (arrayRoom)
 import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
 import Core.Expression                        (Op (And, Equals, Minus, NotEquals, Or), Pattern (..), Term (..))
 import Core.Module                            (ModuleName, boolConstructor, startPoint, unitConstructor)
@@ -164,11 +165,13 @@ compileEntry = do
         pure []
 
 -- | What an array primitive is an instruction for.
-data Access = Length | Load !Width | Store !Width
+data Access = Length | Room | SetLength | Load !Width | Store !Width
 
 arrayAccess :: Name -> Either ByteString Access
 arrayAccess f = case C8.takeWhileEnd (/= '.') f of
     "arrayLength" -> Right Length
+    "arrayRoom"   -> Right Room
+    "setArrayLength" -> Right SetLength
     "loadByte"    -> Right (Load W8)
     "loadWord"    -> Right (Load W64)
     "loadInt"     -> Right (Load W64)
@@ -180,12 +183,16 @@ arrayAccess f = case C8.takeWhileEnd (/= '.') f of
 accessArity :: Access -> Int
 accessArity = \case
     Length  -> 1
+    Room    -> 1
+    SetLength -> 2
     Load _  -> 2
     Store _ -> 3
 
 access :: Access -> [R] -> Compile R
 access how xs = case (how, xs) of
     (Length, [p])      -> giving (\d -> ReadHeap d p 0)
+    (Room, [p])        -> giving (\d -> ReadHeap d p arrayRoom)
+    (SetLength, [n, p]) -> emit (WriteHeap p 0 n) >> unitValue
     (Load w, [k, p])   -> giving (\d -> ReadElement d w p k)
     (Store w, [k, x, p]) -> emit (WriteElement w p k x) >> unitValue
     _                  -> failWith "an array primitive is given the wrong number of arguments"

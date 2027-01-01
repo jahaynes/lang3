@@ -279,7 +279,7 @@ loadAddr d s = op2 "adrp" (reg d) [i|#{s}@PAGE|] <> op3 "add" (reg d) (reg d) [i
 -- | The offset is in words, and an instruction has room for 12 bits of it.
 memory :: Builder -> Reg -> Builder -> Int -> Builder
 memory o r base k
-    | k >= 0 && k < 4096 = op2 o (reg r) [i|[#{base}, \##{8 * k}]|]
+    | k >= -32 && k < 4096 = op2 o (reg r) [i|[#{base}, \##{8 * k}]|]
     | otherwise          = loadInt scratch' (8 * k) <> op2 o (reg r) [i|[#{base}, #{reg scratch'}]|]
 
 reg :: Reg -> Builder

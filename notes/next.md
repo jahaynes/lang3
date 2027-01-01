@@ -14,7 +14,7 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 959 in compiler-lib, 159 in interpreters, 219 in codegen
+    stack test                          # 959 in compiler-lib, 159 in interpreters, 222 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
@@ -51,11 +51,16 @@ The second part:
 - Found with those, and not done: `putLine` flushes after each line, which is most of the time of a program that prints a lot, and
   `Core.Bytes.byteAt` takes two calls.
 - **Arrays are read and written by instructions**, `ReadElement` and `WriteElement`, on every target and in the machines'
-  interpreters. In lang3 they're `primitive loadByte` and so on, in `Collections/Memory.l3`: see `arrayPrimitives` in
+  interpreters. In lang3 they're `primitive loadByte` and so on, in `Core/Memory.l3`: see `arrayPrimitives` in
   `Core/Primitive.hs`. To all that comes before code generation they're foreign functions, so nothing is moved past a write.
   Programs that go by the byte take 5 to 25% less time. An array is a length and then its elements, as `Bytes` are.
-  The x86-64 code has been assembled, and its register allocation run by the interpreter, but **it hasn't been run
-  on Linux yet**: codegen's tests there will do that.
+- **Arrays and `linear Bytes` have one allocator**, in `Core.c` and `Core.linux-x86_64.s`, which says how it works. It replaces
+  `malloc`, and the linear heap isn't held to 1 GB any more. Against before: many small arrays 0.15 s, not 0.33; gathering 64 MB
+  0.08 s and 137 MB, not 0.41 s and 337 MB. Arrays alone need no C of their own now.
+- **An array has room for more than its length.** `A.push` and `A.append` fill it, and `A.withRoom` and `A.reserve` make it. Nothing
+  that hasn't been set can be read, so nothing is cleared: only `A.make n 0` fills with zeros, and not if the pages are fresh.
+- **The x86-64 code for both has only been run in an emulator, on a Mac.** It gave what the Mac did for `take8`, `take9`, and tests of
+  arrays and of the allocator. Codegen's tests on Linux still have to be run, and its speed measured.
 - An instance's method that takes only the ordinary kind of a `view` now gets the error that mentions `view`. `instanceSigs`
   had renamed the variable that says so.
 - The online docs have `linear Bytes`, and `view T` for any T, and `isVowel` takes `Bytes`.
@@ -64,7 +69,7 @@ The second part:
 The first part:
 
 - **`linear Bytes`.** `B.toLinear` makes them, and `drop` frees them, by `Core.Bytes.release`, which `Specialise.hs` puts in.
-  They have `Copy`, `Eq` and `Ord`. They're in the linear heap: see `linear_cell` in `Core.c` and
+  They have `Copy`, `Eq` and `Ord`. They're in the linear heap: see `l3_block` in `Core.c` and
   `Core.linux-x86_64.s`.
 - **`Collections.Linear.Stream`**, whose lines are linear Bytes. A stream is a state and a step from it, so its type doesn't
   have the result's, and elements, state and result can all be linear. The state is in the type, and each `take`, `append`
@@ -83,10 +88,10 @@ What `view T` being of either kind refuses, that it didn't before:
 
 ### Left to do
 
-0. **The rest of `Collections/memory.c`**, so that arrays work on every target with no C to link. Speed comes first, and wasm
+0. **The rest of `Collections/memory.c`**, so that input and output through arrays work on every target with no C to link. Speed comes first, and wasm
    only mustn't be ruled out: assume that it will free memory one day.
-   - Allocate arrays in the linear heap, as `linear Bytes` are, if it's as fast as `malloc`. `O.gathered` could then give its
-     array as `linear Bytes` with no copy.
+   - `O.gathered` could give its array as `linear Bytes` with no copy. `release` works out a block's size from the length of
+     what's in it, so the block would first have to be made that size, and the elements start 16 bytes later in an array.
    - Reading the input into an array, and writing part of one, as functions of each runtime. `putLine` and `Collections.Out`
      have to stay in order, so they'd share a buffer.
    - `Core.Bytes.byteAt` could be `loadByte`, as the layout is the same.

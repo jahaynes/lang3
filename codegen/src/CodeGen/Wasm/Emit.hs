@@ -317,6 +317,8 @@ instr ctx locals = \case
     WriteHeap d o s   -> pure [get d, W.i32WrapI64, get s, W.Store64 (8 * o)]
     ReadElement d w s k  -> pure (element w s k <> [case w of { W8 -> W.Load8U 8; W64 -> W.Load64 8 }, set d])
     WriteElement w s k x -> pure (element w s k <> [get x, case w of { W8 -> W.Store8 8; W64 -> W.Store64 8 }])
+    -- An offset in an instruction can't be negative.
+    ReadHeap d s o | o < 0 -> pure [get s, W.I64Const (8 * o), W.i64Add, W.i32WrapI64, W.Load64 0, set d]
     ReadHeap d s o    -> pure [get s, W.i32WrapI64, W.Load64 (8 * o), set d]
     Host d f xs       -> do
         let gives = hostResult f /= HostUnit

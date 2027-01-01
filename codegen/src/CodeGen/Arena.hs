@@ -1,6 +1,7 @@
 -- | Where things are in an arena's header. This is the only place that says so, but
 -- for lang3.h's l3_arena, which C needs: ArenaTest checks that they agree.
-module CodeGen.Arena ( definitions
+module CodeGen.Arena ( arrayRoom
+                     , definitions
                      , end
                      , headerWords
                      , hp
@@ -18,6 +19,11 @@ hp          = 0
 end         = 1
 next        = 2
 headerWords = 3
+
+-- | Where an array's room is, in words from its address. Between that and its length is how many
+-- bytes each element takes, for the runtime: lang3.h has it all too.
+arrayRoom :: Int
+arrayRoom = -2
 
 -- | What's linear has a heap of its own. l3_linear has where it's been given out up to,
 -- where it ends, and then the first of the freed objects of each size, in words, from 2

@@ -44,6 +44,28 @@ enum { L3_LINEAR_SIZES = 64 };
 
 extern char *l3_linear[L3_LINEAR_SIZES];
 
+/* A block of the linear heap, for what's too big for the compiler's own code or has a size that
+   isn't known to it. What's in it isn't set. Whoever frees one says how big it is, and it can be
+   made to hold more, with what's in its first bytes kept. */
+char *l3_block(int64_t size);
+char *l3_block_grown(char *p, int64_t used, int64_t from, int64_t to);
+void  l3_block_free(char *p, int64_t size);
+
+/* An array. lang3 has the address of the length, so that it's then as Bytes are. Each element
+   takes width bytes, which is 1 or 8, and there's room for as many as it says. */
+typedef struct {
+    int64_t room, width, length;
+    union {
+        int64_t slots[1];
+        uint8_t bytes[1];
+    } u;
+} l3_array;
+
+static inline l3_array *l3_array_at(int64_t address)
+{
+    return (l3_array *)(address - 16);
+}
+
 char     *l3_region(void);
 l3_arena *l3_new_arena(void);
 
@@ -51,6 +73,7 @@ l3_arena *l3_new_arena(void);
 _Noreturn void l3_fail(const l3_bytes *message);
 _Noreturn void l3_out_of_memory(void);
 _Noreturn void l3_overflow(void);
+_Noreturn void l3_out_of_range(void);
 
 /* Bytes on the lang3 heap, to be filled in. */
 static inline l3_bytes *l3_new_bytes(int64_t length)

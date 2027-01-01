@@ -28,12 +28,14 @@ primitives =
     on t = tyArr [t, t] typeBool
 
 -- | What the machines can do with an array, given its address as an Int. That's of its length,
--- and its elements follow, in 1 byte each or 8. An index that's out of range is an error, but
+-- with its room before it, and its elements follow, in 1 byte each or 8. An index that's out of range is an error, but
 -- nothing checks the address. To everything before code generation these are foreign functions,
 -- as what one gives depends on when it's called.
 arrayPrimitives :: (IsString s, Ord s) => [(s, Type s)]
 arrayPrimitives =
     [ ("arrayLength", tyArr [typeInt] typeInt)
+    , ("arrayRoom",   tyArr [typeInt] typeInt)
+    , ("setArrayLength", tyArr [typeInt, typeInt] typeUnit)
     , ("loadByte",    load typeWord)
     , ("loadWord",    load typeWord)
     , ("loadInt",     load typeInt)

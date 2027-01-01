@@ -24,7 +24,7 @@ runtimeMessages =
 runtime :: Builder -> Builder
 runtime entry = [i|
 .weak _start, exit, fflush
-.globl main, l3_hp, l3_heap_end, l3_arena_in_use, l3_linear, l3_region, l3_new_arena, l3_out_of_memory, l3_overflow, l3_fail, l3_write_line
+.globl main, l3_hp, l3_heap_end, l3_arena_in_use, l3_linear, l3_region, l3_new_arena, l3_out_of_memory, l3_out_of_range, l3_overflow, l3_fail, l3_write_line
 _start:
 main:
     call l3_new_arena

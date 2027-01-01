@@ -476,6 +476,51 @@ tests = testGroup "PortableHostInterface"
             , "    A.free f"
             ]) "" "yes\nyes\n478\n463\n"
 
+    , testCase "an array can be made from nothing, and grow, with no C of its own" $
+        printsTo [] ("import Core.Allocator qualified as M (linearHeld)\n" <> arrays <> C8.unlines
+            [ "pushes : (Int, Int, A.Array Int) -> A.Array Int"
+            , "pushes k n arr = if k == n then arr else pushes (k + 1) n (A.push (k * k) arr)"
+            , "total : A.Array Int -> Int"
+            , "total arr ="
+            , "    let n = A.fold (\\x y. x + y) 0 arr"
+            , "    A.free arr"
+            , "    n"
+            , "main () ="
+            , "    let a = pushes 0 300 (A.withRoom 0)"
+            , "    let b = A.append 10 290 a (A.make 3 5)"
+            , "    putLine (I.toDecimal (A.size b))"
+            , "    putLine (I.toDecimal (total (A.copy b |> A.reserve 20000 |> A.push 1)))"
+            , "    putLine (I.toDecimal (total a))"
+            , "    putLine (I.toDecimal (total b))"
+            -- From small blocks to one with pages of its own, and then past what's kept of those.
+            , "    let c = pushes 0 3000000 (A.withRoom 1)"
+            , "    putLine (I.toDecimal (A.get 2999999 c - A.get 2999998 c))"
+            , "    A.free c"
+            , "    putLine (I.toDecimal (M.linearHeld ()))"
+            ]) "" "283\n8087396\n8955050\n8087395\n5999997\n0\n"
+
+    , testCase "what there's only room for can't be read, and is never what was there before" $ do
+        runWithErrors [] (arrays <> "main () =\n    let a = A.withRoom 100 |> A.push 4\n    let n = A.get 1 a\n    A.free a\n    putLine (I.toDecimal n)") ""
+            >>= (@?= Right (ExitFailure 1, "", "index out of range\n"))
+        printsTo [] (arrays <> C8.unlines
+            [ "again : (Int, Int, Int) -> Int"
+            , "again k size n ="
+            , "    if k == 0 then n"
+            , "    else"
+            , "        let a = A.make size 7"
+            , "        A.free a"
+            , "        let b = A.make size 0"
+            , "        let m = A.fold (\\x y. x + y) n b"
+            , "        A.free b"
+            , "        again (k - 1) size m"
+            , "main () = putLine (I.toDecimal (again 3 5 0 + again 3 500 0 + again 3 50000 0))"
+            ]) "" "0\n"
+
+    , testCase "a size below 0 is an error, and so is one that's too big" $ do
+        let source n = arrays <> "main () = A.free (A.make (" <> n <> ") 1)"
+        runWithErrors [] (source "0 - 3") "" >>= (@?= Right (ExitFailure 1, "", "an array can't have a size below 0\n"))
+        runWithErrors [] (source "4611686018427387904") "" >>= (@?= Right (ExitFailure 1, "", "out of memory\n"))
+
     , testCase "an index outside an array is an error" $ do
         c <- memoryC
         mapM_ (\e -> runWithErrors [c] (arrays <> "main () =\n    let a = A.make 3 0" <> e <> "\n    let n = A.get 0 a\n    A.free a\n    putLine (I.toDecimal n)") ""

@@ -377,6 +377,8 @@ gives src n = run (src <> "\nmain = if result == (" <> n <> ") then 0 else 1") "
 arrayProgram :: ByteString -> ByteString
 arrayProgram src = C8.unlines
     [ "primitive arrayLength : Int -> Int"
+    , "primitive arrayRoom : Int -> Int"
+    , "primitive setArrayLength : (Int, Int) -> ()"
     , "primitive loadByte : (Int, Int) -> Word"
     , "primitive loadWord : (Int, Int) -> Word"
     , "primitive loadInt : (Int, Int) -> Int"
@@ -403,7 +405,13 @@ usesArrays = C8.unlines
     , "    storeInt 1 (0 - 5) w"
     , "    let bytes = loadByte 0 b == 44w && before == 7w && through loadByte 1 b == 9w && loadByte 2 b == 255w"
     , "    let words = loadWord 0 w == 18446744073709551615w && loadInt 1 w == 0 - 5 && through loadWord 0 w > 5w"
-    , "    if bytes && words && arrayLength b == 3 && arrayLength w == 2 then 7 else 1"
+    , "    let lengths = arrayLength b == 3 && arrayLength w == 2"
+    -- An array's room is two words before its length, which is the 7th of the 8 elements before it.
+    , "    let earlier = object 8"
+    , "    storeInt 6 41 earlier"
+    , "    let a = object 2"
+    , "    setArrayLength 1 a"
+    , "    if bytes && words && lengths && arrayRoom a == 41 && arrayLength a == 1 then 7 else 1"
     ]
 
 -- | Each is an index that's out of range, of an array of 2.
