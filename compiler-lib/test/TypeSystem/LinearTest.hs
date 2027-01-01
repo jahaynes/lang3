@@ -712,7 +712,7 @@ tests = testGroup "Linear"
                 "class K a\n    k : (a, view List Int) -> Int\ninstance K Int\n    k x ys = view ys of\n        Nil -> x\n        Cons y _ -> y\nf : view linear List Int -> Int\nf xs = k 1 xs + k 2 (Cons 1 Nil)\nmain = 0"
 
         , testCase "an instance's method that's only for the ordinary one" $
-            refused "would have to be ordinary"
+            refused "instance K Int says view for something that could be ordinary or linear"
                 "class K a\n    k : (a, view List Int) -> Int\ninstance K Int\n    k x ys = case ys of\n        Nil -> x\n        Cons y _ -> y\nmain = 0"
 
         , testCase "viewing either kind of Bytes" $

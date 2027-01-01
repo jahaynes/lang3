@@ -1,19 +1,22 @@
-import Collections.Stream (Stream) qualified as S
+import Collections.Linear.Stream (Stream) qualified as L
+import Core.Bytes qualified as B
 import Core.Int qualified as I (toDecimal)
 
 -- Numbers the first ten lines of the input that aren't blank. Each is written
 -- and freed before the next is read.
 
 -- This does no IO of its own, so its effects are whichever the lines have.
-notBlank : Stream b r e Bytes -> Stream b r e Bytes
-notBlank lines = lines |> S.filter (\s. s /= "")
+notBlank : Any s => linear Stream s e (linear Bytes) -> linear Stream s e (linear Bytes)
+notBlank lines = lines |> L.filter (\s. B.length s > 0)
 
-number : (Int, Bytes) ->IO Int
+-- What's made to write the line goes with the arena, and the line itself is dropped by foldView.
+number : (Int, view Bytes) ->IO Int
 number n s =
-    putLine (I.toDecimal n <> ": " <> s)
+    @line
+    putLine (B.append @line (B.append @line (I.toDecimal @line n) ": ") s)
     n + 1
 
 main : () ->IO ()
 main () =
-    let next = notBlank S.lines |> S.take 10 |> S.fold number 1
+    let next = notBlank (L.lines ()) |> L.take 10 |> L.foldView number 1
     putLine ("Lines numbered: " <> I.toDecimal (next - 1))

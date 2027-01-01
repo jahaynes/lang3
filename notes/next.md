@@ -14,7 +14,7 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 959 in compiler-lib, 158 in interpreters, 202 in codegen
+    stack test                          # 959 in compiler-lib, 158 in interpreters, 206 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
@@ -28,7 +28,26 @@ with a fault smaller, build `Shrink.hs` as `run.sh` builds the others, and give 
 
 ### Done on 2027-01-01
 
-None of it was committed when this was written, in lang3 or lang3-stdlib. They need each other, so commit them together.
+The first part is committed, in lang3 and in lang3-stdlib. The second isn't yet, and each repo's half needs the other's, so
+commit them together.
+
+The second part:
+
+- **`Collections.Linear.Map`**, for a `linear Map`, which frees what it replaces. It's the same type as `Collections.Map`'s, whose
+  constructors are exported for it. What only views a map stays in `Collections.Map`, and is now for both kinds, with keys
+  and values that can be linear: `lookup` (ordinary values only), `contains`, `size`, `foldKeys` and the new `foldBoth`. Counting
+  100,000 lines of 100 different words holds 6,400 bytes, and leaves 16 in the arena. `remove` gives back what the key had, so a
+  map can be of files. Its test compares it with an ordinary one after each of some thousands of random changes.
+- `Map.contains`, and so `Set.contains`, leaves nothing now. It left 16 bytes each time.
+- `examples/number-lines.l3` uses `Collections.Linear.Stream`, so each line is freed before the next, as it says.
+- `Collections.Linear.Stream` has `unfold`, `generate` and `bracket`. There won't be a `foldCopy` for `Collections.Stream`: its result
+  has to be ordinary, so each copy of it would stay. The linear stream's does that job, and leaves nothing if the result is linear.
+- An instance's method that takes only the ordinary kind of a `view` now gets the error that mentions `view`. `instanceSigs`
+  had renamed the variable that says so.
+- The online docs have `linear Bytes`, and `view T` for any T, and `isVowel` takes `Bytes`.
+- All the tests pass on a Mac (arm64), and so do `examples.py`, `loops.py`, and `native.sh` for `Linear` and `Fuzz`.
+
+The first part:
 
 - **`linear Bytes`.** `B.toLinear` makes them, and `drop` frees them, by `Core.Bytes.release`, which `Specialise.hs` puts in.
   They have `Copy`, `Eq` and `Ord`. They're in the linear heap: see `linear_cell` in `Core.c` and
@@ -40,7 +59,7 @@ None of it was committed when this was written, in lang3 or lang3-stdlib. They n
 - **`view T` is of either kind, for any data type T, and Bytes**: in any function's signature, a method's and a foreign
   function's. A tree's children are then of the tree's kind. It's rules 12 and 17 in `proofs/core/README.md`, and proved:
   `view_either`, and `lookAny`, which had to be made more general. In the compiler it's `eitherKind` in `Core/Module.hs`.
-- In lang3-stdlib: `Collections/Linear/Stream.l3` is new, and `Core/Bytes.l3`, `Copy.l3`, `Eq.l3`, `Ord.l3` and `IO.l3` changed.
+- In lang3-stdlib, in the first part: `Collections/Linear/Stream.l3` is new, and `Core/Bytes.l3`, `Copy.l3`, `Eq.l3`, `Ord.l3` and `IO.l3` changed.
 
 What `view T` being of either kind refuses, that it didn't before:
 
@@ -50,19 +69,8 @@ What `view T` being of either kind refuses, that it didn't before:
 
 ### Left to do
 
-1. **Put this in the online docs.** The feature matrix doesn't have `linear Bytes`, or the more general `view T`. If the by-example
-   doc still says `isVowel : view Bytes -> Bool`, it should be `Bytes -> Bool`.
-2. **Run the tests on a Mac.** That uses `Core.c` for `linear Bytes`, which has only been run on Linux.
-3. **The comment in `examples/number-lines.l3` is wrong.** It says each line is freed before the next is read, and `S.fold` keeps
-   them all. Use `Collections.Linear.Stream`, or change the comment.
-4. **A `linear Map`**, which would free each node as it's replaced: see `memory-problems.md`. With `linear Bytes` for its keys, it
-   could count words without leaving anything behind.
-5. **`view T` inside a function's type**, as in `(view List a -> Int) -> Int`, is only of the ordinary one. For either, what it's
+1. **`view T` inside a function's type**, as in `(view List a -> Int) -> Int`, is only of the ordinary one. For either, what it's
    given would have to be polymorphic, and only top levels are. It goes with section 1.
-6. **On hold, by John:** `foldCopy` for `Collections.Stream`, which would run each step in an arena and copy out the result. The
-   linear stream has one.
-7. **A poor error**, when an instance's method takes only the ordinary kind: it says "type variable a0 would have to be
-   ordinary", and doesn't mention `view`.
 
 Not proved: that the host's functions only look at the Bytes that they view, and that the compiler does as the design says.
 
@@ -113,8 +121,8 @@ The checker, the language and the standard library, in this order. Breaking chan
    the end of the block that f is in, so using it up afterwards takes a block of its own for f.
 2. **The standard library's temporary lists are linear now**, in `Collections.List` and the merge sort. Streams
    pass linear cells between their stages. `List`, `Maybe` and `Map` have linear instances of `Functor`,
-   `Traverse` and `Foldable`, so a `linear List` can be of files. Nothing makes a `linear Map` yet but `copy`, and only of a
-   linear one.
+   `Traverse` and `Foldable`, so a `linear List` can be of files. `Collections.Linear.Map` makes a
+   `linear Map`.
 3. **Arenas: done.** `TypeSystem/Reach.hs` has the proved rule for leaving one, in place of the old rules and of
    `sealed`, which is gone. What each function keeps is recorded for each module, and an error names the function that's
    called. It isn't itself proved either. `proofs/fuzz/Fuzz.hs` tests it, and finds each of nine faults put in it on

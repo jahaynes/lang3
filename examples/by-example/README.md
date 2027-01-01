@@ -49,8 +49,8 @@ The compiler:
 
 The standard library:
 
-6. **There's no linear tree.** A `linear Map` can be named, but `Map.insert` doesn't take one, so the doc's `TreeSet`
-   can be declared and never filled. `Tree.l3` is what's missing, but isn't balanced.
+6. **The doc's `TreeSet`** can be a `linear Map a ()`, from `Collections.Linear.Map`, which is balanced. That was added on
+   2027-01-01, and the examples still use `Tree.l3`, which isn't.
 7. **It has no** `mod`, `range`, `member`, linear `reverse`, `foldOpen` or files.
 
 ## What's slow

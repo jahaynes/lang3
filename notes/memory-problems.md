@@ -11,13 +11,12 @@ is freed on its own. What's replaced stays until its arena is freed:
 
 | | Bytes that stay |
 |---|---|
-| Each insert into a `Map` that has 100 things in it | about 330 |
+| Each insert into an ordinary `Map` that has 100 things in it | about 330 |
 | Each line from `S.lines`, when it's folded | a copy of what the last stage gives, which is nothing for an Int or `()` |
 | Each element of any other stream | what its stages make |
-| Each `Map.contains`, or `Set.contains` | 16 |
 
-So a loop that keeps one map, or keeps something of each line, needs more memory the longer it
-runs. Until there's more, `copy` what's kept into a new arena now and then. That only works where the
+So a loop that keeps one ordinary map, or keeps something of each line, needs more memory the longer it
+runs. Use a `linear Map`, which is below, or `copy` what's kept into a new arena now and then. That only works where the
 program's shape allows it, as an arena goes with a block.
 
 `S.lines` and `S.generate` give each element an arena, which `map` and `filter` use, and only a copy of what the last stage
@@ -57,15 +56,15 @@ With a list of 3 as the key, each repeat leaves 72 bytes for the spare copy, as 
 
         if M.contains @tmp k m then M.adjust (\v. v + 1) k m else M.insert (copy k) 1 m
 
-### What's planned
+### With a linear Map
 
-Linear types did free what's replaced, but what the checker allowed had too many holes. The last version is
-on the branch `pause-linearity`. `proofs/core/` proves a new design for them. Most of it is in the compiler (see
-`next.md`), but there's no linear `Map` yet:
+`Collections.Linear.Map` makes one. It frees each node as it's replaced, so there's no need of an arena or a `copy` for that.
+With `linear Bytes` as its keys there are no spare copies either, as the one that isn't kept has to be dropped:
 
-- A `linear Map` would free each node as it's replaced. An ordinary one would still leave them.
-- The spare copies would still stay if the keys are ordinary, and still without a warning. With `linear Bytes` as the keys, the
-  spare one has to be dropped, so there are none.
+    L.fold (\m w. M.insertWith (\old new. old + new) w 1 m) (M.new ()) (L.lines ())
+
+- If its keys are ordinary and take memory, the spare copies still stay, and still without a warning.
+- A `linear Set` frees nothing, as a Set is a newtype of an ordinary Map. Use a `linear Map a ()`.
 
 ## 2. Wasm never frees anything
 

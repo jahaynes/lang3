@@ -31,7 +31,7 @@ import           Data.Bifunctor                   (bimap)
 import           Data.ByteString                  (ByteString)
 import           Data.Char                        (isAlphaNum)
 import           Data.Containers.ListUtils        (nubOrd)
-import           Data.List                        (group, intercalate, sort)
+import           Data.List                        (group, intercalate, partition, sort)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
 import           Data.Maybe                       (listToMaybe)
@@ -342,10 +342,11 @@ instanceSigs ce (InstanceDefn ctx c t ms) = map sig ms
     where
     sig (m, f) =
         let (asks, mt) = ciMethods ci M.! m
-            others = filter (/= ciVar ci) (typeVarsInOrder mt)
+            -- A kind's variable keeps its name, as 'checkSigned' goes by that to say what's wrong.
+            (kinds, others) = partition isKindVar (filter (/= ciVar ci) (typeVarsInOrder mt))
             fresh  = take (length others) [ v | n <- [0 ..], let v = numToVar n, v `notElem` vs ]
             su     = Subst (M.fromList ((ciVar ci, t) : zip others (map TyVar fresh)))
-        in (f, Forall (vs <> fresh) (nubOrd (ctx <> map (substitutePred su) (elementsOf t asks))) (substituteType su mt))
+        in (f, Forall (vs <> fresh <> kinds) (nubOrd (ctx <> map (substitutePred su) (elementsOf t asks))) (substituteType su mt))
 
     ci = ceClasses ce M.! c
     vs = typeVarsInOrder t
