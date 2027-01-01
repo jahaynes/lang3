@@ -70,6 +70,16 @@ tests = testGroup "Reach"
             refused "may still need what's in @tmp"
                 "f : Int -> List (List Int)\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    map (\\k. xs) (Cons 1 Nil)\nmain = 0"
 
+        , testCase "a list, in a type that's given what holds it" $ do
+            refused "may still need what's in @tmp"
+                "data W f = W (f (List Int))\nf : Int -> linear W (linear List)\nf n =\n    @tmp\n    W (Cons (L.reverse @tmp (Cons n Nil)) Nil)\nmain = 0"
+            accepted
+                "data W f = W (f Int)\nf : Int -> linear W (linear List)\nf n =\n    @tmp\n    W (Cons (L.length (L.reverse @tmp (Cons n Nil))) Nil)\nmain = 0"
+
+        , testCase "a function, in a type that's given what holds it" $
+            refused "may have a function that uses it"
+                "data W f = W (f (Int -> Int))\nf : Int -> linear W (linear List)\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    W (Cons (\\k. k + L.length xs) Nil)\nmain = 0"
+
         , testCase "a function inside something else" $
             refused "may still need what's in @tmp"
                 "f : Int -> Maybe (Int -> Int)\nf n =\n    @tmp\n    let xs = L.reverse @tmp (Cons n Nil)\n    Just (\\k. L.length xs)\nmain = 0"

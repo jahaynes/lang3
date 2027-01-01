@@ -84,6 +84,13 @@ tests = testGroup "Linear"
         , testCase "dropping a pair" $ accepted
             "f : linear (Int, linear List Int) -> Int\nf p =\n    drop p\n    1\nmain = 0"
 
+        , testCase "a type with a linear one in it, that has to be of what's ordinary" $ do
+            accepted "data P a = P a\ndata U a = U (P a)\ndata T a = T (linear U a)\nmain = 0"
+            accepted "data P a = P a\ndata U a = U (P a)\ndata T a = T (linear U a)\ndata V a = V (linear T a) Int\nf : view linear V Int -> linear V Int\nf v = copy v\nmain = 0"
+
+        , testCase "dropping a type that's given what holds something linear" $
+            accepted "data W f = W (f (linear List Int))\nf : linear W (linear List) -> ()\nf w = drop w\nmain = 0"
+
         , testCase "copying what the compiler can" $ accepted
             "data Rose a = Rose a (List (Rose a))\ndata Wrap f = Wrap (f Int)\ndata Has = Has (Int -> Int)\ndata Held = Held (linear List Int)\ndata Put a = Put (Maybe a)\nlinear data File = File Int\nrose : Rose Bytes -> Rose Bytes\nrose r = copy r\nput : Put Int -> Put Int\nput p = copy p\nlin : view linear List (linear List Int) -> linear List (linear List Int)\nlin xs = copy xs\nset : view linear Put Int -> linear Put Int\nset p = copy p\ngen : (Any a, Copy a) => view linear List a -> linear List a\ngen xs = copy xs\nmain = 0"
         ]
@@ -518,6 +525,10 @@ tests = testGroup "Linear"
         , testCase "dropping something with a file in it" $
             refused "can't be dropped"
                 "linear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlook : view File -> Int\nlook f = view f of\n    File n -> n\ndata Pair = Pair Int File\ng : linear Pair -> ()\ng p = drop p\nmain = 0"
+
+        , testCase "dropping a type that's given what holds a file" $
+            refused "can't be dropped"
+                "linear data File = File Int\ndata W f = W (f File)\nf : linear W (linear List) -> ()\nf w = drop w\nmain = 0"
 
         , testCase "dropping a file by a function with Drop" $
             refused "needs Drop"

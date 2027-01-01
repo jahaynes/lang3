@@ -320,8 +320,8 @@ isFlat :: Signatures -> Ty -> Bool
 isFlat sigs = go S.empty . tidy . withoutMarks
     where
     go seen t = case spine t of
-        (TyCon c, _) | c `elem` ["Int", "Word"]               -> True
-                     | Just (_, cons) <- M.lookup c (sgTypes sigs) -> all null cons
+        (TyCon c, args) | c `elem` ["Int", "Word"]            -> all (go seen) args
+                        | Just (_, cons) <- M.lookup c (sgTypes sigs) -> all null cons
         (TyKind k c, args)
             | k /= linear        -> False
             | not (all (go seen) args) -> False

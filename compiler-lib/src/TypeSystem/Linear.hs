@@ -115,7 +115,7 @@ canDrop sigs ctx = go S.empty
 
     headIsOrdinary = \case
         TyApp f _ -> headIsOrdinary f
-        TyCon _   -> True
+        TyCon c   -> c /= "Int"   -- which stands for a variable: see field
         _         -> False
 
     -- What its own variables stand for is asked of the types that it's given.

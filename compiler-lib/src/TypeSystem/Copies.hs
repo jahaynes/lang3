@@ -70,9 +70,17 @@ withCopies datas linears env md
 
     made = [ (InstanceDefn ctx copyClass (foldl TyApp h (map TyVar vs)) [(copyMethod, f)], Fun f (copying at dcs))
            | (h, DataDefn t vs dcs) <- candidates, Just (_, asked) <- [M.lookup t copyable]
-           , let ctx = concat [ [ Pred "Any" (TyVar v) | isTwin h, v `S.notMember` foldMap inOrdinary [ f | DCon _ fs <- dcs, f <- fs ] ] <> [Pred copyClass (TyVar v)] | v <- vs, v `S.member` asked ]
+           , let ctx = concat [ [ Pred "Any" (TyVar v) | isTwin h, v `S.notMember` foldMap (inOrdinary plains) [ f | DCon _ fs <- dcs, f <- fs ] ] <> [Pred copyClass (TyVar v)] | v <- vs, v `S.member` asked ]
                  f   = instanceFunName copyClass t copyMethod
                  at  = maybe (Pos 1 1) id (place h) ]
+
+    -- Which of each linear type's variables are inside something ordinary, however far in.
+    plains = grow (M.map (const S.empty) twins)
+        where
+        twins = M.fromList [ (linearName t, twin d) | d@(DataDefn t _ _) <- M.elems (own <> datas) ]
+        grow ps | again == ps = ps
+                | otherwise   = grow again
+            where again = M.map (\(DataDefn _ vs dcs) -> S.fromList [ k | (k, v) <- zip [0 ..] vs, v `S.member` foldMap (inOrdinary ps) [ f | DCon _ fs <- dcs, f <- fs ] ]) twins
 
     isTwin = \case
         TyKind _ _ -> True
@@ -94,10 +102,11 @@ needs can = \case
         unless (isLinearName k || not (any hasLinear args)) Nothing
         S.unions <$> traverse (needs can) [ a | (v, a) <- zip vs args, v `S.member` asked ]
 
--- | The variables that are inside something ordinary, so they can only be ordinary too.
-inOrdinary :: Type Name -> Set Name
-inOrdinary t = case splitTyCon t of
-    Just (k, args) | isLinearName k -> foldMap inOrdinary args
+-- | The variables that are inside something ordinary, so they can only be ordinary too, given which
+-- of each linear type's own are.
+inOrdinary :: Map Name (Set Int) -> Type Name -> Set Name
+inOrdinary plains t = case splitTyCon t of
+    Just (k, args) | isLinearName k -> S.unions [ if n `S.member` M.findWithDefault S.empty k plains then variables x else inOrdinary plains x | (n, x) <- zip [0 ..] args ]
                    | otherwise      -> foldMap variables args
     Nothing -> S.empty
     where
