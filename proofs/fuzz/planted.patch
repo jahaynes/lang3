@@ -7,6 +7,15 @@
  import Core.Expression
  import Core.FreeVars         (freeVars)
  import Core.Module           (Fun (..), InstanceDefn (..), Module (..), declaredInstance, dropFunction)
+@@ -115,7 +116,7 @@
+ 
+     headIsOrdinary = \case
+         TyApp f _ -> headIsOrdinary f
+-        TyCon c   -> c /= "Int"   -- which stands for a variable: see field
++        TyCon c   -> c /= "Int" || bug "Strict"   -- which stands for a variable: see field
+         _         -> False
+ 
+     -- What its own variables stand for is asked of the types that it's given.
 @@ -198,13 +199,13 @@
          Term (Var n v) -> do
              gets (M.lookup v) >>= \case

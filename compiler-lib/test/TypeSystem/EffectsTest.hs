@@ -332,7 +332,7 @@ tests = testGroup "TypeSystem.Effects"
             accepts ["data Two e g a = Two (Int ->{e} a) (Int ->{IO, g} a)"]
 
         , testCase "a type that uses itself at ever larger types" $
-            rejects ["data T a = T a (T (T a)) | N"] "used at a larger type"
+            rejects ["data T a = T a (T (T a)) | N"] "T a has T (T a0) inside it, and so itself at ever larger types: polymorphic recursion is not supported"
         ]
 
     , testCase "effects cross modules" $ do

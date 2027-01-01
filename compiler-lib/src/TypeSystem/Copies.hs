@@ -38,7 +38,7 @@ withCopies datas linears env md
                 [i|the compiler writes every Copy, so #{renderType t} can't have one that's written by hand|])
         pure md { getInstances = getInstances md <> map fst made
                 , getFunDefns  = getFunDefns md <> map snd made
-                , getPositions = M.fromList [ (declaredInstance d, at) | (d@(InstanceDefn _ _ t _), _) <- made, Just at <- [place t] ] <> getPositions md }
+                , getPositions = M.fromList (concat [ [(declaredInstance d, at), (Function f, at)] | (d@(InstanceDefn _ _ t _), Fun f _) <- made, Just at <- [place t] ]) <> getPositions md }
     where
     ownClass  = copyClass `elem` [ c | ClassDefn _ c _ _ <- getClasses md ]
     declared  = getLinears md <> linears

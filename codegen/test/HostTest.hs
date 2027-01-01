@@ -553,6 +553,10 @@ tests = testGroup "PortableHostInterface"
         -- What's left out of a line can be in more than one chunk.
         printsTo [c] source ("a#" <> C8.replicate 200000 'x' <> "\nb\n") "a\nb\nnewline\n"
 
+    , testCase "leaving out the rest of a line, from its newline, leaves the next line" $ do
+        c <- memoryC
+        printsTo [c] "import Collections.Buffer (Choice(..)) qualified as B\nmain () = case B.sift (\\_ _ _. 0) (\\_ b. if b == 10w then DropLine else Keep) 0 of\n    (_, _) -> putLine \"\"" "a\nb\n\nc\n" "abc\n"
+
     , testCase "and it's given each byte with the one before" $ do
         c <- memoryC
         printsTo [c] "import Collections.Buffer (Choice(..)) qualified as B\nmain () = case B.sift (\\_ before b. if before == b then 1 else 0) (\\same _. if same == 1 then Drop else Keep) 0 of\n    (_, _) -> putLine \"\"" "\naabbbc" "abc\n"

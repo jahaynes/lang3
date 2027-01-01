@@ -14,6 +14,7 @@ import TypeSystem.Types            (Polytype (..), Pred (..), Type (..), renderN
 
 import           Data.Bifunctor          (first)
 import           Data.Functor.Const      (Const (..))
+import           Data.List               (stripPrefix)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import           Data.String             (IsString, fromString)
@@ -89,7 +90,13 @@ checkRecursion ce env md = do
 
     viaInstances ps = do
         traces <- first unlocated (traverse (fmap snd . reduceTracing ce) (withSupers ce ps))
-        pure [ Call f args $ \caller -> [iii|
+        pure [ Call f args $ \caller -> case M.lookup caller instanceOf of
+                 -- The compiler wrote that one, so it's the type that has to be changed.
+                 Just (Pred "Copy" t) -> [iii|
+                   #{renderType (ofEitherKind t)} has #{renderType (ofEitherKind (applied k args))} inside it,
+                   and so itself at ever larger types
+                 |]
+                 _ -> [iii|
                    #{describeFun caller} needs #{renderPred (Pred c (applied k args))}, so
                    instance #{renderPred (Pred c (applied k (map TyVar (iiVars ii))))} is used
                    at a larger type
@@ -97,6 +104,12 @@ checkRecursion ce env md = do
              | ((c, k), args) <- concat traces
              , Just ii <- [M.lookup (c, k) (ceInstances ce)]
              , f <- M.elems (iiMethods ii) ]
+
+    ofEitherKind = \case
+        TyKind _ c -> TyCon c
+        TyCon c    -> TyCon (maybe c fromString (stripPrefix "linear " (renderName c)))
+        TyApp f x  -> TyApp (ofEitherKind f) (ofEitherKind x)
+        t          -> t
 
     applied k = foldl TyApp (TyCon k)
 

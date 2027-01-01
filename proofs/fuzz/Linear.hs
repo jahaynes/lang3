@@ -2,9 +2,10 @@
 -- | Makes random programs with linear types. It keeps track of what's owned, viewed and used
 -- up, so that most of what it makes is accepted. About half of its functions break a rule on
 -- purpose, and only one each, as otherwise they'd be refused for another. If one of those is
--- accepted, running it shows whether it should have been: see 'Oracle'.
+-- accepted, running it shows whether it should have been: see 'Oracle'. If one that breaks none is
+-- refused, that's REFUSED, unless it's for what this can't know: see 'excused'.
 module Main (main) where
--- Its arguments are the first seed, how many, and where to put programs with a fault. Then
+-- Its arguments are the first seed, how many, and where to put programs with a fault, or refused. Then
 -- it can have the names of rules, to break only those; why, to say why each is refused; and
 -- native, to put there a program for each seed that makes all of its calls that were fine,
 -- and prints what each gives and how many linear cells there then are, which has to be none.
@@ -75,7 +76,9 @@ wrongly env r = if breaks env == Just r then chance 35 else pure False
 data State' = Own | Vw | Gone | Loc deriving (Eq, Show)
 data Slot = Slot { sn :: String, sty :: T, sst :: State' }
 data Glob = Glob { gname :: String, gvars :: [(String, Cls)], gps :: [(Bool, T)], gret :: T }
-data Env = Env { slots :: [Slot], arenas :: [String], tvs :: [(String, Cls)], globs :: [Glob], breaks :: Maybe Rule }
+-- | 'stops' is whether every way through can end in an error. What a block like that should have
+-- used up is still there after it, as far as the checker goes.
+data Env = Env { slots :: [Slot], arenas :: [String], tvs :: [(String, Cls)], globs :: [Glob], breaks :: Maybe Rule, stops :: Bool }
 
 sh :: T -> String
 sh = go False
@@ -129,7 +132,7 @@ param :: Env -> G (Bool, T)
 param env = do
     t <- ty env 2
     v <- chance 45
-    pure $ if not v then (False, t) else case t of { I -> (False, I); D O c ts -> (True, D E c ts); _ -> (True, t) }
+    pure $ if not v then (False, t) else case t of { I -> (False, I); B -> (False, B) {- as a view of Bytes can be of linear ones -}; D O c ts -> (True, D E c ts); _ -> (True, t) }
 
 nm :: String -> G String
 nm p = (\n -> p <> show n) <$> rnd 100000
@@ -147,6 +150,7 @@ base =
     , g "unWr" [("a", Plain)] [(False, D L "Wr (linear List)" [a])] (l (D O "List" [a])), g "unWr" [("a", Plain)] [(False, D L "Wr (linear Bx)" [a])] (D L "Bx" [D O "List" [a]])
     , g "swapD" [a', b'] [(False, D L "Du" [a, b])] (D L "Du" [b, a])
     , g "with" [a'] [(False, a), (True, F [(True, a)] I), (True, F [(False, a)] I)] I
+    , g "late" [a'] [(False, a), (True, a), (True, F [(True, a)] I), (True, F [(False, a)] I)] I
     , g "app" [] [(True, F [(False, I)] I)] I
     , g "app2" [] [(True, F [(False, I)] I), (False, I)] I
     , g "keepF" [] [(False, F [(False, I)] I)] (F [(False, I)] I)
@@ -167,6 +171,8 @@ preamble :: String
 preamble = unlines
     [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (length)"
     , "linear newtype File = File Int", "newtype Bx a = Bx a", "data Du a b = Du a b", "data Wr f a = Wr (f (List a))", "data Wl f a = Wl (f (linear List a))"
+    -- Only for what's ordinary, as the other has a list of them that is.
+    , "data Ix a = Ix (linear Ro a) Int", "data Ro a = Ro (List a)"
     , "mk : Int -> File", "mk n = File n", "close : File -> Int", "close f = open f of", "    File n -> n", "look : view File -> Int", "look f = view f of", "    File n -> n"
     , "count : Any a => view List a -> Int", "count xs = view xs of", "    Nil -> 0", "    Cons _ xt -> 1 + count xt"
     , "eat : Any a => (view (a -> Int), linear List a) -> Int", "eat f xs = open xs of", "    Nil -> 0", "    Cons x xt -> f x + eat f xt"
@@ -187,6 +193,8 @@ preamble = unlines
     , "eatWlBx : Any a => (view (linear Bx (linear List a) -> Int), linear Wl (linear Bx) a) -> Int", "eatWlBx f w = open w of", "    Wl x -> f x"
     , "swapD : (Any a, Any b) => linear Du a b -> linear Du b a", "swapD d = open d of", "    Du x y -> Du y x"
     , "with : Any a => (a, view (view a -> Int), view (a -> Int)) -> Int", "with r f k =", "    let n = f r", "    n + k r"
+    -- Given the same thing twice, it would look at it when it's been used up.
+    , "late : Any a => (a, view a, view (view a -> Int), view (a -> Int)) -> Int", "late x y f k =", "    let n = k x", "    n + f y"
     , "app : view (Int -> Int) -> Int", "app f = f 1 + f 2", "app2 : (view (Int -> Int), Int) -> Int", "app2 f n = f (f n)"
     , "keepF : (Int -> Int) -> (Int -> Int)", "keepF f = f"
     , "after : Any a => (a, Int) -> a", "after x n = x"
@@ -388,7 +396,7 @@ consume env t x = case t of
     D L c ts -> weighted $ [ (3, pure ("(dropB " <> x <> ")")) | droppable env t ] <> [ (3, pure ("(" <> fins env t <> " " <> x <> ")")) | shows' env t ]
         <> [ (6, do { y <- nm "z"; e <- consume env (D L f [u a]) y; pure ("(eat" <> n <> f <> " (\\" <> y <> ". " <> e <> ") " <> x <> ")") }) | Just (n, f, u) <- [held c], [a] <- [ts] ]
         <> [ (3, do { fs <- mapM (\u -> do { y <- nm "z"; e <- consume env u y; pure ("(\\" <> y <> ". " <> e <> ")") }) ts; pure ("(" <> unwords ((case c of { "List" -> "eat"; "Bx" -> "eatBx"; _ -> "eatDu" }) : fs <> [x]) <> ")") }) | isNothing (held c) ]
-    _ | droppable env t -> pick ["(dropB " <> x <> ")", "1"]
+    _ | droppable env t -> pick (("(dropB " <> x <> ")") : [ "1" | not (linear env t) ])
     _ -> mzero
 
 -- | An Int that looks at it.
@@ -416,12 +424,12 @@ body env d t = weighted $ (5, finish) : if d <= 0 then [] else
     , (8, do
         v <- nm "v"; t' <- ty env 1; given <- mapM (\s -> (,) (sn s) <$> chance 30) (owned env)
         let takes = [ x | (x, True) <- given ]
-            inner = env { slots = [ if sst s == Own && linear env (sty s) && sn s `notElem` takes then s { sst = Vw } else s | s <- slots env ] }
+            inner = env { stops = stops env && null takes, slots = [ if sst s == Own && linear env (sty s) && sn s `notElem` takes then s { sst = Vw } else s | s <- slots env ] }
         b <- body inner (d - 1) t'
         rest <- body (add [Slot v t' Own] (foldr gone env takes)) (d - 1) t
         pure (("let " <> v <> " =") : ind (ind b) <> rest))
     , (if t == I then 4 else 1, do { a <- nm "t"; rest <- body env { arenas = a : arenas env } (d - 1) t; pure (("@" <> a) : rest) })
-    , (4, do { (c, env') <- expr env 1 I; x <- branch env'; y <- branch env'; pure (("case " <> c <> " <= 2 of") : ind (("True ->" : ind x) <> ("False ->" : ind y))) })
+    , (4, do { (c, env') <- expr env 1 I; x <- branch env' { stops = True }; y <- branch env'; pure (("case " <> c <> " <= 2 of") : ind (("True ->" : ind x) <> ("False ->" : ind y))) })
     , (9, do
         s <- pick [ s | s <- owned env, D L _ _ <- [sty s] ]
         matching "open" Own (gone (sn s) env) s)
@@ -439,6 +447,13 @@ body env d t = weighted $ (5, finish) : if d <= 0 then [] else
         h <- nm "h"
         rest <- body (add [Slot h (F ps r) Own, Slot h (F ps r) Own, Slot h (F ps r) Own] env') (d - 1) t
         pure (("let " <> h <> " = " <> gname g <> " " <> e) : rest))
+    , (if breaks env == Just Order then 12 else 0, do
+        s <- pick (owned env)
+        n <- nm "n"; w <- nm "w"; z <- nm "z"
+        e <- viewInt env (sty s) w
+        c <- consume env (sty s) z
+        rest <- body (gone (sn s) env) (d - 1) t
+        pure (("let " <> n <> " = late " <> sn s <> " " <> sn s <> " (\\(view " <> w <> "). " <> e <> ") (\\" <> z <> ". " <> c <> ")") : rest))
     , (if breaks env == Just NotAny then 12 else 0, do
         -- Makes two of it.
         s <- pick (owned env)
@@ -498,7 +513,7 @@ body env d t = weighted $ (5, finish) : if d <= 0 then [] else
         let used = [ "let " <> n <> " = " <> c | (n, c) <- zip ns cs ]
         pure (if null cs then [e] else if early then used <> [e] else ("let " <> r <> " = " <> e) : used <> [r])
 
-    branch env' = chance 3 >>= \c -> if c then pure ["error \"stop\""] else do
+    branch env' = chance 3 >>= \c -> if c && stops env' then pure ["error \"stop\""] else do
         -- What this way through leaves is only looked at.
         lost <- wrongly env Branch
         one <- if lost && not (null (owned env')) then sn <$> pick (owned env') else pure ""
@@ -506,7 +521,9 @@ body env d t = weighted $ (5, finish) : if d <= 0 then [] else
 
     matching how st env' s = do
         let D k c ts = sty s
-        alts <- forM (cons k c ts) $ \(n, fs) -> do
+            ways = cons k c ts
+        alts <- forM (zip [1 ..] ways) $ \(way, (n, fs)) -> do
+            let env1 = env' { stops = stops env' || way < length ways }
             ps <- forM fs $ \f -> do
                 nested <- chance 25
                 wild <- wrongly env Wild
@@ -516,7 +533,7 @@ body env d t = weighted $ (5, finish) : if d <= 0 then [] else
                         ys <- mapM (const (nm "p")) gs
                         pure ("(" <> unwords (m : ys) <> ")", zipWith bind ys gs)
                     _ -> (\y -> (y, [bind y f])) <$> nm "p"
-            b <- if n == "Nil" then branch env' else branch (add (concatMap snd ps) env')
+            b <- if n == "Nil" then branch env1 else branch (add (concatMap snd ps) env1)
             pure ((unwords (n : map fst ps) <> " ->") : ind b)
         pure ((how <> " " <> sn s <> " of") : ind (concat alts))
         where bind y f = Slot y f (if linear env f then st else Own)
@@ -541,13 +558,13 @@ body env d t = weighted $ (5, finish) : if d <= 0 then [] else
 -- * Programs
 
 -- | Breaking one of these rules, or none.
-decl :: [Rule] -> [Glob] -> String -> G (Glob, [String])
+decl :: [Rule] -> [Glob] -> String -> G (Glob, Maybe Rule, [String])
 decl rules gs name = do
     n <- weighted [(4, pure 0), (4, pure 1), (1, pure 2)]
     vs0 <- mapM (\v -> (,) v <$> weighted [(1, pure Plain), (3, pure AnyC), (2, pure AnyDrop), (2, pure AnySh)]) (take n ["a", "b"])
     rule <- chance 55
     how <- pick rules
-    let env0 = Env [] [] vs0 gs (if rule then Just how else Nothing)
+    let env0 = Env [] [] vs0 gs (if rule then Just how else Nothing) True
     k <- (+ 1) <$> rnd 3
     ps0 <- replicateM k (param env0)
     let leaving = pick [ D L c [x] | u <- I : [ V v | (v, Plain) <- vs0 ], (c, x) <- [("Wr (linear List)", u), ("Wr (linear Bx)", u), ("List", D O "List" [u])] ]
@@ -562,12 +579,12 @@ decl rules gs name = do
     xs <- mapM (const (nm "x")) ps
     b <- body (add (zipWith (slot env) xs ps) env) 4 r
     guard (length (concat b) < 3000)
-    pure (Glob name vs ps r, helped name ((name <> " : " <> context vs <> params ps <> " -> " <> sh r) : (unwords (name : xs) <> " =") : ind b))
+    pure (Glob name vs ps r, breaks env, helped name ((name <> " : " <> context vs <> params ps <> " -> " <> sh r) : (unwords (name : xs) <> " =") : ind b))
 
 -- | A program that calls it, and uses up all that's left.
 caller :: [Glob] -> Glob -> String -> G [String]
 caller gs g name = do
-    let env = Env [] [] [] gs Nothing
+    let env = Env [] [] [] gs Nothing True
     (ps, r) <- instantiate env g Nothing
     as <- forM ps $ \(v, t) -> case t of
         F fs u -> (\e -> (e, [], [])) <$> lambda env v fs u
@@ -580,6 +597,14 @@ caller gs g name = do
     e <- consume env r "r"
     pure (helped name ([name <> " : () -> Int", name <> " () ="] <> ind (concat [ l | (_, l, _) <- as ] <> ["let r = " <> unwords (gname g : [ x | (x, _, _) <- as ])]
          <> [ "let n" <> show i <> " = " <> c | (i, c) <- zip [0 :: Int ..] cs ] <> [e])))
+
+-- | Why the checker might refuse what breaks no rule. Types are made without saying which kind
+-- they're of, so where nothing else says, they're ordinary, and can't have what's linear in them.
+-- Nor might anything say what an instance is for. And what's made in an arena could be given back.
+excused :: String -> Bool
+excused e = any (`isInfixOf` e) ["what it's put in has to be too", "which is ambiguous", "freed when the block ends"] || ordinaryOutside
+    where
+    ordinaryOutside = or [ not (any (`isPrefixOf` t) ["linear ", "File"]) && "(linear " `isInfixOf` t | r <- tails e, why <- ["isn't used up, and it's linear: ", "so it has to be used up: "], Just t <- [stripPrefix why r] ]
 
 gen :: Word64 -> G a -> (Maybe a, Word64)
 gen s g = runState (runMaybeT g) s
@@ -600,10 +625,14 @@ main = do
                 | i >= (22 :: Int) = calls s (0 :: Int) mine fs
                 | otherwise = case gen s (decl rules (mine <> mine <> base) ("f" <> show i)) of
                     (Nothing, s') -> tally outs "nothing made" >> go s' (i + 1) mine fs
-                    (Just (g, src), s') -> case check (fs <> [src]) of
+                    (Just (g, rule, src), s') -> case check (fs <> [src]) of
                         Right _ -> tally outs "decls accepted" >> go s' (i + 1) (g : mine) (fs <> [src])
                         Left e -> do
                             tally outs "decls refused"
+                            when (isNothing rule && not (excused (C8.unpack e))) $ do
+                                tally outs "REFUSED"
+                                putStrLn ("REFUSED seed " <> show seed <> " f" <> show i <> ": " <> C8.unpack e)
+                                C8.writeFile (dir <> "/refused" <> show seed <> "-" <> show i <> ".l3") (C8.pack (preamble <> unlines (concat (fs <> [src])) <> "main () = ()\n"))
                             tally whys (take 60 (unwords (drop 3 (words (C8.unpack e)))))
                             when ("why" `elem` more) (putStrLn (unlines src <> C8.unpack e <> "\n"))
                             go s' (i + 1) mine fs
