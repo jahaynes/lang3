@@ -9,7 +9,7 @@ import Core.Expression                        (Op (And, Equals, Minus, NotEquals
 import Core.Module                            (ModuleName, boolConstructor, startPoint, unitConstructor)
 import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..), NFun (..))
 import Transform.Names                        (initialiser)
-import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), Type (..), renderName, typeBool)
+import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), Type (..), linearName, renderName, typeBool)
 
 import           Control.Monad              (foldM, forM_, unless, when)
 import           Control.Monad.Trans.Class  (lift)
@@ -680,7 +680,7 @@ signedness a b = if any isWord [a, b] then Unsigned else Signed
 isString :: Atom Ty Name -> Bool
 isString = \case
     ATerm (LitString _) -> True
-    ATerm (Var t _)     -> t == MTyCon "Bytes"
+    ATerm (Var t _)     -> t `elem` [MTyCon "Bytes", MTyCon (linearName "Bytes")]
     _                   -> False
 
 intern :: ByteString -> Compile Int

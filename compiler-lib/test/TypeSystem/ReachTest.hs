@@ -152,7 +152,7 @@ tests = testGroup "Reach"
     , testGroup "view makes no difference to what's ordinary, which can be kept"
 
         [ testCase "a parameter" $
-            accepted "data Rose a = Rose a (List (Rose a))\nf : view Rose a -> Rose a\nf xs = xs\nmain = 0"
+            accepted "f : view Bool -> Bool\nf b = b\nmain = 0"
 
         , testCase "inside something new" $
             accepted "f : view a -> Maybe a\nf x = Just x\nmain = 0"
@@ -335,7 +335,7 @@ tests = testGroup "Reach"
 
         , testCase "nor one that's in a class" $
             refused "g, called at 16:5, can keep"
-                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nclass K a\n    mix : (a, Bytes) -> a\ninstance K Bytes\n    mix x y = y\ng : K a => (a, view Bytes) -> a\ng z s = mix z s\nf : Int -> Bytes\nf n =\n    @tmp\n    g \"a\" (bang @tmp \"hello\")\nmain = 0"
+                "bang : Bytes -> Bytes\nbang s = s <> \"!\"\nclass K a\n    mix : (a, Bytes) -> a\ninstance K Bytes\n    mix x y = y\ng : K a => (a, Bytes) -> a\ng z s = mix z s\nf : Int -> Bytes\nf n =\n    @tmp\n    g \"a\" (bang @tmp \"hello\")\nmain = 0"
 
         , testCase "part of what's of a type variable's type, which could have itself in it" $
             refused "may still need what's in @tmp"

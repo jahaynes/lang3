@@ -43,7 +43,11 @@ implementations = M.fromList
     , ("Core.Bytes.copyRange", \case
           [VBytes s, VInt from, VInt to] -> maybe (failWith "copyRange: index out of range") (pure . VBytes) (byteSlice s from to)
           args                           -> failWith [i|bad arguments for copyRange: #{unwords (map renderValue args)}|])
+    , ("Core.Bytes.toLinear", \case
+          [VBytes s] -> pure (VBytes s)
+          args       -> failWith [i|bad arguments for toLinear: #{unwords (map renderValue args)}|])
     -- Nothing is freed by the interpreters.
+    , ("Core.Bytes.release", const (pure unit))
     , ("Core.Allocator.arenaNew", const (pure (VInt 0)))
     , ("Core.Allocator.arenaEnter", const (pure (VInt 0)))
     , ("Core.Allocator.arenaLeave", const (pure unit))

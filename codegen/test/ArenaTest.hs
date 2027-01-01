@@ -253,6 +253,165 @@ tests = testGroup "Arenas"
             prints "import Collections.Stream ((>>=))\nmain () = (S.lines <> S.begin (Cons \"z\" Nil)) >>= (\\s. S.begin (Cons s (Cons (s <> \"!\") Nil))) |> S.fold (<>) \"\" |> putLine" "a\nb\n" "aa!bb!zz!\n"
         ]
 
+    , testGroup "linear Bytes, and linear streams"
+
+        [ testCase "linear Bytes of any size are freed by drop, and used again" $
+            measures (C8.unlines
+                [ "import Collections.Linear.Stream qualified as Ln"
+                , "import Core.Bytes qualified as B"
+                , "grow : (linear Bytes, Int) -> linear Bytes"
+                , "grow s n = if n == 0 then s else"
+                , "    let t = doubled s"
+                , "    drop s"
+                , "    grow t (n - 1)"
+                , "doubled : view linear Bytes -> linear Bytes"
+                , "doubled s ="
+                , "    @tmp"
+                , "    B.toLinear (B.append @tmp s s)"
+                , "check : Int ->IO ()"
+                , "check n ="
+                , "    let a = grow (B.toLinear \"abc\") n"
+                , "    let b = copy a"
+                , "    putLine (if a == b && a <= b && B.length b == B.length a then \"same\" else \"wrong\")"
+                , "    putLine (if A.linearHeld () > 2 * B.length a then \"held\" else \"wrong\")"
+                , "    drop a"
+                , "    let c = B.toLinear \"\""
+                , "    putLine (if c <= b && B.byteAt b (B.length b - 1) == 99w then \"kept\" else \"wrong\")"
+                , "    drop b"
+                , "    drop c"
+                , "    putLine (I.toDecimal (A.linearHeld ()))"
+                , "main () ="
+                , "    check 0"
+                , "    check 7"
+                , "    check 8"
+                , "    check 16"
+                , "    check 8" ])
+                "" (C8.concat (replicate 5 "same\nheld\nkept\n0\n"))
+
+        , testCase "counting words in a linear tree keeps only the tree" $
+            measures (C8.unlines
+                [ "import Collections.Linear.Stream qualified as Ln"
+                , "import Core.Bytes qualified as B"
+                , "data Tree = Leaf | Branch (linear Bytes) Int Tree Tree"
+                , "count : (linear Tree, linear Bytes) -> linear Tree"
+                , "count t w = open t of"
+                , "    Leaf -> Branch w 1 Leaf Leaf"
+                , "    Branch k n l r -> case compare w k of"
+                , "        LT -> Branch k n (count l w) r"
+                , "        GT -> Branch k n l (count r w)"
+                , "        EQ ->"
+                , "            drop w"
+                , "            Branch k (n + 1) l r"
+                , "size : view linear Tree -> Int"
+                , "size t = view t of"
+                , "    Leaf -> 0"
+                , "    Branch _ _ l r -> 1 + size l + size r"
+                , "main () ="
+                , "    let a = A.bytesHeld ()"
+                , "    let t = Ln.fold count Leaf (Ln.lines ())"
+                , "    let n = size t"
+                , "    let arena = A.bytesHeld () - a"
+                , "    let held = A.linearHeld ()"
+                , "    drop t"
+                , "    putLine (I.toDecimal n)"
+                , "    putLine (if arena < 1000 then \"yes\" else \"no\")"
+                , "    putLine (I.toDecimal held)"
+                , "    putLine (I.toDecimal (A.linearHeld ()))" ])
+                (C8.unlines (concat (replicate 1000 ["cat", "a", "the", "b"]))) "4\nyes\n224\n0\n"
+
+        , testCase "a linear stream's folds and stages keep nothing that they make" $
+            measures (C8.unlines
+                [ "import Collections.Linear.Stream qualified as Ln"
+                , "import Core.Bytes qualified as B"
+                , "longer : (linear Bytes, Int) -> linear Bytes"
+                , "longer best k ="
+                , "    if k > B.length best then"
+                , "        drop best"
+                , "        B.toLinear (I.toDecimal k)"
+                , "    else best"
+                , "main () ="
+                , "    let a = A.bytesHeld ()"
+                , "    let n = Ln.iterate (\\x. x + 1) 1 |> Ln.traverseCopy (\\x. B.length (I.toDecimal x)) |> Ln.take 5000 |> Ln.fold (\\r k. r + k) 0"
+                , "    let m = Ln.lines () |> Ln.foldView (\\r s. r + B.length s) 0"
+                , "    let last = Ln.foldCopy longer (B.toLinear \"\") (Ln.iterate (\\x. x + 1) 1 |> Ln.take 1000)"
+                , "    putLine (if A.bytesHeld () - a < 1000 then \"yes\" else \"no\")"
+                , "    putLine (I.toDecimal n)"
+                , "    putLine (I.toDecimal m)"
+                , "    putLine last"
+                , "    drop last"
+                , "    putLine (I.toDecimal (A.linearHeld ()))" ])
+                (C8.unlines (replicate 2000 (C8.replicate 100 'x'))) "yes\n18893\n200000\n1000\n0\n"
+
+        , testCase "a view of a tree is of either kind, and so are its children" $
+            measures (C8.unlines
+                [ "data Rose a = Rose a (List (Rose a))"
+                , "size : Any a => view Rose a -> Int"
+                , "size t = view t of"
+                , "    Rose _ ts -> 1 + L.foldl (\\n c. n + size c) 0 ts"
+                , "build : Int -> linear Rose Int"
+                , "build n = if n == 0 then Rose 0 Nil else Rose n (Cons (build (n - 1)) (Cons (build (n - 1)) Nil))"
+                , "plain : Int -> Rose Int"
+                , "plain n = if n == 0 then Rose 0 Nil else Rose n (Cons (plain (n - 1)) (Cons (plain (n - 1)) Nil))"
+                , "main () ="
+                , "    let t = build 5"
+                , "    let p = plain 5"
+                , "    putLine (I.toDecimal (size t))"
+                , "    putLine (I.toDecimal (size p))"
+                , "    putLine (if A.linearHeld () > 0 then \"held\" else \"none\")"
+                , "    drop t"
+                , "    putLine (I.toDecimal (A.linearHeld ()))" ])
+                     "" "63\n63\nheld\n0\n"
+
+        , testCase "a view Bytes is of either kind, in any function" $
+            measures "import Core.Bytes qualified as B\nends : (view Bytes, view Bytes) -> Word\nends s t = B.byteAt s 0 + B.byteAt t (B.length t - 1)\nmain () =\n    let s = B.toLinear \"abc\"\n    putLine (I.toDecimal (toInt (ends s \"xyz\")))\n    putLine (I.toDecimal (toInt (ends \"xyz\" s)))\n    putLine (I.toDecimal (toInt (ends s s)))\n    drop s\n    putLine (I.toDecimal (A.linearHeld ()))"
+                     "" "219\n219\n196\n0\n"
+
+        , testCase "a take, a filter and a nested stream free what they don't pass on" $
+            measures (C8.unlines
+                [ "import Collections.Linear.Stream qualified as Ln"
+                , "import Core.Bytes qualified as B"
+                , "digits : (Int, Int) -> Int"
+                , "digits n k = n * 10 + k"
+                , "main () ="
+                , "    putLine (I.toDecimal (Ln.append (Ln.drain (Cons 1 (Cons 2 Nil))) (Ln.iterate (\\x. x + 1) 7) |> Ln.take 4 |> Ln.fold digits 0))"
+                , "    putLine (I.toDecimal (Ln.drain (Cons 1 (Cons 2 (Cons 3 Nil))) |> map (\\x. x * 2) |> Ln.take 1 |> Ln.fold digits 0))"
+                , "    putLine (I.toDecimal (Ln.begin (Cons 1 (Cons 5 Nil)) |> Ln.flatMap (\\x. Ln.iterate (\\y. y + 1) x |> Ln.take 2) |> Ln.take 3 |> Ln.fold digits 0))"
+                , "    let some = Ln.lines () |> Ln.filter (\\s. B.length s > 1) |> Ln.take 2 |> Ln.end"
+                , "    iter (\\s. putLine s) some"
+                , "    drop some"
+                , "    putLine (getLineOr \"none\")"
+                , "    putLine (I.toDecimal (A.linearHeld ()))"
+                , "getLineOr : Bytes ->IO Bytes"
+                , "getLineOr s = case getLine () of"
+                , "    Nothing -> s"
+                , "    Just l -> l" ])
+                "a\nbb\nc\ndd\ne\n" "1278\n2\n125\nbb\ndd\ne\n0\n"
+
+        , testCase "a linear stream's state is closed at its end, or by a take" $
+            prints (C8.unlines
+                [ "import Collections.Linear.Stream qualified as Ln"
+                , "import Core.Bytes qualified as B"
+                , "linear newtype File = File Int"
+                , "close : File ->IO ()"
+                , "close f = open f of"
+                , "    File n -> putLine (\"close \" <> I.toDecimal n)"
+                , "step : File ->IO linear Ln.Step File Int"
+                , "step f ="
+                , "    let n = view f of File k -> k"
+                , "    if n == 0 then"
+                , "        close f"
+                , "        Ln.Done"
+                , "    else"
+                , "        close f"
+                , "        Ln.Next n (File (n - 1))"
+                , "files : Int -> linear Ln.Stream File {IO} Int"
+                , "files n = Ln.Stream (File n) (\\f. step f) (\\f. close f)"
+                , "main () ="
+                , "    Ln.iter (\\n. putLine (I.toDecimal n)) (files 1)"
+                , "    Ln.iter (\\n. putLine (I.toDecimal n)) (files 5 |> Ln.take 1)" ])
+                "" "close 1\n1\nclose 0\nclose 5\n5\nclose 4\n"
+        ]
+
     , testGroup "what's linear is freed once it's opened"
 
         [ testCase "by a sort, which has nothing left" $

@@ -308,10 +308,10 @@ written = M.filterWithKey (\f _ -> not ("Copy$" `BS.isPrefixOf` f))
 -- | Every module sees the prelude's instances. The compiler writes those of Copy, for every
 -- type, so they're left out here: see LinearTest and RulesTest.
 coreInstances :: [(ByteString, ByteString)]
-coreInstances = [ ("Eq", "(,)"), ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Down"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word"), ("Eq", "linear (,)")
+coreInstances = [ ("Eq", "(,)"), ("Eq", "Bool"), ("Eq", "Bytes"), ("Eq", "Down"), ("Eq", "Int"), ("Eq", "Ordering"), ("Eq", "Word"), ("Eq", "linear (,)"), ("Eq", "linear Bytes")
                 , ("Foldable", "Maybe"), ("Foldable", "linear Maybe"), ("Functor", "Maybe"), ("Functor", "linear Maybe")
                 , ("Monoid", "Bytes")
-                , ("Ord", "(,)"), ("Ord", "Bytes"), ("Ord", "Down"), ("Ord", "Int"), ("Ord", "Word"), ("Ord", "linear (,)")
+                , ("Ord", "(,)"), ("Ord", "Bytes"), ("Ord", "Down"), ("Ord", "Int"), ("Ord", "Word"), ("Ord", "linear (,)"), ("Ord", "linear Bytes")
                 , ("Semigroup", "Bytes")
                 , ("Traverse", "Maybe"), ("Traverse", "linear Maybe") ]
 

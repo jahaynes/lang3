@@ -94,6 +94,72 @@ l3_host_Core_Bytes_copyRange:
     lea rdi, [rip + copyRange_out_of_range]
     jmp l3_fail
 
+# Linear Bytes are in the linear heap, with everything else that's linear. What's too big
+# for its sizes takes a power of two of words, and large has the freed ones of each.
+
+# For Bytes of the length in rax, makes r8 where the freed ones that would do are, and
+# rcx how many bytes each takes. It only changes those and rax.
+linear_cell:
+    lea rcx, [rax + 15]
+    and rcx, -8
+    mov eax, 16
+    cmp rcx, rax
+    cmovb rcx, rax
+    cmp rcx, linear_size
+    jae 1f
+    lea r8, [rip + l3_linear]
+    add r8, rcx
+    ret
+1:
+    shr rcx, 3
+    dec rcx
+    bsr rcx, rcx
+    inc ecx
+    lea r8, [rip + large]
+    lea r8, [r8 + 8 * rcx]
+    mov eax, 8
+    shl rax, cl
+    mov rcx, rax
+    ret
+
+.weak l3_host_Core_Bytes_toLinear
+l3_host_Core_Bytes_toLinear:
+    mov rsi, rdi
+    mov rdx, qword ptr [rdi]
+    mov rax, rdx
+    call linear_cell
+    mov rax, qword ptr [r8]
+    test rax, rax
+    jz 1f
+    mov rcx, qword ptr [rax]
+    mov qword ptr [r8], rcx
+    jmp 2f
+1:
+    mov rax, qword ptr [rip + l3_linear]
+    add rcx, rax
+    cmp rcx, qword ptr [rip + l3_linear + 8]
+    ja l3_out_of_memory
+    mov qword ptr [rip + l3_linear], rcx
+2:
+    mov rdi, rax
+    lea rcx, [rdx + 8]
+    rep movsb
+    ret
+
+.weak l3_host_Core_Bytes_release
+l3_host_Core_Bytes_release:
+    mov rdx, rdi
+    mov rax, qword ptr [rdi]
+    call linear_cell
+.if L3_POISON + L3_DEBUG
+    mov eax, 0xA5
+    rep stosb
+.endif
+    mov rax, qword ptr [r8]
+    mov qword ptr [rdx], rax
+    mov qword ptr [r8], rdx
+    ret
+
 .weak l3_host_Core_IO_putLine
 l3_host_Core_IO_putLine:
     mov rsi, rdi
@@ -266,6 +332,20 @@ l3_host_Core_Allocator_linearHeld:
     add rcx, 8
     cmp rcx, linear_size
     jb 1b
+    lea rdx, [rip + large]
+    mov ecx, 8
+4:
+    mov r8, qword ptr [rdx]
+5:
+    test r8, r8
+    jz 6f
+    sub rax, rcx
+    mov r8, qword ptr [r8]
+    jmp 5b
+6:
+    add rdx, 8
+    add rcx, rcx
+    jnc 4b
     ret
 
 .section .rodata
@@ -293,5 +373,8 @@ in:      .zero 65536
 .balign 8
 permanent: .zero 8
 unused:    .zero 8
+
+.balign 8
+large: .zero 8 * 64
 
 .section .note.GNU-stack, "", @progbits

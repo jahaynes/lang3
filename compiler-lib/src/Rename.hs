@@ -13,7 +13,7 @@ import Core.Module      (ClassDefn (..), Export (..), Fun (..), Import (..), Ins
 import Core.Position    (Declared (..), Located (..), Pos (..), locate, locateDeclared, unlocated)
 import Core.Primitive   (primitives)
 import Transform.Names  (isSymbolic)
-import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), isMemoryClass, renderType, tyArr, typeUnit)
+import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), isMemoryClass, renderType, tyArr, typeUnit, withoutMarks)
 
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
@@ -199,7 +199,7 @@ renameModule self imports exportList md = do
                 where a = TyVar "a"
             Nothing -> failed [i|There is no primitive #{f}|]
             Just (op, expected)
-                | null ctx, t == expected -> pure (sig, Fun f' (Lam pos ["x", "y"] (BinOp pos op (Term (Var pos "x")) (Term (Var pos "y")))))
+                | null ctx, withoutMarks t == expected -> pure (sig, Fun f' (Lam pos ["x", "y"] (BinOp pos op (Term (Var pos "x")) (Term (Var pos "y")))))
                 | otherwise               -> failed [i|primitive #{f} must have type #{renderType expected}|]
 
     classDefn env (ClassDefn ctx c v ms) =

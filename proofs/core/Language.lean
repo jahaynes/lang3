@@ -57,6 +57,8 @@ structure Data where
   lin : Nat → Bool
   can : Nat → Cap → Bool
   fields : Nat → Bool → Ty
+  /-- The linear one that an ordinary one has. -/
+  twin : Nat → Nat := id
 
 /-- Whether a type has a class. Dup extends Drop, so a variable with Dup has both. -/
 def has (D : Data) (c : Cap) (Δ : Caps) : Ty → Bool
@@ -123,19 +125,10 @@ def Ty.put (k : Nat) (t h : Ty) (θ : Nat → Ty) (η : Nat → Eff) : Ty :=
   | .nil => .nil
   | .arg v t r => .arg v (t.put k h θ η) (r.put k h θ η)
 
-/-- The data type `d` where `k` was. -/
-def Ty.swap (k d : Nat) : Ty → Ty
-  | .con e => if e = k then .con d else .con e
-  | .app f t => .app (f.swap k d) (t.swap k d)
-  | .eapp f ε => .eapp (f.swap k d) ε
-  | .arr loc ps ε r => .arr loc (ps.swap k d) ε (r.swap k d)
-  | .arg v t r => .arg v (t.swap k d) (r.swap k d)
-  | t => t
-
-/-- The fields of `k`, at a type that's `k` or its twin. Where `k` has itself inside it, this has
-    whichever of them that is. -/
-def Data.fieldsOf (D : Data) (k : Nat) (tag : Bool) (τ : Ty) : Ty :=
-  (D.fields k tag).put k τ.hd τ.nth τ.enth
+/-- The fields of `d`, for something that's of `d`'s kind, where nothing says whether it's `d`. Where `d` has
+    itself inside it, this has what that is. -/
+def Data.fieldsAs (D : Data) (d : Nat) (tag : Bool) (τ : Ty) : Ty :=
+  (D.fields d tag).put d τ.hd τ.nth τ.enth
 
 /-- No field is a view. -/
 def Ty.owned : Ty → Bool
@@ -160,8 +153,8 @@ structure Data.Ok (D : Data) : Prop where
   drop : ∀ d, D.can d .dup → D.can d .drop
   /-- and something ordinary is in an arena. -/
   flat : ∀ d, D.can d .flat → D.lin d = true
-  /-- What's of a kind has the same fields, but for having itself in them. -/
-  kind : ∀ d k, D.can d (.kind k) → ∀ t, D.fields d t = (D.fields k t).swap k d
+  /-- What's of a kind is one of the two. -/
+  kind : ∀ d k, D.can d (.kind k) → d = k ∨ d = D.twin k
 
 /-! ## Classes -/
 
@@ -667,12 +660,15 @@ inductive HasTy (D : Data) (P : Prog) (Δ : Caps) (Ψ : List Pred) : Nat → Lis
       HasTy D P Δ Ψ n (views (D.fieldsAt d false ρ) ++ Γ) f τ ε (S₂ ++ Γ') →
       S₂.length = (views (D.fieldsAt d false ρ)).length → (∀ s ∈ S₂, s.done D Δ) →
       HasTy D P Δ Ψ n Γ (.case false i p q t f) τ ε Γ'
-  /-- The same, where nothing says which of a data type and its linear twin it is. -/
-  | lookAny : ρ.hd = .var g → Δ g (.kind d) → flats D Δ p (D.fieldsOf d true ρ) → flats D Δ q (D.fieldsOf d false ρ) → Γ[i]? = some (.view ρ) →
-      HasTy D P Δ Ψ n (views (D.fieldsOf d true ρ) ++ Γ) t τ ε (S₁ ++ Γ') →
-      S₁.length = (views (D.fieldsOf d true ρ)).length → (∀ s ∈ S₁, s.done D Δ) →
-      HasTy D P Δ Ψ n (views (D.fieldsOf d false ρ) ++ Γ) f τ ε (S₂ ++ Γ') →
-      S₂.length = (views (D.fieldsOf d false ρ)).length → (∀ s ∈ S₂, s.done D Δ) →
+  /-- The same, where nothing says which of a data type and its linear twin it is. So it has to be right for
+      each of them. They only differ in what a type has itself inside: a tree's list of children is linear
+      if the tree is. -/
+  | lookAny {S₁ S₂ : Nat → List Slot} : ρ.hd = .var g → Δ g (.kind k) → Γ[i]? = some (.view ρ) →
+      (∀ d, D.can d (.kind k) → flats D Δ p (D.fieldsAs d true ρ)) → (∀ d, D.can d (.kind k) → flats D Δ q (D.fieldsAs d false ρ)) →
+      (∀ d, D.can d (.kind k) → HasTy D P Δ Ψ n (views (D.fieldsAs d true ρ) ++ Γ) t τ ε (S₁ d ++ Γ')) →
+      (∀ d, D.can d (.kind k) → (S₁ d).length = (views (D.fieldsAs d true ρ)).length) → (∀ d, D.can d (.kind k) → ∀ s ∈ S₁ d, s.done D Δ) →
+      (∀ d, D.can d (.kind k) → HasTy D P Δ Ψ n (views (D.fieldsAs d false ρ) ++ Γ) f τ ε (S₂ d ++ Γ')) →
+      (∀ d, D.can d (.kind k) → (S₂ d).length = (views (D.fieldsAs d false ρ)).length) → (∀ d, D.can d (.kind k) → ∀ s ∈ S₂ d, s.done D Δ) →
       HasTy D P Δ Ψ n Γ (.case false i p q t f) τ ε Γ'
   | ifz : See Γ i .int → HasTy D P Δ Ψ n Γ t τ ε Γ' → HasTy D P Δ Ψ n Γ f τ ε Γ' → HasTy D P Δ Ψ n Γ (.ifz i t f) τ ε Γ'
   | lett : HasTy D P Δ Ψ n Γ e σ ε Γ₁ → HasTy D P Δ Ψ n (.own σ :: Γ₁) b τ ε (s :: Γ') → s.done D Δ →

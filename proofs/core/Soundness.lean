@@ -250,13 +250,13 @@ theorem isData_hd {d} : ∀ {t : Ty}, t.hd = .con d → t.isData d
   | .con _, h => by simp only [Ty.hd, Ty.con.injEq] at h; simp [Ty.isData, h]
   | .app f _, h | .eapp f _, h => isData_hd (t := f) (by simpa only [Ty.hd] using h)
 
-theorem swap_sub (k d θ η) : ∀ t : Ty, (t.swap k d).sub θ η = t.put k (.con d) θ η
+theorem put_self (d θ η) : ∀ t : Ty, t.put d (.con d) θ η = t.sub θ η
   | .int | .nil | .var _ => rfl
-  | .con e => by simp only [Ty.swap, Ty.put]; split <;> rfl
-  | .app f t => by simp [Ty.swap, Ty.put, Ty.sub, swap_sub k d θ η f, swap_sub k d θ η t]
-  | .eapp f _ => by simp [Ty.swap, Ty.put, Ty.sub, swap_sub k d θ η f]
-  | .arr _ p _ r => by simp [Ty.swap, Ty.put, Ty.sub, swap_sub k d θ η p, swap_sub k d θ η r]
-  | .arg _ t r => by simp [Ty.swap, Ty.put, Ty.sub, swap_sub k d θ η t, swap_sub k d θ η r]
+  | .con e => by simp only [Ty.put, Ty.sub]; split <;> simp_all
+  | .app f t => by simp [Ty.put, Ty.sub, put_self d θ η f, put_self d θ η t]
+  | .eapp f _ => by simp [Ty.put, Ty.sub, put_self d θ η f]
+  | .arr _ p _ r => by simp [Ty.put, Ty.sub, put_self d θ η p, put_self d θ η r]
+  | .arg _ t r => by simp [Ty.put, Ty.sub, put_self d θ η t, put_self d θ η r]
 
 theorem put_sub (k h) (θ θ' : Nat → Ty) (η η' : Nat → Eff) : ∀ t : Ty,
     (t.put k h θ η).sub θ' η' = t.put k (h.sub θ' η') (fun a => (θ a).sub θ' η') (fun e => esub η' (η e))
@@ -274,8 +274,8 @@ theorem put_owned {k h θ η} : ∀ {t : Ty}, t.owned → (t.put k h θ η).owne
     exact ⟨x.1, put_owned x.2⟩
 
 /-- Once it's known which it is, its fields are that one's. -/
-theorem fields_kind (hD : D.Ok) {d k tag} {τ : Ty} (h : τ.isData d) (hk : D.can d (.kind k)) : D.fieldsOf k tag τ = D.fieldsAt d tag τ := by
-  simp only [Data.fieldsOf, Data.fieldsAt, hD.kind d k hk tag, swap_sub, hd_isData h]
+theorem fields_kind {d tag} {τ : Ty} (h : τ.isData d) : D.fieldsAs d tag τ = D.fieldsAt d tag τ := by
+  simp only [Data.fieldsAs, Data.fieldsAt, hd_isData h, put_self]
 
 /-- Something with no arguments of its own. -/
 def Ty.atom : Ty → Prop
@@ -302,8 +302,8 @@ theorem enth_sub_var {θ η g} (ha : (θ g).atom) : ∀ {t : Ty}, t.hd = .var g 
   | .eapp f _, h, i + 1 => enth_sub_var ha (t := f) (by simpa only [Ty.hd] using h) i
   | .app f _, h, i => by simpa [Ty.enth, Ty.sub] using enth_sub_var ha (t := f) (by simpa only [Ty.hd] using h) i
 
-theorem fieldsOf_sub {θ η g} (ha : (θ g).atom) {k tag} {τ : Ty} (h : τ.hd = .var g) : (D.fieldsOf k tag τ).sub θ η = D.fieldsOf k tag (τ.sub θ η) := by
-  simp only [Data.fieldsOf, put_sub, hd_sub ha h, h]
+theorem fieldsAs_sub {θ η g} (ha : (θ g).atom) {k tag} {τ : Ty} (h : τ.hd = .var g) : (D.fieldsAs k tag τ).sub θ η = D.fieldsAs k tag (τ.sub θ η) := by
+  simp only [Data.fieldsAs, put_sub, hd_sub ha h, h]
   congr 1
   · funext a; exact nth_sub_var ha h a
   · funext e; exact enth_sub_var ha h e
@@ -316,7 +316,7 @@ theorem kind_cases {Δ k} : ∀ {t : Ty}, has D (.kind k) Δ t → (∃ d, t = .
 
 theorem kind_atom {Δ k} {t : Ty} (h : has D (.kind k) Δ t) : t.atom := by
   rcases kind_cases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> rw [e] <;> trivial
-theorem fieldsOf_isList (hD : D.Ok) {k tag τ} : (D.fieldsOf k tag τ).isList := owned_isList (put_owned (hD.owned _ _))
+theorem fieldsAs_isList (hD : D.Ok) {k tag τ} : (D.fieldsAs k tag τ).isList := owned_isList (put_owned (hD.owned _ _))
 
 section
 variable {Δ Δ' : Caps} {θ : Nat → Ty} {η : Nat → Eff}
@@ -449,19 +449,22 @@ theorem HasTy.sub (hD : D.Ok) (I : Inst D Δ Δ' θ) (h : HasTy D P Δ Ψ n Γ e
     refine .look (isData_sub l) (flats_fields I l u) (flats_fields I l u') (get_sub a) ih ?_ (done_sub I d) ih' ?_ (done_sub I d')
     · rw [← fieldsAt_sub θ η l, views_length_sub θ η (fields_isList hD)]; simpa using c
     · rw [← fieldsAt_sub θ η l, views_length_sub θ η (fields_isList hD)]; simpa using c'
-  | lookAny l hk u u' a _ c d _ c' d' ih ih' =>
+  | lookAny l hk a u u' _ c d _ c' d' ih ih' =>
     have ha := kind_atom (I.has _ _ hk)
-    have u := flats_sub (η := η) I u
-    have u' := flats_sub (η := η) I u'
-    have c := c.trans (views_length_sub θ η (fieldsOf_isList hD)).symm
-    have c' := c'.trans (views_length_sub θ η (fieldsOf_isList hD)).symm
-    simp only [List.map_append, ← views_sub θ η (fieldsOf_isList hD)] at ih ih'
-    simp only [fieldsOf_sub ha l] at u u' c c' ih ih'
+    have u := fun e he => flats_sub (η := η) I (u e he)
+    have u' := fun e he => flats_sub (η := η) I (u' e he)
+    have c := fun e he => (c e he).trans (views_length_sub θ η (fieldsAs_isList hD)).symm
+    have c' := fun e he => (c' e he).trans (views_length_sub θ η (fieldsAs_isList hD)).symm
+    simp only [List.map_append, ← views_sub θ η (fieldsAs_isList hD)] at ih ih'
+    simp only [fieldsAs_sub ha l] at u u' c c' ih ih'
     rcases kind_cases (I.has _ _ hk) with ⟨d₁, e, x⟩ | ⟨g', e, x⟩
     · have l' := isData_hd ((hd_sub (η := η) ha l).trans e)
-      simp only [fields_kind hD l' x] at u u' c c' ih ih'
-      exact .look l' u u' (get_sub a) ih (by simpa using c) (done_sub I d) ih' (by simpa using c') (done_sub I d')
-    · exact .lookAny (by rw [hd_sub ha l, e]) x u u' (get_sub a) ih (by simpa using c) (done_sub I d) ih' (by simpa using c') (done_sub I d')
+      have u := u d₁ x; have u' := u' d₁ x; have c := c d₁ x; have c' := c' d₁ x; have ih := ih d₁ x; have ih' := ih' d₁ x
+      simp only [fields_kind l'] at u u' c c' ih ih'
+      exact .look l' u u' (get_sub a) ih (by simpa using c) (done_sub I (d d₁ x)) ih' (by simpa using c') (done_sub I (d' d₁ x))
+    · exact .lookAny (S₁ := fun e => (_ : Nat → List Slot) e |>.map (Slot.sub θ η)) (S₂ := fun e => (_ : Nat → List Slot) e |>.map (Slot.sub θ η))
+        (by rw [hd_sub ha l, e]) x (get_sub a) u u' ih (fun e he => by simpa using c e he) (fun e he => done_sub I (d e he))
+        ih' (fun e he => by simpa using c' e he) (fun e he => done_sub I (d' e he))
   | ifz a _ _ ih ih' => exact .ifz a.sub ih ih'
   | lett _ _ d f ih ih' => exact .lett ih ih' (done_sub I (S := [_]) (by simpa using d) _ (List.mem_singleton.2 rfl)) (fun e => I.at (f e))
   | arena _ a ih => exact .arena ih (a.imp I.at id)
@@ -479,6 +482,22 @@ theorem Scheme.Ok.at (hD : D.Ok) {σ : Scheme} {b θ η Δ} (h : σ.Ok D P b) (h
     ∃ S, HasTy D P Δ (σ.preds.map (psub θ η)) 0 (params (σ.ps.sub θ η)) b (σ.r.sub θ η) (esub η σ.ε) S ∧ ∀ s ∈ S, s.done D Δ := by
   obtain ⟨l, S, t, d⟩ := h
   exact ⟨S.map (Slot.sub θ η), params_sub θ η l ▸ t.sub hD ⟨hc, hD.drop⟩, done_sub ⟨hc, hD.drop⟩ d⟩
+
+/-- A signature with `t` for its type variable `a`. -/
+def Scheme.pin (σ : Scheme) (a : Nat) (t : Ty) : Scheme :=
+  let θ : Nat → Ty := fun b => if b = a then t else .var b
+  { caps := σ.caps, preds := σ.preds.map (psub θ fun e => [.var e]), ps := σ.ps.sub θ fun e => [.var e]
+    ε := esub (fun e => [.var e]) σ.ε, r := σ.r.sub θ fun e => [.var e] }
+
+/-- **A body that's checked once with a `view T` is right for the ordinary T, and for the linear one.** `a` is the type
+    variable that the T of `view T` is short for. All that's asked of it is to be of T's kind, so `d` can be either of
+    them. T is any data type that has a twin: a `List`, or something with no arguments, as `Bytes` is. -/
+theorem view_either (hD : D.Ok) {σ : Scheme} {b : Tm} {a k d : Nat} (h : σ.Ok D P b) (ha : ∀ c, σ.caps a c → c = .kind k)
+    (hd : D.can d (.kind k)) : (σ.pin a (.con d)).Ok D P b := by
+  refine ⟨isList_sub h.1, h.at hD fun b c hc => ?_⟩
+  by_cases e : b = a
+  · subst e; cases ha c hc; simpa [has] using hd
+  · simp only [e, ite_false, has, Bool.or_eq_true]; exact .inl hc
 
 /-! ## Dictionaries -/
 

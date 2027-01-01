@@ -33,6 +33,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , typeBool
                         , typeInt
                         , typeBytes
+                        , typeLinearBytes
                         , typeUnit
                         , typeWord
                         ) where
@@ -348,6 +349,9 @@ typeBool, typeInt, typeBytes, typeUnit, typeWord :: IsString s => Type s
 typeBool   = TyCon "Bool"
 typeInt    = TyCon "Int"
 typeBytes = TyCon "Bytes"
+
+typeLinearBytes :: IsString s => Type s
+typeLinearBytes = TyKind linear "Bytes"
 typeUnit   = TyCon "()"
 typeWord   = TyCon "Word"
 

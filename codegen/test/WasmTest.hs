@@ -164,6 +164,22 @@ tests = testGroup "WebAssembly"
             , "    0"
             ]) "a\n\nb\nc\nd\n" "a\nb\nthen\nc!\nd!\n"
 
+    , testCase "linear Bytes, and a linear stream of them" $
+        printsTo (C8.unlines
+            [ "import Collections.Linear.Stream qualified as L"
+            , "import Core.Bytes qualified as B"
+            , "twice : linear Bytes ->IO ()"
+            , "twice s ="
+            , "    let t = copy s"
+            , "    putLine (if s == t then \"same\" else \"not\")"
+            , "    drop s"
+            , "    putLine t"
+            , "    drop t"
+            , "main () ="
+            , "    L.lines () |> L.filter (\\s. B.length s > 1) |> L.take 2 |> L.iter (\\s. twice s)"
+            , "    0"
+            ]) "a\nbb\nc\ndd\nee\n" "same\nbb\nsame\ndd\n"
+
     , testCase "a stream's bracket closes when it ends or is stopped" $
         printsTo (C8.unlines
             [ "import Collections.Stream qualified as S"

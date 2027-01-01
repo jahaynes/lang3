@@ -4,7 +4,7 @@ module Core.Primitive ( inlinePrimitives
 
 import Core.Expression
 import Core.Module      (Fun (..), Module (..))
-import TypeSystem.Types (Type, tyArr, typeBool, typeInt, typeBytes, typeWord)
+import TypeSystem.Types (Type, tyArr, typeBool, typeInt, typeBytes, typeLinearBytes, typeWord)
 
 import qualified Data.Map.Strict as M
 import           Data.String     (IsString)
@@ -20,6 +20,8 @@ primitives =
     , ("intLessEquals",    (LtEq,   on typeInt))
     , ("bytesLessEquals",  (LtEq,   on typeBytes))
     , ("wordLessEquals",   (LtEq,   on typeWord))
+    , ("linearBytesEquals",     (Equals, on typeLinearBytes))
+    , ("linearBytesLessEquals", (LtEq,   on typeLinearBytes))
     ]
     where
     on t = tyArr [t, t] typeBool

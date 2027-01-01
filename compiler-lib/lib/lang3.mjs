@@ -181,6 +181,8 @@ function coreHost(heap, runtime) {
             length: runtime.bytes_length,
             byteAt: runtime.bytes_byteAt,
             copyRange: runtime.bytes_copyRange,
+            toLinear: p => runtime.bytes_copyRange(p, 0n, runtime.bytes_length(p)),
+            release: () => undefined,
         },
         "Core.Word": {
             toWord: n => n,

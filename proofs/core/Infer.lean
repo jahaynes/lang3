@@ -161,17 +161,27 @@ theorem twins_same {ds : List SData} {i : Nat} {d : SData} (h : ds[i]? = some d)
   exact ⟨{ d with lin := true, t := d.t.raise i twin, f := d.f.raise i twin }, by simp [twins, twin, List.getElem?_append_right, h],
     rfl, rfl, rfl, Ty.count_raise ht, Ty.count_raise hf⟩
 
+theorem Ty.raise_none {d g} : ∀ {t : Ty}, t.mentions d = false → t.raise d g = t
+  | .int, _ | .var _, _ | .nil, _ => rfl
+  | .con e, h => by simp only [Ty.mentions] at h; simp [Ty.raise, h]
+  | .app f t, h => by simp only [Ty.mentions, Bool.or_eq_false_iff] at h; simp [Ty.raise, h]
+  | .eapp f _, h => by simp only [Ty.mentions] at h; simp [Ty.raise, h]
+  | .arr _ p _ r, h => by simp only [Ty.mentions, Bool.or_eq_false_iff] at h; simp [Ty.raise, Ty.raise_none h.1, Ty.raise_none h.2]
+  | .arg _ t r, h => by simp only [Ty.mentions, Bool.or_eq_false_iff] at h; simp [Ty.raise, Ty.raise_none h.1, Ty.raise_none h.2]
+/-- What doesn't have itself inside it, as Bytes don't, has the same fields as its twin. -/
+theorem twins_kind {ds : List SData} {i : Nat} {d : SData} (h : ds[i]? = some d) (ht : d.t.mentions i = false) (hf : d.f.mentions i = false) :
+    ∃ d', (twins ds)[ds.length + i]? = some d' ∧ d'.lin = true ∧ d'.t = d.t ∧ d'.f = d.f := by
+  let twin (e : Nat) : Ty := .con (if (ds[e]?.map (·.lin)).getD true then e else e + ds.length)
+  exact ⟨{ d with lin := true, t := d.t.raise i twin, f := d.f.raise i twin }, by simp [twins, twin, List.getElem?_append_right, h],
+    rfl, Ty.raise_none ht, Ty.raise_none hf⟩
+
 /-- In a signature, `view List a` is a view of a `List a` or a `linear List a`: the list is a type
     variable of its own, of that kind, and is all that's asked of it. `vs` is variables not yet used. -/
 def eithers (ds : List SData) (vs : List Nat) : Ty → List Nat → List (Nat × Cap) → Ty × List Nat × List (Nat × Cap)
   | .arg true t r, any, caps => match t.hd, vs with
     | .con k, v :: vs =>
       let n := ds.length / 2
-      -- What's inside another type in its own fields, as a tree in a list, isn't covered: that's left as it was.
-      let same := match ds[k]?, ds[k + n]? with
-        | some o, some d => !o.lin && d.t == o.t.swap k (k + n) && d.f == o.f.swap k (k + n)
-        | _, _ => false
-      if !same then
+      if k ≥ n || ((ds[k]?.map (·.lin)).getD true) then
         let (r, any, caps) := eithers ds (v :: vs) r any caps; (.arg true t r, any, caps)
       else
         let (r, any, caps) := eithers ds vs r (v :: any) ((v, .kind k) :: caps)
@@ -217,8 +227,12 @@ partial def Source.expand (S : Source) : Source :=
         fun I => { I with cls := S.classes.length + I.cls }
     -- The class says whether its own type variable can be linear, for each of its methods.
     classes :=
-      let classes := S.classes.map fun C => { C with methods := C.methods.map fun M => let ps := preds [] M.preds
-        { M with preds := ps, caps := caps M.caps ps, any := (if C.any then [0] else []) ++ M.any.filter (· != 0) } }
+      let classes := S.classes.map fun C => { C with methods := C.methods.map fun M =>
+        let ps := preds [] M.preds
+        let used := 0 :: M.ps.vars ++ M.r.vars ++ M.preds.flatMap (·.2.vars)
+        -- A method's `view List a` is of either kind too, which is a type variable of the method's own.
+        let (qs, any, ks) := eithers (twins S.datas) ((List.range 8).filter (!used.contains ·)) M.ps (M.any.filter (· != 0)) []
+        { M with preds := ps, caps := ks ++ caps M.caps ps, ps := qs, any := (if C.any then [0] else []) ++ any } }
       classes ++ classes.map fun C => { C with supers := [], methods := C.methods.map fun M => { M with any := M.any ++ M.own } } }
 
 /-- The core counts a data type's arguments from the last. -/
@@ -235,12 +249,12 @@ def declare (ds : List SData) : List Decl :=
     let can := d.can.filter fun c => has (dataOf xs) c (fun _ _ => true) d.t && has (dataOf xs) c (fun _ _ => true) d.f
     { d with can }
   let all := (List.range (4 * ds.length + 1)).foldl (fun xs _ => again xs) first
-  -- An ordinary data type and its twin are of one kind, if all that sets them apart is themselves.
+  -- An ordinary data type and its twin are of one kind.
   let n := ds.length / 2
   all.zipIdx.map fun (d, i) =>
     let k := i % n
     match all[k]? with
-    | some o => if !o.lin && d.t == o.t.swap k i && d.f == o.f.swap k i then { d with can := .kind k :: d.can } else d
+    | some o => if !o.lin then { d with can := .kind k :: d.can } else d
     | none => d
 
 /-! ## Names -/
@@ -438,6 +452,8 @@ structure IS where
   kinds : List (Nat × Nat) := []
   /-- Those that are linear if either is: a data type, and what it's inside in its own fields. -/
   links : List (Nat × Nat) := []
+  /-- The signature's own type variables that are one of a data type and its twin. -/
+  rigid : List (Nat × Nat) := []
 
 abbrev I := StateT IS (Except String)
 def newN : I Nat := do let s ← get; set { s with next := s.next + 1 }; pure s.next
@@ -490,7 +506,7 @@ def fits (a b : Ty) : I Unit := do
 
 /-- A data type, of what's to be found out, and its fields. A constructor doesn't say whether
     it's of the ordinary one or the linear one, so that's to be found out too. -/
-def newData (d : Nat) (how : How := .view) : I (Ty × (Bool → Ty)) := do
+def newData (d : Nat) (how : How := .view) (side : Option Bool := none) : I (Ty × (Bool → Ty)) := do
   let kind (d : Nat) : I Ty := do
     if D.lin d then return .con d
     let k ← newN
@@ -503,7 +519,9 @@ def newData (d : Nat) (how : How := .view) : I (Ty × (Bool → Ty)) := do
   if let (true, .var k) := (how == .open, h) then modify fun s => { s with sub := (k, .con (d + S.datas.length / 2)) :: s.sub }
   let around := (List.range (S.datas.length / 2)).filter fun e => e != d &&
     [true, false].any fun tag => ((D.fields d tag).raise d (fun e' => if e' == e then .con S.datas.length else .con e')).mentions S.datas.length
-  let hs ← around.mapM fun e => do pure (e, ← kind e)
+  let hs ← around.mapM fun e => do pure (e, ← match side with
+    | some lin => pure (.con (if lin && !D.lin e then e + S.datas.length / 2 else e))
+    | none => kind e)
   for (_, h') in hs do
     if let (.var k, .var k') := (h, h') then modify fun s => { s with links := (k, k') :: s.links }
   let g (e : Nat) : Ty := if e == d then h else (hs.lookup e).getD (.con e)
@@ -601,6 +619,23 @@ partial def infer (Γ : List Ty) (ε : Eff) : ITm → I (Ty × ATm)
     give Γ xs (fields tag)
     pure (t, .con d (D.lin d) tag t xs)
   | .case o d i n m t f => do
+    -- Where nothing says which of the two it is, and what it has itself inside is different in each, it's done for each.
+    if let (.view, some (.var g)) := (o, (← now (Γ.getD i .int)).hd |> some) then
+      if (← get).rigid.contains (g, d) && [true, false].any fun tag => D.fieldsAs (D.twin d) tag (.var g) != D.fieldsAs d tag (.var g) then
+        let arms (lin : Bool) : I (Ty × ATm × ATm) := do
+          let (s, fields) ← newData S D d o (some lin)
+          unify (Γ.getD i .int) s
+          let a := (fields true).toList.map (·.2)
+          let b := (fields false).toList.map (·.2)
+          if a.length != n || b.length != m then throw "wrong number of fields"
+          let (r, t) ← infer (a ++ Γ) ε t
+          let (r', f) ← infer (b ++ Γ) ε f
+          unify r r'
+          pure (r, t, f)
+        let (r, t₁, f₁) ← arms false
+        let (r', t₂, f₂) ← arms true
+        unify r r'
+        return (r, .each d (Γ.getD i .int) i [] [] t₁ f₁ t₂ f₂)
     let (s, fields) ← newData S D d o
     unify (Γ.getD i .int) s
     let a := (fields true).toList.map (·.2)
@@ -671,6 +706,18 @@ partial def resolve (Ψ : List Pred) (p : Pred) : Except String ADict := do
         return .inst k ts es (ds.foldr .cons .nil)
   throw s!"no {(S.classes[p.1]?.map (·.name)).getD "class"} for {repr p.2}"
 
+/-- The first, with only what both say is flat, for a body that's done twice. -/
+def ATm.meet : ATm → ATm → ATm
+  | .lett l σ e b, .lett l' _ e' b' => .lett (l && l') σ (e.meet e') (b.meet b')
+  | .case o d r i p q a b, .case _ _ _ _ p' q' a' b' => .case o d r i (p.zipWith and p') (q.zipWith and q') (a.meet a') (b.meet b')
+  | .each d r i p q a b c e, .each _ _ _ p' q' a' b' c' e' => .each d r i (p.zipWith and p') (q.zipWith and q') (a.meet a') (b.meet b') (c.meet c') (e.meet e')
+  | .lam k p e r m b, .lam _ _ _ _ _ b' => .lam k p e r m (b.meet b')
+  | .locl k p e r m b c, .locl _ _ _ _ _ b' c' => .locl k p e r m (b.meet b') (c.meet c')
+  | .ifz i a b, .ifz _ a' b' => .ifz i (a.meet a') (b.meet b')
+  | .arena b, .arena b' => .arena (b.meet b')
+  | .lend i b, .lend _ b' => .lend i (b.meet b')
+  | a, _ => a
+
 /-- Puts in what was found out, and from that, each dictionary. -/
 partial def finish (Ψ : List Pred) (Δ : Caps) (f : Ty → Ty) (g : Eff → Eff) : ATm → Except String ATm
   | .var i t => pure (.var i (f t))
@@ -702,6 +749,11 @@ partial def finish (Ψ : List Pred) (Δ : Caps) (f : Ty → Ty) (g : Eff → Eff
     let d := (f s).head.getD d
     let flat (tag : Bool) : List Bool := match matched D Δ d (f s) with | some fs => (fs tag).toList.map (fun (x : Bool × Ty) => has D .flat Δ x.2) | none => []
     pure (.case o d (f s) i (flat true) (flat false) (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
+  | .each d r i _ _ a b a' b' => do
+    let flat (tag : Bool) : List Bool := ((D.fieldsAs d tag (f r)).toList.zip (D.fieldsAs (D.twin d) tag (f r)).toList).map fun (x, y) =>
+      has D .flat Δ x.2 && has D .flat Δ y.2
+    let (a, b, a', b') := (← finish Ψ Δ f g a, ← finish Ψ Δ f g b, ← finish Ψ Δ f g a', ← finish Ψ Δ f g b')
+    pure (.each d (f r) i (flat true) (flat false) (a.meet a') (b.meet b') (a'.meet a) (b'.meet b))
   | .ifz i a b => do pure (.ifz i (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
   | .lett _ t a b => do pure (.lett (has D .flat Δ (f t)) (f t) (← finish Ψ Δ f g a) (← finish Ψ Δ f g b))
   | .arena b => do pure (.arena (← finish Ψ Δ f g b))
@@ -723,7 +775,7 @@ def inferBody (σ : Scheme) (args : List String) (body : Src) : Except String AT
     let (t, a) ← infer S D (σ.ps.toList.map (·.2)) σ.ε b
     unify t σ.r
     kinds S σ.caps
-    pure a) : I _).run {}
+    pure a) : I _).run { rigid := (List.range 32).flatMap fun a => (List.range (S.datas.length / 2)).filterMap fun d => if σ.caps a (.kind d) then some (a, d) else none }
   let sol := solve s.within []
   let eff (e : Eff) : Eff := norm (e.flatMap fun | .var x => if x ≥ meta0 then (sol.lookup x).getD [] else [.var x] | x => [x])
   let ty (t : Ty) : Ty := (zonk s.sub t).sub (fun x => if x ≥ meta0 then .int else .var x) (fun x => eff [.var x])
@@ -736,6 +788,7 @@ def ATm.mark (f : Nat → List Bool) : ATm → ATm
   | .locl k p e r m b c => .locl k p e r m (b.mark f) (c.mark f)
   | .group l k sig m fs c => .group l k sig m (fun i => (fs i).mark f) (c.mark f)
   | .case o d r i p q a b => .case o d r i p q (a.mark f) (b.mark f)
+  | .each d r i p q a b a' b' => .each d r i p q (a.mark f) (b.mark f) (a'.mark f) (b'.mark f)
   | .ifz i a b => .ifz i (a.mark f) (b.mark f)
   | .lett l t a b => .lett l t (a.mark f) (b.mark f)
   | .arena b => .arena (b.mark f)

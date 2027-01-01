@@ -12,32 +12,32 @@ open Core.Examples
 Constructors have their own names, so a tree's leaf is a Tip, as Examples has a Leaf. -/
 
 /-- How many data types there are. The linear twin of each is this much further on. -/
-abbrev N := 22
+abbrev N := 23
 def ord' (d : Nat) : Ty := .con d
 def twin (d : Nat) : Ty := .con (d + N)
 def LL (t : Ty) : Ty := twin 0 # t
 def LMaybe (t : Ty) : Ty := twin 1 # t
 def LPair (s t : Ty) : Ty := twin 2 # s # t
-def Tree (k v : Ty) : Ty := ord' 9 # k # v
-def LTree (k v : Ty) : Ty := twin 9 # k # v
-def LHeap (t : Ty) : Ty := twin 10 # t
-def Popped (t : Ty) : Ty := ord' 11 # t
-def At : Ty := ord' 12
-def Edge : Ty := ord' 13
-def Queue (t : Ty) : Ty := ord' 14 # t
-def Took (t : Ty) : Ty := ord' 15 # t
-def Cursor (t : Ty) : Ty := ord' 16 # t
-def LHuffman : Ty := twin 17
-def Weighed : Ty := ord' 18
-def Expr : Ty := ord' 19
-def LExpr : Ty := twin 19
-def Road : Ty := ord' 20
-def LTriple (s t u : Ty) : Ty := twin 21 # s # t # u
+def Tree (k v : Ty) : Ty := ord' 10 # k # v
+def LTree (k v : Ty) : Ty := twin 10 # k # v
+def LHeap (t : Ty) : Ty := twin 11 # t
+def Popped (t : Ty) : Ty := ord' 12 # t
+def At : Ty := ord' 13
+def Edge : Ty := ord' 14
+def Queue (t : Ty) : Ty := ord' 15 # t
+def Took (t : Ty) : Ty := ord' 16 # t
+def Cursor (t : Ty) : Ty := ord' 17 # t
+def LHuffman : Ty := twin 18
+def Weighed : Ty := ord' 19
+def Expr : Ty := ord' 20
+def LExpr : Ty := twin 20
+def Road : Ty := ord' 21
+def LTriple (s t u : Ty) : Ty := twin 22 # s # t # u
 def Graph : Ty := Tree .int (List' Edge)
 
 def more : List SData := [
   { effs := [false, false], c := "Branch", t := o a (o b (o (Tree a b) (o (Tree a b)))), c' := "Tip", f := .nil },
-  { effs := [false], c := "Top", t := o a (o (ord' 10 # a) (o (ord' 10 # a))), c' := "Empty", f := .nil },
+  { effs := [false], c := "Top", t := o a (o (ord' 11 # a) (o (ord' 11 # a))), c' := "Empty", f := .nil },
   { effs := [false], lin := true, c := "Popped", t := o a (o (LHeap a)), c' := "Done", f := .nil },
   -- a distance, and the place that's that far
   { lin := true, c := "At", t := o .int (o .int), c' := "NoAt", f := .nil },
@@ -46,10 +46,10 @@ def more : List SData := [
   { effs := [false], lin := true, c := "Queue", t := o (LL a) (o (LL a)), c' := "NoQueue", f := .nil },
   { effs := [false], lin := true, c := "Took", t := o At (o a), c' := "None", f := .nil },
   { effs := [false], lin := true, c := "Cursor", t := o (LL a) (o (LL a)), c' := "NoCursor", f := .nil },
-  { c := "Symbol", t := o .int, c' := "Split", f := o (ord' 17) (o (ord' 17)) },
-  { lin := true, c := "Weighed", t := o .int (o (twin 17)), c' := "NoWeighed", f := .nil },
+  { c := "Symbol", t := o .int, c' := "Split", f := o (ord' 18) (o (ord' 18)) },
+  { lin := true, c := "Weighed", t := o .int (o (twin 18)), c' := "NoWeighed", f := .nil },
   -- Op 0 is +, and 1 is *. An Op 2 stands for a variable.
-  { c := "Num", t := o .int, c' := "Op", f := o .int (o (ord' 19) (o (ord' 19))) },
+  { c := "Num", t := o .int, c' := "Op", f := o .int (o (ord' 20) (o (ord' 20))) },
   { lin := true, c := "Road", t := o .int (o .int (o .int)), c' := "NoRoad", f := .nil },
   { effs := [false, false, false], c := "Triple", t := o a (o b (o c)), c' := "NoTriple", f := .nil }]
 
@@ -221,10 +221,10 @@ def instances : List SInst := byFirst At "At" 1 ++ byFirst Weighed "Weighed" 1 +
   { cls := 0, «for» := "linear List", preds := [eq a], head := LL a, methods := [eqLists "Nil" "Cons"] },
   { cls := 3, «for» := "linear List", preds := [ord a], head := LL a, methods := [ltLists "Nil" "Cons"] },
   -- the nearest first
-  { cls := 8, «for» := "Heap", head := twin 10, methods := [(["x", "h"], call "push" ["x", "h"]),
+  { cls := 8, «for» := "Heap", head := twin 11, methods := [(["x", "h"], call "push" ["x", "h"]),
       (["h"], .case .open (call "pop" ["h"]) "Done" [] (con "None" []) "Popped" ["x", "rest"] (con "Took" ["x", "rest"]))] },
   -- the oldest first
-  { cls := 8, «for» := "Queue", head := ord' 14, methods := [
+  { cls := 8, «for» := "Queue", head := ord' 15, methods := [
       (["x", "q"], one .open "q" "Queue" ["front", "back"] (con "Queue" ["front", cons "x" "back"])),
       (["q"], one .open "q" "Queue" ["front", "back"] (openList "front"
         (openList (call "onto" ["back", nil]) (con "None" []) "x" "rest" (con "Took" ["x", con "Queue" ["rest", nil]]))
@@ -306,9 +306,9 @@ def map' : Src := place 3 [(4, 1)] (place 1 [(2, 7), (3, 2)] tip (place 2 [(5, 1
 def start (q : Ty) (t : Src) : SFun := { name := "start", ps := .nil, r := q # At, args := [], body := t }
 def first : Src := con "At" [0, 1]
 def found (k : Int) : Src := .lett "g" map' (at' k (call "search" ["g", call "start" [], tip]))
-def nearest : SFun := start (twin 10) (call "push" [first, empty])
+def nearest : SFun := start (twin 11) (call "push" [first, empty])
 #guard gives 4 (found 2) [nearest] && gives 5 (found 5) [nearest] && gives 99 (found 6) [nearest]
-#guard gives 8 (found 5) [start (ord' 14) (con "Queue" [cons first nil, nil])]
+#guard gives 8 (found 5) [start (ord' 15) (con "Queue" [cons first nil, nil])]
 #guard gives 9 (found 5) [start (twin 0) (cons first nil)]
 
 /-! Three to the right, one back, delete, and type a 9. -/

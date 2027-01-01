@@ -62,6 +62,19 @@
     it's known which it is. That's always so when it's run, so `run` has nothing to do for it. f has no `Dup`, `Drop` or
     `Copy`: `either_nothing`. So the list can't be kept, dropped or copied, and what was made in an arena can't be taken for
     something linear. With `Any a` as well, one `length` is for ordinary lists, linear ones, and lists of files.
+    **It isn't only for lists**: it's for any ordinary data type. `view_either` says that a body that's checked once with a
+    `view T` is right for both.
+    What has itself inside another type, as a tree has in its list of children, has that linear too when it's linear itself.
+    So `lookAny` asks that a body is right for each of the two, with the same code. The checker checks it twice:
+    `ATm.each`, and `lookAll`. For a list, or what doesn't have itself in it (`twins_kind`), the two are the same.
+    **It's so in a class's method as well**, where the list is a type variable of the method's own. So an instance has to be
+    right for either.
+    `view List (Tree a)` is of either kind of list, but of ordinary trees. So a tree's children can go to a
+    function for a list of anything, as `List.foldl` is, but not to one that says that. Nor to a class's method, as
+    Foldable's `fold`: there's an instance for each kind of list, and nothing says which it is.
+    What takes a `view a` to look for it among others, as a set's `contains` does, can't be given one. A plain `a` is ordinary,
+    so a `view a` can be kept, and a linear one would then be freed while it's still used: `giveBack`, in `Examples.lean`.
+    So its parameter is `Bytes`, and not `view Bytes`. What's ordinary can be shared, so that costs nothing.
 13. **`(a, b)` needs no rules.** It's a data type with one constructor, `Pair a b`, that's ordinary unless it's written
     `linear (a, b)`. So a function that gives a linear value and what's left of another can give both in one.
 14. **A pattern inside a pattern is a match inside a match.** `open` opens all of them, so each has to be linear. Which arm
@@ -76,6 +89,10 @@
     local. In memory they'd refer to each other. Here a function has the code of its whole group instead, and a call gives it
     all of them, so no value has itself in it. Only the code differs between them, so they're all there or none is.
 
+17. **`linear Bytes` need no rules.** As far as memory goes, `Bytes` are a data type with an Int in it: one object, with
+    nothing in it that's anywhere else. So they have a linear twin as anything does, with `Drop` and `Copy`, and it can leave an
+    arena. `view Bytes` is of either, as for a list.
+
 `../fuzz/examples.py` gives every example here to the real compiler too, and says where it doesn't agree. The few places
 where it's known not to are listed there, with why.
 
@@ -85,8 +102,8 @@ or are written.
 ## What isn't in it
 
 - An error for a data type that's declared ordinary with something linear in it. It can't be made, but it can be declared
-- `view T` being for either kind where T has itself inside another type, like a tree with a list of children. It's
-  only of the ordinary one. So is a `view List a` in a class's method, or inside a function's type
+- `view T` being for either kind inside a function's type, as in `(view List a -> Int) -> Int`. That's of the ordinary one. What
+  it's given would have to be polymorphic itself, and only top levels are
 - Giving a function that takes an `a` to what wants one that takes a `view a`, where `a` is ordinary. A lambda will do
 - One function that maps over both ordinary lists and files, and gives a list of the same kind. A class can: see rule 4. `copy` doesn't turn a type into its linear twin
 - `List File` having Dup. Its only value could be shared safely, but its type says it can't be, or dropped if it's of files
@@ -97,7 +114,8 @@ or are written.
   allocator can then give its memory to another is taken for granted
 - Freeing an arena before a tail call
 - An `Int` that's too big. Here they're unbounded, and in the compiler that ends the program, as `error` does
-- C functions. The compiler believes a `view` on one's parameter, so C that gives back or keeps what it only views is unsafe
+- C functions, and the host's own for Bytes. The compiler believes a `view` on one's parameter, so C that gives back or keeps
+  what it only views is unsafe
 - Giving a function only some of its arguments
 - `Cons @tmp x xs`, which puts a constructor's cell in an arena
 - That a type whose constructors have no fields, like `Bool`, uses no memory, and so can always leave an arena

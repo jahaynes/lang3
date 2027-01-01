@@ -31,6 +31,9 @@ inductive ATm
   | con (d : Nat) (lin tag : Bool) (ρ : Ty) (xs : List Nat)
   /-- `d` and `ρ` are what's matched, which the flat fields, `p` and `q`, were worked out from. -/
   | case (own : Bool) (d : Nat) (ρ : Ty) (i : Nat) (p q : List Bool) (t f : ATm)
+  /-- As `case false`, where nothing says which of `d` and its twin it is, and their fields differ: what it is for
+      `d`, and then for its twin. They have to be the same code. -/
+  | each (d : Nat) (ρ : Ty) (i : Nat) (p q : List Bool) (t f t' f' : ATm)
   | ifz (i : Nat) (t f : ATm)
   /-- `σ` is the type of `e`, which `flat` was worked out from. -/
   | lett (flat : Bool) (σ : Ty) (e b : ATm) | arena (b : ATm) | lend (i : Nat) (b : ATm)
@@ -48,10 +51,36 @@ def ATm.erase : ATm → Tm
   | .call k g _ _ ds ms xs => .call k g ds.erase ms xs
   | .con _ l t _ xs => .con l t xs
   | .case o _ _ i p q t f => .case o i p q t.erase f.erase
+  | .each _ _ i p q t f _ _ => .case false i p q t.erase f.erase
   | .ifz i t f => .ifz i t.erase f.erase
   | .lett o _ e b => .lett o e.erase b.erase
   | .arena b => .arena b.erase | .lend i b => .lend i b.erase
   | .drop i => .drop i | .copy i => .copy i | .error _ => .error
+
+/-- That it's the same code. It doesn't look in groups, so it says that those aren't. -/
+def Tm.sameB : Tm → Tm → Bool
+  | .var i, .var j | .say i, .say j | .drop i, .drop j | .copy i, .copy j => i == j
+  | .lit i, .lit j => i == j
+  | .arith o i j, .arith o' i' j' => o == o' && i == i' && j == j'
+  | .glob g d, .glob g' d' | .top g d, .top g' d' => g == g' && d == d'
+  | .meth d m e, .meth d' m' e' => d == d' && m == m' && e == e'
+  | .lam k m b, .lam k' m' b' => k == k' && m == m' && b.sameB b'
+  | .locl k m b c, .locl k' m' b' c' => k == k' && m == m' && b.sameB b' && c.sameB c'
+  | .app k f xs, .app k' f' xs' => k == k' && f == f' && xs == xs'
+  | .call k g d ms xs, .call k' g' d' ms' xs' => k == k' && g == g' && d == d' && ms == ms' && xs == xs'
+  | .con l t xs, .con l' t' xs' => l == l' && t == t' && xs == xs'
+  | .case o i p q t f, .case o' i' p' q' t' f' => o == o' && i == i' && p == p' && q == q' && t.sameB t' && f.sameB f'
+  | .ifz i t f, .ifz i' t' f' => i == i' && t.sameB t' && f.sameB f'
+  | .lett l e b, .lett l' e' b' => l == l' && e.sameB e' && b.sameB b'
+  | .arena b, .arena b' => b.sameB b'
+  | .lend i b, .lend i' b' => i == i' && b.sameB b'
+  | .error, .error => true
+  | _, _ => false
+
+theorem sameB_sound : ∀ {t t' : Tm}, t.sameB t' → t = t' := by
+  intro t
+  induction t <;> intro t' h <;> cases t' <;> simp only [Tm.sameB, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h <;>
+    grind
 
 /-- Signatures, with their classes in a list, so that they can be gone through.
     A type variable is ordinary, so it has Dup, unless it's in `any`: `Any a =>`. That and
@@ -164,11 +193,12 @@ def capB (loc : Bool) : List Slot → List Bool → Option Ty
 abbrev Out := Ty × List Slot × Bool
 
 /-- The fields of what's viewed. If it's one of `d` and its twin, and nothing says which, they're
-    from `d`, which only says where to look: that it's of that kind is checked. -/
+    from `d`, which only says where to look: that it's of that kind is checked, and that its twin's are the same. -/
 def matched (d : Nat) (ρ : Ty) : Option (Bool → Ty) :=
   match ρ.hd with
   | .con d' => some (D.fieldsAt d' · ρ)
-  | .var g => if Δ g (.kind d) then some (D.fieldsOf d · ρ) else none
+  | .var g => if Δ g (.kind d) ∧ D.fieldsAs (D.twin d) true ρ = D.fieldsAs d true ρ ∧ D.fieldsAs (D.twin d) false ρ = D.fieldsAs d false ρ then
+      some (D.fieldsAs d · ρ) else none
   | _ => none
 
 /-- What's left once what was bound goes out of scope. -/
@@ -302,6 +332,25 @@ def check (n : Nat) (Γ : List Slot) (e : ATm) (ε : Eff) : Option Out :=
         else none
       | none => none
     | _ => none
+  | .each d _ i p q t f t' f' => match Γ[i]? with
+    | some (.view ρ) => match ρ.hd with
+      | .var g =>
+        if Δ g (.kind d) ∧ t.erase.sameB t'.erase ∧ f.erase.sameB f'.erase ∧
+            (flats D Δ p (D.fieldsAs d true ρ) ∧ flats D Δ q (D.fieldsAs d false ρ)) ∧
+            flats D Δ p (D.fieldsAs (D.twin d) true ρ) ∧ flats D Δ q (D.fieldsAs (D.twin d) false ρ) then
+          match check n (views (D.fieldsAs d true ρ) ++ Γ) t ε, check n (views (D.fieldsAs d false ρ) ++ Γ) f ε,
+              check n (views (D.fieldsAs (D.twin d) true ρ) ++ Γ) t' ε, check n (views (D.fieldsAs (D.twin d) false ρ) ++ Γ) f' ε with
+          | some o₁, some o₂, some o₃, some o₄ =>
+            match leave D Δ (views (D.fieldsAs d true ρ)).length o₁, leave D Δ (views (D.fieldsAs d false ρ)).length o₂,
+                leave D Δ (views (D.fieldsAs (D.twin d) true ρ)).length o₃, leave D Δ (views (D.fieldsAs (D.twin d) false ρ)).length o₄ with
+            | some o₁, some o₂, some o₃, some o₄ => match join o₁ o₂, join o₃ o₄ with
+              | some a, some b => join a b
+              | _, _ => none
+            | _, _, _, _ => none
+          | _, _, _, _ => none
+        else none
+      | _ => none
+    | _ => none
   | .ifz i t f => if seeB Γ i .int then
       match check n Γ t ε, check n Γ f ε with
       | some o₁, some o₂ => join o₁ o₂
@@ -366,10 +415,12 @@ def dataOf (ds : List Decl) : Data where
   lin d := (ds[d]?.map (·.lin)).getD false
   can d c := (ds[d]?.map (·.can.contains c)).getD false
   fields d tag := (ds[d]?.map (if tag then Decl.t else Decl.f)).getD .nil
+  -- The linear ones are in the second half, in the same order.
+  twin d := d + ds.length / 2
 
-/-- That each has the fields of what it's said to be a kind of, but for having itself in them. -/
+/-- That each is what it's said to be a kind of, or its twin. -/
 def kindsB (ds : List Decl) : Bool := ds.zipIdx.all fun (d, i) => d.can.all fun
-  | .kind k => [true, false].all fun t => (dataOf ds).fields i t == ((dataOf ds).fields k t).swap k i
+  | .kind k => i == k || i == (dataOf ds).twin k
   | _ => true
 
 def dataB (ds : List Decl) : Bool := kindsB ds && ds.all fun d =>
@@ -508,12 +559,12 @@ theorem head_isData : ∀ {τ : Ty} {d}, τ.head = some d → τ.isData d
   | .app f _, _, h | .eapp f _, _, h => head_isData (τ := f) (by simpa only [Ty.head] using h)
 
 theorem matched_sound {d ρ fs} (h : matched D Δ d ρ = some fs) :
-    (∃ d', ρ.isData d' ∧ fs = (D.fieldsAt d' · ρ)) ∨ ∃ g, ρ.hd = .var g ∧ Δ g (.kind d) ∧ fs = (D.fieldsOf d · ρ) := by
+    (∃ d', ρ.isData d' ∧ fs = (D.fieldsAt d' · ρ)) ∨ ∃ g, ρ.hd = .var g ∧ Δ g (.kind d) ∧ fs = (D.fieldsAs d · ρ) ∧ ∀ tag, D.fieldsAs (D.twin d) tag ρ = D.fieldsAs d tag ρ := by
   unfold matched at h
   split at h
   · cases h; exact .inl ⟨_, isData_hd ‹_›, rfl⟩
   · split at h
-    · cases h; exact .inr ⟨_, ‹_›, ‹_›, rfl⟩
+    · rename_i x; cases h; exact .inr ⟨_, ‹_›, x.1, rfl, fun tag => by cases tag <;> simp [x.2]⟩
     · simp at h
   · simp at h
 
@@ -558,8 +609,31 @@ theorem useSig_sound {σ : AScheme} {ts es ds} (h : useSig D A Δ Ψ σ ts es ds
   simp only [useSig, Bool.and_eq_true, beq_iff_eq] at h
   exact ⟨caps_sound h.1, dictB_sound h.2⟩
 
+/-- What a match has to be for its fields to be those of `d`. -/
+def Arms (D : Data) (P : Prog) (Δ : Caps) (Ψ : List Pred) (n : Nat) (Γ : List Slot) (p q : List Bool) (t f : Tm) (τ : Ty) (ε : Eff) (Γ' : List Slot) (ρ : Ty) (d : Nat) : Prop :=
+  (flats D Δ p (D.fieldsAs d true ρ) ∧ flats D Δ q (D.fieldsAs d false ρ)) ∧
+  (∃ S, S.length = (views (D.fieldsAs d true ρ)).length ∧ (∀ s ∈ S, s.done D Δ) ∧ HasTy D P Δ Ψ n (views (D.fieldsAs d true ρ) ++ Γ) t τ ε (S ++ Γ')) ∧
+  ∃ S, S.length = (views (D.fieldsAs d false ρ)).length ∧ (∀ s ∈ S, s.done D Δ) ∧ HasTy D P Δ Ψ n (views (D.fieldsAs d false ρ) ++ Γ) f τ ε (S ++ Γ')
+
+/-- If it's right for a data type and for its twin, then it is whichever it is. -/
+theorem lookAll {P n Γ p q t f τ ε Γ' ρ g k i} (hk : ∀ d k, D.can d (.kind k) → d = k ∨ d = D.twin k) (h : ρ.hd = .var g) (c : Δ g (.kind k)) (hi : Γ[i]? = some (.view ρ))
+    (a : Arms D P Δ Ψ n Γ p q t f τ ε Γ' ρ k) (b : Arms D P Δ Ψ n Γ p q t f τ ε Γ' ρ (D.twin k)) :
+    HasTy D P Δ Ψ n Γ (.case false i p q t f) τ ε Γ' := by
+  have all : ∀ d, ∃ S : List Slot × List Slot, D.can d (.kind k) → (flats D Δ p (D.fieldsAs d true ρ) ∧ flats D Δ q (D.fieldsAs d false ρ)) ∧
+      (S.1.length = (views (D.fieldsAs d true ρ)).length ∧ (∀ s ∈ S.1, s.done D Δ) ∧ HasTy D P Δ Ψ n (views (D.fieldsAs d true ρ) ++ Γ) t τ ε (S.1 ++ Γ')) ∧
+      (S.2.length = (views (D.fieldsAs d false ρ)).length ∧ (∀ s ∈ S.2, s.done D Δ) ∧ HasTy D P Δ Ψ n (views (D.fieldsAs d false ρ) ++ Γ) f τ ε (S.2 ++ Γ')) := fun d => by
+    by_cases x : D.can d (.kind k)
+    · have : Arms D P Δ Ψ n Γ p q t f τ ε Γ' ρ d := by rcases hk d k x with rfl | rfl <;> assumption
+      obtain ⟨u, ⟨S, s⟩, ⟨S', s'⟩⟩ := this
+      exact ⟨(S, S'), fun _ => ⟨u, s, s'⟩⟩
+    · exact ⟨([], []), fun y => absurd y x⟩
+  obtain ⟨S, s⟩ := Classical.axiomOfChoice all
+  exact .lookAny (S₁ := fun d => (S d).1) (S₂ := fun d => (S d).2) h c hi (fun d x => (s d x).1.1) (fun d x => (s d x).1.2)
+    (fun d x => (s d x).2.1.2.2) (fun d x => (s d x).2.1.1) (fun d x => (s d x).2.1.2.1)
+    (fun d x => (s d x).2.2.2.2) (fun d x => (s d x).2.2.1) (fun d x => (s d x).2.2.2.1)
+
 /-- What the checker accepts is well typed. -/
-theorem check_sound : ∀ {e n Γ ε τ Γ' dv}, check D A Δ Ψ n Γ e ε = some (τ, Γ', dv) →
+theorem check_sound (hk : ∀ d k, D.can d (.kind k) → d = k ∨ d = D.twin k) : ∀ {e n Γ ε τ Γ' dv}, check D A Δ Ψ n Γ e ε = some (τ, Γ', dv) →
     Means (HasTy D (progOf A) Δ Ψ n Γ e.erase τ ε) Γ' dv := by
   intro e
   induction e with
@@ -730,14 +804,48 @@ theorem check_sound : ∀ {e n Γ ε τ Γ' dv}, check D A Δ Ψ n Γ e ε = som
                 simp only at e₁ e₂; subst e₁
                 refine m.imp ?_
                 rintro Γ' ⟨⟨S, a, b, c⟩, ⟨S', a', b', c'⟩⟩
-                rcases matched_sound ha with ⟨_, x, rfl⟩ | ⟨_, x, y, rfl⟩
+                rcases matched_sound ha with ⟨_, x, rfl⟩ | ⟨_, x, y, rfl, z⟩
                 · exact .look x hl.1 hl.2 hs c a b (e₂ ▸ c') a' b'
-                · exact .lookAny x y hl.1 hl.2 hs c a b (e₂ ▸ c') a' b'
+                · have r : Arms D (progOf A) Δ Ψ n Γ p q t.erase f.erase _ ε Γ' _ _ := ⟨hl, ⟨S, a, b, c⟩, S', a', b', e₂ ▸ c'⟩
+                  exact lookAll hk x y hs r (by simpa only [Arms, z] using r)
               · simp at h
             · simp at h
           · simp at h
         · simp at h
       · simp at h
+  | each d _ i p q t f t' f' i₁ i₂ i₃ i₄ =>
+    intro n Γ ε τ Γ' dv h
+    simp only [check] at h; split at h
+    · rename_i hs; split at h
+      · rename_i hg; split at h
+        · rename_i hl; split at h
+          · rename_i p₁ p₂ p₃ p₄ h₁ h₂ h₃ h₄
+            split at h
+            · rename_i l₁ l₂ l₃ l₄; split at h
+              · rename_i ja jb
+                obtain ⟨c, e, e', u, u'⟩ := hl
+                obtain ⟨x₁, m₁⟩ := leave_sound l₁ (i₁ h₁)
+                obtain ⟨x₂, m₂⟩ := leave_sound l₂ (i₂ h₂)
+                obtain ⟨x₃, m₃⟩ := leave_sound l₃ (i₃ h₃)
+                obtain ⟨x₄, m₄⟩ := leave_sound l₄ (i₄ h₄)
+                obtain ⟨y₁, y₂, ma⟩ := join_sound ja m₁ m₂
+                obtain ⟨y₃, y₄, mb⟩ := join_sound jb m₃ m₄
+                obtain ⟨z₁, z₂, m⟩ := join_sound h ma mb
+                have r₁ := x₁.symm.trans (y₁.symm.trans z₁.symm)
+                have r₂ := x₂.symm.trans (y₂.symm.trans z₁.symm)
+                have r₃ := x₃.symm.trans (y₃.symm.trans z₂.symm)
+                have r₄ := x₄.symm.trans (y₄.symm.trans z₂.symm)
+                refine m.imp ?_
+                rintro Γ' ⟨⟨a, b⟩, a', b'⟩
+                simp only at r₁ r₂ r₃ r₄
+                rw [r₁] at a; rw [r₂] at b; rw [r₃, ← sameB_sound e] at a'; rw [r₄, ← sameB_sound e'] at b'
+                exact lookAll hk hg c hs ⟨u, a, b⟩ ⟨u', a', b'⟩
+              · simp at h
+            · simp at h
+          · simp at h
+        · simp at h
+      · simp at h
+    · simp at h
   | ifz i t f ih ih' =>
     intro n Γ ε τ Γ' dv h
     simp only [check] at h; split at h
@@ -803,9 +911,9 @@ theorem check_sound : ∀ {e n Γ ε τ Γ' dv}, check D A Δ Ψ n Γ e ε = som
     · simp at h
   | error σ => intro n Γ ε τ Γ' dv h; cases h; exact ⟨.error, fun _ _ => .error⟩
 
-theorem sigB_sound {σ : Scheme} {b : ATm} (h : sigB D A σ b) : σ.Ok D (progOf A) b.erase := by
+theorem sigB_sound (hk : ∀ d k, D.can d (.kind k) → d = k ∨ d = D.twin k) {σ : Scheme} {b : ATm} (h : sigB D A σ b) : σ.Ok D (progOf A) b.erase := by
   simp only [sigB, Bool.and_eq_true] at h
-  exact ⟨h.1, bodyB_sound h.2 check_sound⟩
+  exact ⟨h.1, bodyB_sound h.2 (check_sound hk)⟩
 
 theorem superB_sound {I : AInst} (h : superB D A I) :
     (∀ c ∈ A.supers I.cls, ∃ d, DT D (progOf A) (capsOf I.any I.caps) I.preds d (.one c I.head)) ∧ ∀ k ∈ A.scaps I.cls, has D k (capsOf I.any I.caps) I.head := by
@@ -822,15 +930,14 @@ theorem data_sound {ds} (h : dataB ds) : (dataOf ds).Ok := by
   obtain ⟨hk, h⟩ := h
   simp only [List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
   have get : ∀ {d : Nat} {x}, ds[d]? = some x → x ∈ ds := fun e => List.mem_of_getElem? e
-  refine ⟨fun d t => ?_, fun d t c hn hc => ?_, fun d hc => ?_, fun d hc => ?_, fun d hc => ?_, fun d k hc t => ?_⟩
+  refine ⟨fun d t => ?_, fun d t c hn hc => ?_, fun d hc => ?_, fun d hc => ?_, fun d hc => ?_, fun d k hc => ?_⟩
   case refine_6 =>
     cases e : ds[d]? with
     | none => simp [dataOf, e] at hc
     | some x =>
       have m := List.all_eq_true.1 hk (x, d) (List.mem_zipIdx_iff_getElem?.2 e)
       have := List.all_eq_true.1 m (.kind k) (by simpa [dataOf, e] using hc)
-      simp only [List.all_eq_true, beq_iff_eq] at this
-      exact this t (by cases t <;> simp)
+      simpa using this
   all_goals cases e : ds[d]? with
     | none => simp_all [dataOf, Ty.owned]
     | some x =>
@@ -848,6 +955,7 @@ def accepts (ds : List Decl) (A : AProg) : Bool :=
   dataB ds && A.globs.all (fun (σ, b) => sigB (dataOf ds) A σ.erase b) && A.tops.all (fun (σ, b) => topB (dataOf ds) A σ b) && A.insts.all (instB (dataOf ds) A)
 
 theorem prog_sound {ds A} (h : accepts ds A) : (progOf A).Ok (dataOf ds) := by
+  have hk := (data_sound (by simp only [accepts, Bool.and_eq_true] at h; exact h.1.1.1)).kind
   simp only [accepts, Bool.and_eq_true, List.all_eq_true] at h
   have super : ∀ k I, (progOf A).inst k = some I → ∃ I' : AInst, I'.erase = I ∧ superB (dataOf ds) A I' := fun k I hI => by
     simp only [progOf, Option.map_eq_some_iff] at hI
@@ -859,13 +967,13 @@ theorem prog_sound {ds A} (h : accepts ds A) : (progOf A).Ok (dataOf ds) := by
   · simp only [progOf, Option.map_eq_some_iff] at hG
     obtain ⟨⟨σ', b'⟩, a, e⟩ := hG
     cases e
-    exact sigB_sound (h.1.1.2 _ (List.mem_of_getElem? a))
+    exact sigB_sound hk (h.1.1.2 _ (List.mem_of_getElem? a))
   · simp only [progOf, Option.map_eq_some_iff] at hG
     obtain ⟨⟨σ', b'⟩, a, e⟩ := hG
     cases e
     have := h.1.2 _ (List.mem_of_getElem? a)
     simp only [topB, Bool.and_eq_true, beq_iff_eq] at this
-    exact ⟨this.1.1.1, this.1.1.2, this.1.2, sigB_sound this.2⟩
+    exact ⟨this.1.1.1, this.1.1.2, this.1.2, sigB_sound hk this.2⟩
   · simp only [progOf, Option.map_eq_some_iff] at hI hσ
     obtain ⟨I', a, rfl⟩ := hI
     obtain ⟨σ', b, rfl⟩ := hσ
@@ -883,7 +991,7 @@ theorem prog_sound {ds A} (h : accepts ds A) : (progOf A).Ok (dataOf ds) := by
     split at this
     · rename_i σ₂ b₂ e₁ e₂
       cases e₁
-      exact ⟨b₂.erase, by simp [AInst.erase, e₂], sigB_sound this⟩
+      exact ⟨b₂.erase, by simp [AInst.erase, e₂], sigB_sound hk this⟩
     · simp at this
   · obtain ⟨I', rfl, s⟩ := super k I hI
     exact (superB_sound s).1

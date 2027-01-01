@@ -35,6 +35,7 @@ hostFunction (TypeSig n _ t) =
         _            -> Left [i|foreign function #{renderName n} isn't a function: #{renderType t}|]
     where
     hostType :: Type ByteString -> Either ByteString HostType
+    hostType (TyKind _ c) | TyCon c == typeBytes = Right HostBytes
     hostType p = maybe (Left [i|foreign function #{renderName n} can't take or return a #{renderType p}|]) Right $
         lookup p [(typeBool, HostBool), (typeInt, HostInt), (typeBytes, HostBytes), (typeUnit, HostUnit), (typeWord, HostWord)]
 

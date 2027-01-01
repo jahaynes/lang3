@@ -257,10 +257,10 @@ block env d t = weighted $
 
 preamble :: String
 preamble = unlines
-    [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (length)"
+    [ "import Collections.List (List(..)) qualified as L", "import Core.Bytes qualified as B (append, copyRange, length)"
     , "newtype Bx a = Bx a", "data Pr a b = Pr a b", "data Tb a = Tb a Bytes", "newtype Th a = Th (() -> a)", "newtype Fn a b = Fn (a -> b)", "newtype Vw a b = Vw (view a -> b)"
     , "data Se a r = Se (((r, view a) -> r, r) -> r)", "data Tl a = Tl a (List Bytes)", "data Sl a = Sl (Int -> a)", "unsl : Sl a -> a", "unsl s = case s of", "    Sl g -> g 1"
-    , "bang : Bytes -> Bytes", "bang s = s <> \"!\"", "dup2 : (view Bytes, view Bytes) -> Bytes", "dup2 a b = copy a <> copy b", "copyb : view Bytes -> Bytes", "copyb s = copy s"
+    , "bang : Bytes -> Bytes", "bang s = s <> \"!\"", "dup2 : (view Bytes, view Bytes) -> Bytes", "dup2 a b = B.append a b", "copyb : view Bytes -> Bytes", "copyb s = B.copyRange s 0 (B.length s)"
     , "shal : view Bx a -> Bx a", "shal b = view b of", "    Bx x -> Bx x", "unbx : view Bx a -> a", "unbx b = view b of", "    Bx x -> x"
     , "untb : view Tb a -> a", "untb b = view b of", "    Tb x _ -> x", "sndtb : Tb a -> Bytes", "sndtb b = case b of", "    Tb _ x -> x"
     , "fstpr : view Pr a b -> a", "fstpr b = view b of", "    Pr x _ -> x", "sndpr : Pr a b -> b", "sndpr b = case b of", "    Pr _ x -> x"

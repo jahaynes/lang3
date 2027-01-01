@@ -314,6 +314,15 @@ use sigs ctx = go
                     _  <- go t' s
                     alternatives n expected Owning t' alts
 
+        -- Comparing Bytes only looks at them.
+        BinOp _ op a b | op `elem` [Equals, LtEq], tidy (typeAt a) == typeLinearBytes -> do
+            forM_ [a, b] $ \case
+                Term (Var n v) -> gets (M.lookup v) >>= \case
+                    Just Gone -> usedUp n v
+                    _         -> pure ()
+                x -> unnamed x
+            pure False
+
         BinOp n op a b -> do
             forM_ [a, b] $ \x -> unless (ordinary (typeAt x)) $
                 refuse (firstPos x <|> nodePos n) [iii|an operator can't take something linear: #{shown (typeAt x)}|]

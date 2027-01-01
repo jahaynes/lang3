@@ -15,6 +15,7 @@ module Core.Module ( ClassDefn (..)
                    , declaredInstance
                    , dropFunction
                    , entryPoint
+                   , releaseBytes
                    , withKinds
                    , fromPrelude
                    , startPoint
@@ -39,7 +40,7 @@ module Core.Module ( ClassDefn (..)
 
 import Core.Position    (Declared (..), Positions)
 import Transform.Names  (instanceFunName, isSymbolChar, startPoint)
-import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), anyElement, linear, splitTyCon, withItself, withoutMarks)
+import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), anyElement, linear, splitTyCon, typeInt, withItself, withoutMarks)
 
 import           Control.Monad           (foldM)
 import           Data.Bifunctor          (first)
@@ -147,10 +148,15 @@ markLinear declared md
 -- | With what says which kind of data each type is, given the data types that it uses,
 -- and those that are declared linear.
 withKinds :: Map ByteString (DataDefn ByteString) -> Set ByteString -> Module a ByteString -> Module a ByteString
-withKinds datas linears md = eitherKind (\k -> "kind$" <> C8.pack (show k)) (own <> datas) declared (withElements (markLinear declared md))
+withKinds datas linears md = eitherKind (\k -> "kind$" <> C8.pack (show k)) (M.insert "Bytes" bytesData (own <> datas)) declared (withElements (markLinear declared md))
     where
     declared = getLinears md <> linears
     own      = M.fromList [ (t, d) | d@(DataDefn t _ _) <- getDataDefns md ]
+
+-- | Bytes, as far as memory goes: one object, with nothing in it that's anywhere else. They're
+-- a data type in the design too, so what it says of view T is so of them.
+bytesData :: IsString s => DataDefn s
+bytesData = DataDefn "Bytes" [] [ DCon "Bytes" [typeInt] ]
 
 -- | Say which Any a in a class's methods goes by what the class's type is: see 'anyElement'.
 withElements :: (IsString s, Ord s) => Module a s -> Module a s
@@ -192,12 +198,16 @@ withElements md = md { getClasses = [ ClassDefn ctx c v (map (method v) ms) | Cl
         _            -> mempty
 
 -- | In a signature, view List a is a view of a List a or of a linear List a. So its kind
--- is a type variable, that's as fixed as any other in the signature. It's so for any data
--- type with something in it, but one that has itself inside another type, like a tree with
--- a list of children. Those are only of the ordinary one, as are a method's.
+-- is a type variable, that's as fixed as any other in the signature. It's so for Bytes, for
+-- foreign functions' too, and for any data type with something in it. What has itself inside
+-- another type, like a tree with a list of children, has that of the same kind: 'withItself'.
+-- Inside a function's type it's only of the ordinary one, as what's of either is polymorphic.
 eitherKind :: (IsString s, Ord s) => (Int -> s) -> Map s (DataDefn s) -> Set s -> Module a s -> Module a s
-eitherKind kindVar datas linears md = md { getTypeSigs = [ TypeSig f ctx (signature t) | TypeSig f ctx t <- getTypeSigs md ] }
+eitherKind kindVar datas linears md = md { getTypeSigs = map sig (getTypeSigs md), getForeigns = map sig (getForeigns md)
+                                          , getClasses = [ ClassDefn ctx c v (map sig ms) | ClassDefn ctx c v ms <- getClasses md ] }
     where
+    sig (TypeSig f ctx t) = TypeSig f ctx (signature t)
+
     signature = \case
         TyArr ps e r -> TyArr (zipWith (parameter . kindVar) [0 ..] ps) e r
         t            -> t
@@ -213,22 +223,7 @@ eitherKind kindVar datas linears md = md { getTypeSigs = [ TypeSig f ctx (signat
 
     able = M.keysSet (M.filter either' datas) S.\\ linears
 
-    either' (DataDefn t _ dcs) = let fs = concat [ xs | DCon _ xs <- dcs ] in not (null fs) && not (any (within t) fs)
-
-    -- Whether it has the type in it, other than as itself.
-    within t = \case
-        TyApp f x    -> within t f || mentions t x
-        TyArr ps _ r -> any (mentions t) (r : ps)
-        TyView x   -> within t x
-        _            -> False
-
-    mentions t = \case
-        TyCon c      -> c == t
-        TyKind _ c   -> c == t
-        TyApp f x    -> mentions t f || mentions t x
-        TyArr ps _ r -> any (mentions t) (r : ps)
-        TyView x   -> mentions t x
-        _            -> False
+    either' (DataDefn _ _ dcs) = any (\(DCon _ xs) -> not (null xs)) dcs
 
 data Header s =
     Header { headerImports :: ![Import s]
@@ -309,6 +304,10 @@ arenaAt  = "arenaAt"
 -- | drop x, which 'Transform.Monomorphise.Specialise' writes for each type.
 dropFunction :: IsString s => s
 dropFunction = "Core.Drop.drop"
+
+-- | The host's function that drop is for linear Bytes, which is in the same module as all that make them.
+releaseBytes :: IsString s => s
+releaseBytes = "Core.Bytes.release"
 
 boolConstructor :: IsString s => Bool -> s
 boolConstructor b = if b then "True" else "False"

@@ -173,12 +173,17 @@ checkForeign :: (IsString s, Ord s, Show s) => Map s Kind -> TypeSig s -> Either
 checkForeign tyKinds (TypeSig n ctx t) = do
     checkTypeKinds tyKinds mempty [iii|the type of foreign function #{renderName n}|] [] t
     case t of
-        TyArr ps e r | null ctx, S.null (effectVars e), all (`elem` [typeBool, typeInt, typeBytes, typeUnit, typeWord]) (r : ps) ->
-            pure (n, Forall [] [] t)
+        TyArr ps e r | null ctx, S.null (effectVars e), all hosted (r : ps) ->
+            pure (n, Forall (S.toList (freeInType t)) [] t)
         _ -> failS [iii|
                  foreign function #{renderName n} must be a function from Bool, Int,
                  Word, Bytes and () to one of them, but has type #{renderQualType ctx t}
              |]
+    where
+    -- Bytes are the same to the host whether they're linear or not.
+    hosted = \case
+        TyKind _ c -> TyCon c == typeBytes
+        t'         -> t' `elem` [typeBool, typeInt, typeBytes, typeUnit, typeWord]
 
 -- | The entry point is the program's exit code, or (), which exits with 0,
 -- or a function of () that returns one of them, which can do IO.

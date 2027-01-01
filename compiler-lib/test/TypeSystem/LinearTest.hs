@@ -687,6 +687,58 @@ tests = testGroup "Linear"
             refused "can't be dropped"
                 "linear data File = File Int\nf : linear (Int, File) -> ()\nf p = drop p\nmain = 0"
 
+        , testCase "forgetting linear Bytes" $
+            refused "isn't used up"
+                "f : Bytes -> Int\nf s =\n    let t = B.toLinear s\n    B.length t\nmain = 0"
+
+        , testCase "looking at linear Bytes once they're dropped" $
+            refused "by then it's been used up"
+                "f : linear Bytes -> Int\nf s =\n    drop s\n    B.length s\nmain = 0"
+
+        , testCase "linear Bytes in an ordinary list" $
+            refused "what it's put in has to be too"
+                "f : linear Bytes -> List (linear Bytes)\nf s = Cons s Nil\nmain = 0"
+
+        , testCase "viewing either kind of a tree, that has itself in a list" $
+            accepted
+                "data Rose a = Rose a (List (Rose a))\ncount : Any a => view Rose a -> Int\ncount t = view t of\n    Rose _ ts -> total (\\c. count c) ts\ntotal : Any a => (view (view a -> Int), view List a) -> Int\ntotal g xs = view xs of\n    Nil -> 1\n    Cons x rest -> g x + total g rest\ntop : view Rose Int -> Int\ntop t = view t of\n    Rose x ts -> x\nf : (view Rose Int, view linear Rose Int) -> Int\nf a b = top a + top b\nmain = 0"
+
+        , testCase "keeping the children of what might be either" $
+            refused "could be ordinary or linear"
+                "data Rose a = Rose a (List (Rose a))\nf : view Rose a -> List (Rose a)\nf t = view t of\n    Rose _ ts -> ts\nmain = 0"
+
+        , testCase "viewing either kind in a method" $
+            accepted
+                "class K a\n    k : (a, view List Int) -> Int\ninstance K Int\n    k x ys = view ys of\n        Nil -> x\n        Cons y _ -> y\nf : view linear List Int -> Int\nf xs = k 1 xs + k 2 (Cons 1 Nil)\nmain = 0"
+
+        , testCase "an instance's method that's only for the ordinary one" $
+            refused "would have to be ordinary"
+                "class K a\n    k : (a, view List Int) -> Int\ninstance K Int\n    k x ys = case ys of\n        Nil -> x\n        Cons y _ -> y\nmain = 0"
+
+        , testCase "viewing either kind of Bytes" $
+            accepted
+                "both : (view Bytes, view Bytes) -> Int\nboth s t = B.length s + B.length t\nf : linear Bytes -> Int\nf s =\n    let n = both s \"a\" + both \"a\" s + both s s + both \"a\" \"b\"\n    drop s\n    n\nmain = 0"
+
+        , testCase "keeping what might be either kind of Bytes" $
+            refused "could be ordinary or linear"
+                "f : view Bytes -> Bytes\nf s = s\nmain = 0"
+
+        , testCase "looking for what might be linear Bytes among ordinary ones" $
+            refused "could be ordinary or linear"
+                "has : Eq a => (view a, view List a) -> Bool\nhas x ys = view ys of\n    Nil -> False\n    Cons y rest -> x == y || has x rest\nf : view Bytes -> Bool\nf s = has s (Cons \"a\" Nil)\nmain = 0"
+
+        , testCase "giving back linear Bytes that are only viewed" $
+            refused "linear"
+                "back : view a -> a\nback x = x\nf : linear Bytes -> Int\nf s =\n    let t = back s\n    drop s\n    B.length t\nmain = 0"
+
+        , testCase "giving linear Bytes to what takes ordinary ones" $
+            refused "Unification fail"
+                "g : Bytes -> Int\ng s = 0\nf : linear Bytes -> Int\nf s = g s\nmain = 0"
+
+        , testCase "using a linear stream twice" $
+            refused "has already been used up"
+                "add : linear Ln.Stream Int {} Int -> Int\nadd s = Ln.fold (\\a b. a + b) 0 s\nf : linear Ln.Stream Int {} Int -> Int\nf s = add s + add s\nmain = 0"
+
         , testCase "copying a function in data" $
             refused "no such instance"
                 "data Rose a = Rose a (List (Rose a))\ndata Wrap f = Wrap (f Int)\ndata Has = Has (Int -> Int)\ndata Held = Held (linear List Int)\ndata Put a = Put (Maybe a)\nlinear data File = File Int\nf : Has -> Has\nf x = copy x\nmain = 0"
@@ -711,7 +763,9 @@ tests = testGroup "Linear"
 
 prelude :: ByteString
 prelude = C8.unlines
-    [ "import Collections.List (List(..))"
+    [ "import Collections.Linear.Stream qualified as Ln"
+    , "import Collections.List (List(..))"
+    , "import Core.Bytes qualified as B"
     , "free : linear List Int -> Bool"
     , "free xs = open xs of"
     , "    Nil -> True"

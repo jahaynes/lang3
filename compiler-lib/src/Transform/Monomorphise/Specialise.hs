@@ -1,7 +1,7 @@
 module Transform.Monomorphise.Specialise ( specialiseFrom ) where
 
 import Core.Expression             (Expr (..), Pattern (..), Term (..), traverseScoped)
-import Core.Module                 (Fun (..), Module (..), dropFunction, unitConstructor)
+import Core.Module                 (Fun (..), Module (..), dropFunction, releaseBytes, unitConstructor)
 import TypeSystem.Class            (TypeOf (..))
 import TypeSystem.Classes          (ClassEnv, resolveMethod)
 import TypeSystem.Common           (Subst (..), exprTypes, mapExprType, matchInstantiation,
@@ -10,7 +10,7 @@ import TypeSystem.ConstraintSolver (freeInType, settleKinds)
 import TypeSystem.Interface        (isGeneric)
 import Transform.Names             (specialisationName)
 import TypeSystem.Types            (DCon (..), DataDefn (..), MType (..), Type (..), eraseEffects, linear, linearName,
-                                    renderName, tyArr, typeInt, typeUnit, withItself)
+                                    renderName, tyArr, typeInt, typeLinearBytes, typeUnit, withItself)
 
 import           Control.Monad.Trans.Class    (lift)
 import           Control.Monad.Trans.RWS.CPS  (RWST, ask, asks, evalRWST, get, put, tell)
@@ -135,6 +135,7 @@ specialise origName qs body concreteTy = do
 -- There's nothing to do for anything else, which only holds what's ordinary.
 dropping :: (IsString s, Ord s, Show s) => Map s (DataDefn s) -> Type s -> Expr (Type s) s -> Expr (Type s) s
 dropping datas t body = case t of
+    TyArr [x] _ _ | x == typeLinearBytes -> Lam t ["x"] (App typeUnit (Term (Var t releaseBytes)) [Term (Var x "x")])
     TyArr [x] _ _ | (TyKind _ c, args) <- spine x, Just (DataDefn _ vs dcs) <- M.lookup c datas ->
         let field = substituteType (Subst (M.fromList (zip vs args))) . withItself linear c . eraseEffects
         in Lam t ["x"] (Case typeUnit (Term (Var x "x")) [ (POpen dc (map PVar names), dropAll (zip names (map field fs)))

@@ -6,7 +6,7 @@ import Show (show)
 vowels : Set Bytes
 vowels = Set.fromList (Cons "a" (Cons "e" (Cons "i" (Cons "o" (Cons "u" Nil)))))
 
-isVowel : view Bytes -> Bool
+isVowel : Bytes -> Bool
 isVowel c = Set.contains c vowels
 
 countDistinct : Ord a => view List a -> Int

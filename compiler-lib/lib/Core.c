@@ -59,6 +59,54 @@ WEAK l3_bytes *l3_host_Core_Bytes_copyRange(const l3_bytes *s, int64_t from, int
     return part;
 }
 
+/* Linear Bytes are in the linear heap, with everything else that's linear. What's too big for
+   its sizes takes a power of two of words, and these are the freed ones of each. */
+enum { LARGE_SIZES = 48 };
+
+static char *l3_large[LARGE_SIZES];
+
+/* Where the freed ones that would do for this length are, and how many bytes each takes. */
+static char **linear_cell(int64_t length, int64_t *size)
+{
+    int64_t words = (length + 15) / 8;
+    if (words < 2)
+        words = 2;
+    if (words < L3_LINEAR_SIZES) {
+        *size = 8 * words;
+        return &l3_linear[words];
+    }
+    int k = 64 - __builtin_clzll((unsigned long long)(words - 1));
+    *size = (int64_t)8 << k;
+    return &l3_large[k];
+}
+
+WEAK l3_bytes *l3_host_Core_Bytes_toLinear(const l3_bytes *s)
+{
+    int64_t size;
+    char  **freed = linear_cell(s->length, &size), *p = *freed;
+    if (p)
+        *freed = *(char **)p;
+    else {
+        p = l3_linear[0];
+        if (size > l3_linear[1] - p)
+            l3_out_of_memory();
+        l3_linear[0] = p + size;
+    }
+    memcpy(p, s, (size_t)(s->length + 8));
+    return (l3_bytes *)p;
+}
+
+WEAK void l3_host_Core_Bytes_release(l3_bytes *s)
+{
+    int64_t size;
+    char  **freed = linear_cell(s->length, &size);
+#if defined(L3_POISON) || defined(L3_DEBUG)
+    memset(s, 0xA5, (size_t)size);
+#endif
+    *(char **)s = *freed;
+    *freed      = (char *)s;
+}
+
 /* Everything is allocated between l3_hp and l3_heap_end, so using an
    arena is having those be its own. */
 
@@ -125,6 +173,9 @@ WEAK int64_t l3_host_Core_Allocator_linearHeld(int64_t unit)
     for (int n = 2; n < L3_LINEAR_SIZES; n++)
         for (char *p = l3_linear[n]; p; p = *(char **)p)
             held -= 8 * n;
+    for (int k = 0; k < LARGE_SIZES; k++)
+        for (char *p = l3_large[k]; p; p = *(char **)p)
+            held -= (int64_t)8 << k;
     return held;
 }
 

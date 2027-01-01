@@ -34,6 +34,7 @@ def Buf : Ty := .con 4
 def LList (t : Ty) : Ty := LListC # t
 def Gen (ε : Eff) (t : Ty) : Ty := .eapp (.con 6) ε # t
 def Cell : Ty := .con 7
+def Bytes : Ty := .con 9
 
 def datas : List SData := [
   { effs := [false], c := "Nil", t := .nil, c' := "Cons", f := o a (o (List' a)) },
@@ -50,7 +51,9 @@ def datas : List SData := [
   -- linear, with nothing ordinary in it
   { lin := true, c := "Cell", t := o .int, c' := "NoCell", f := .nil },
   -- a tree, that has itself inside a list
-  { effs := [false], c := "Node", t := o a (o (List' (.con 8 # a))), c' := "Leaf", f := .nil }]
+  { effs := [false], c := "Node", t := o a (o (List' (.con 8 # a))), c' := "Leaf", f := .nil },
+  -- `Bytes`, as far as memory goes: one object, with nothing in it that's anywhere else
+  { c := "Bytes", t := o .int, c' := "NoBytes", f := .nil }]
 
 /-- `linear T`. Of `linear List Int`, it's the list that's linear, and not what it's of. -/
 def lin : Ty → Ty
@@ -914,6 +917,8 @@ def eqTwo : SFun := main (.lett "xs" (list [1, 2]) (.lett "ys" (list [1, 2]) (.l
 
 /-! ## `view List a`: an ordinary list, or a linear one -/
 
+def caseList (s n : Src) (x xt : String) (t : Src) : Src := .case .case s "Nil" [] n "Cons" [x, xt] t
+
 /-- length : Any a => view List a -> Int -/
 def len : SFun := {
   name := "len", any := [0], ps := w (List' a), r := .int, args := ["xs"],
@@ -967,14 +972,117 @@ def bad (body : Src) (r : Ty := .int) (caps : List (Nat × Cap) := []) : SFun :=
 -- An element that was in an arena is still in it, whichever list it was in.
 #guard refused "main" [{ bad (viewList "xs" (.con "Nothing" []) "x" "_xt" (.con "Just" ["x"])) (Maybe a) with name := "hd" },
   main (.case .view (.arena "tmp" (call "hd" [cons (callAt "tmp" "reverse" [list [1, 2]]) nil])) "Nothing" [] 0 "Just" ["l"] (call "length" ["l"]))]
--- It's not for a tree, that has itself in a list: a view of one is still of the ordinary one.
-def treeTop (r : Ty) : SFun := { name := "top", ps := w r, r := .int, args := ["t"], body := .case .view "t" "Node" ["n", "_ts"] "n" "Leaf" [] 0 }
-#guard ok [treeTop (.con 8 # .int), main (call "top" [.con "Node" [4, nil]])]
-#guard untyped [one, treeOut none, treeTop (.con 8 # .int), main (.lett "t" (call "treeOut" [1]) (.lett "n" (call "top" ["t"]) (seq [.drop "t"] "n")))]
+/-! A tree has itself in a list, which is linear if the tree is. So a body is checked for each of the two. -/
+
+def TreeOf (t : Ty) : Ty := .con 8 # t
+def viewTree (t : Src) (x ts : String) (b : Src) (leaf : Src := 0) : Src := .case .view t "Node" [x, ts] b "Leaf" [] leaf
+def treeTop : SFun := { name := "top", ps := w (TreeOf .int), r := .int, args := ["t"], body := viewTree "t" "n" "_ts" "n" }
+def inTree (e : Src) : SFun := main (.lett "t" (call "treeOut" [1]) (.lett "n" e (seq [.drop "t"] "n")))
+def leafOf (n : Src) : Src := .con "Node" [n, nil]
+def bigTree : Src := .con "Node" [1, cons (.con "Node" [2, cons (leafOf 3) nil]) (cons (leafOf 4) nil)]
+#guard ok [treeTop, main (call "top" [.con "Node" [4, nil]])]
+#guard ok [one, treeOut none, treeTop, inTree (call "top" ["t"])]
+#guard runs [one, treeOut none, treeTop, inTree (call "top" ["t"])] == "1, said [], holds 0"
+/-- treeSize : Any a => view Tree a -> Int. It goes down through a fold of the children, which is for either kind of list. -/
+def treeSize : SFun := {
+  name := "treeSize", any := [0], ps := w (TreeOf a), r := .int, args := ["t"],
+  body := viewTree "t" "_x" "ts" (.arith false 1 (call "foldV" [lam ["n", "c"] (.arith false "n" (call "treeSize" ["c"])), 0, "ts"])) }
+#guard ok [foldV, treeSize, main (call "treeSize" [bigTree])]
+#guard runs [foldV, treeSize, main (call "treeSize" [bigTree])] == "4, said [], holds 0"
+#guard ok [one, treeOut none, foldV, treeSize, inTree (call "treeSize" ["t"])]
+#guard runs [one, treeOut none, foldV, treeSize, inTree (call "treeSize" ["t"])] == "2, said [], holds 0"
+/-- With a function of its own for the children, whose type can't say that the list is of the same kind as the trees in it. -/
+def sumTree : SFun := {
+  name := "sumTree", ps := w (TreeOf .int), r := .int, args := ["t"],
+  body := viewTree "t" "x" "ts" (viewList "ts" "x" "c" "_cs" (.arith false "x" (call "sumTree" ["c"]))) }
+#guard ok [one, treeOut none, sumTree, inTree (call "sumTree" ["t"]), { sumTree with name := "sum2" }]
+#guard runs [one, treeOut none, sumTree, inTree (call "sumTree" ["t"])] == "2, said [], holds 0"
+-- The children can't be kept, as they might be linear, nor taken for one kind of list.
+def badTree (b : Src) (r : Ty) : SFun := { name := "bad", ps := w (TreeOf a), r, args := ["t"], body := viewTree "t" "_x" "ts" b nil }
+#guard !ok [badTree "ts" (List' (TreeOf a))]
+#guard !ok [badTree "ts" (lin (List' (lin (TreeOf a))))]
+#guard !ok [{ badTree (call "ordLen" ["ts"]) .int with body := viewTree "t" "_x" "ts" (call "ordLen" ["ts"]) }, { name := "ordLen", ps := o (List' a), r := .int, args := ["xs"], body := 0 }]
+#guard !ok [{ badTree 0 .int with body := .case .open "t" "Node" ["_x", "_ts"] 0 "Leaf" [] 0 }]
+-- A plain element can be.
+#guard ok [{ badTree 0 (Maybe a) with body := viewTree "t" "x" "_ts" (.con "Just" ["x"]) (.con "Nothing" []) }]
+
+/-! In a class's method too. An instance has to be right for either, and a caller can give it either. -/
+
+def among : SClass := { name := "Among", any := true, methods := [{ name := "among", any := [1], ps := w a (w (List' b)), r := .int }] }
+def amongInt (body : Src) : SInst := { cls := 8, «for» := "Int", head := .int, methods := [(["x", "ys"], body)] }
+def withAmong (body : Src) (fs : List SFun) : Source := { datas, classes := classes ++ [among], insts := insts ++ [amongInt body], funs := lib ++ fs }
+def amongLen : Src := .arith false "x" (call "len" ["ys"])
+def callAmong (l : Src) : Src := call "among" [10, l]
+#guard verdict (withAmong amongLen [len]) == .accepted
+#guard runMain (withAmong amongLen [len, main (callAmong (list [1, 2]))]) "main" == "12, said [], holds 0"
+#guard verdict (withAmong amongLen (convert ++ [len, onLin callAmong])) == .accepted
+#guard runMain (withAmong amongLen (convert ++ [len, onLin callAmong])) "main" == "13, said [], holds 0"
+#guard verdict (withAmong (caseList "ys" 0 "_y" "_yt" 1) []) != .accepted
+#guard verdict (withAmong (openList "ys" 0 "_y" "_yt" 1) []) != .accepted
+
+/-! ## `view Bytes`: the same, with no arguments
+
+The host's functions are written out here. They only look at what they view. -/
+
+def mkBytes (n : Src) : Src := .con "Bytes" [n]
+def viewBytes (s : Src) (n : String) (t : Src) : Src := .case .view s "Bytes" [n] t "NoBytes" [] 0
+/-- byteLen : view Bytes -> Int -/
+def byteLen : SFun := { name := "byteLen", ps := w Bytes, r := .int, args := ["s"], body := viewBytes "s" "n" "n" }
+/-- A copy of either, that's linear, or ordinary. -/
+def linBytes : SFun := { name := "linBytes", ps := w Bytes, r := lin Bytes, args := ["s"], body := .case .view "s" "Bytes" ["n"] (mkBytes "n") "NoBytes" [] (.con "NoBytes" []) }
+def ordBytes : SFun := { linBytes with name := "ordBytes", r := Bytes }
+/-- sameBytes : (view Bytes, view Bytes) -> Int, which is 0 if they are. They can be one of each. -/
+def sameBytes : SFun := { name := "sameBytes", ps := w Bytes (w Bytes), r := .int, args := ["s", "t"], body := viewBytes "s" "n" (viewBytes "t" "m" (.arith true "n" "m")) }
+def eqBytes (t : Ty) : SInst := { cls := 0, «for» := "Bytes", head := t, methods := [(["x", "y"], viewBytes "x" "n" (viewBytes "y" "m" (.arith true "n" "m")))] }
+def bytesFuns : List SFun := [byteLen, linBytes, ordBytes, sameBytes]
+def withBytes (e : Src) : SFun := main (.lett "l" (call "linBytes" [mkBytes 5]) (.lett "n" e (seq [.drop "l"] "n")))
+-- Each of the two is of the kind, so `view_either` is for both.
+#guard (dataOf (declare (twins datas))).can 9 (.kind 9) && (dataOf (declare (twins datas))).can (9 + datas.length) (.kind 9)
+#guard (dataOf (declare (twins datas))).lin 9 == false && (dataOf (declare (twins datas))).lin (9 + datas.length)
+#guard ok bytesFuns [eqBytes Bytes, eqBytes (lin Bytes)]
+#guard ok (bytesFuns ++ [main (call "byteLen" [mkBytes 5])])
+#guard runs (bytesFuns ++ [main (call "byteLen" [mkBytes 5])]) == "5, said [], holds 0"
+#guard ok (bytesFuns ++ [withBytes (call "byteLen" ["l"])])
+#guard runs (bytesFuns ++ [withBytes (call "byteLen" ["l"])]) == "5, said [], holds 0"
+#guard ok (bytesFuns ++ [withBytes (call "sameBytes" ["l", mkBytes 5])])
+#guard runs (bytesFuns ++ [withBytes (call "sameBytes" ["l", mkBytes 5])]) == "0, said [], holds 0"
+-- What's made of a linear one can be ordinary, and a linear one leaves an arena.
+#guard ok (bytesFuns ++ [withBytes (.lett "o" (call "ordBytes" ["l"]) (.arith false (call "byteLen" ["o"]) (call "byteLen" ["o"])))])
+#guard ok (bytesFuns ++ [main (.lett "l" (.arena "tmp" (call "linBytes" [callAt "tmp" "ordBytes" [mkBytes 5]])) (.lett "n" (call "byteLen" ["l"]) (seq [.drop "l"] "n")))])
+#guard refused "main" (bytesFuns ++ [main (.lett "l" (.arena "tmp" (callAt "tmp" "ordBytes" [mkBytes 5])) (call "byteLen" ["l"]))])
+#guard refused "main" (bytesFuns ++ [main (.lett "l" (call "linBytes" [mkBytes 5]) (call "byteLen" ["l"]))])
+#guard refused "main" (bytesFuns ++ [main (.lett "l" (call "linBytes" [mkBytes 5]) (seq [.drop "l"] (call "byteLen" ["l"])))])
+/-- As for a list, it can't be kept, used up, dropped or copied, as either. -/
+def badBytes (body : Src) (r : Ty := .int) : SFun := { name := "bad", ps := w Bytes, r, args := ["s"], body }
+#guard !ok [badBytes "s" Bytes]
+#guard !ok [badBytes "s" (lin Bytes)]
+#guard !ok [badBytes (.copy "s") Bytes]
+#guard !ok [badBytes (.copy "s") (lin Bytes)]
+#guard !ok [badBytes (.drop "s")]
+#guard !ok [badBytes (.case .open "s" "Bytes" ["n"] "n" "NoBytes" [] 0)]
+#guard !ok [badBytes (.case .case "s" "Bytes" ["n"] "n" "NoBytes" [] 0)]
+/-- Looking for something in a list of Bytes takes a `view a`, for the list's own a. So it has to be ordinary Bytes, and the
+    signature should say so. They can be shared, so it needn't say view. -/
+def vowels : Src := cons (mkBytes 1) (cons (mkBytes 5) nil)
+def isVowel (p : Ty) (body : Src := call "elem" ["c", vowels]) : SFun := { name := "isVowel", ps := p, r := .int, args := ["c"], body }
+#guard untyped [elem, isVowel (w Bytes)] [eqBytes Bytes]
+#guard ok [elem, isVowel (o Bytes), main (.lett "c" (mkBytes 5) (.arith false (call "isVowel" ["c"]) (call "isVowel" ["c"])))] [eqBytes Bytes]
+-- Or it can compare them itself, and take either.
+def hasBytes : SFun := {
+  name := "hasBytes", ps := w Bytes (w (List' Bytes)), r := .int, args := ["c", "xs"],
+  body := viewList "xs" 0 "x" "xt" (.ifz (call "sameBytes" ["c", "x"]) 1 (call "hasBytes" ["c", "xt"])) }
+def anyVowel : List SFun := bytesFuns ++ [hasBytes, isVowel (w Bytes) (call "hasBytes" ["c", vowels])]
+#guard ok (anyVowel ++ [withBytes (.arith false (call "isVowel" ["l"]) (call "isVowel" [mkBytes 1]))])
+#guard runs (anyVowel ++ [withBytes (.arith false (call "isVowel" ["l"]) (call "isVowel" [mkBytes 1]))]) == "2, said [], holds 0"
+-- The first can't be let do so for linear ones: with a plain `a`, a `view a` can be given back, and then what was viewed is freed.
+def giveBack : SFun := { name := "giveBack", ps := w a, r := a, args := ["x"], body := "x" }
+def heldOn (e : Src) : SFun := main (.lett "l" e (.lett "k" (call "giveBack" ["l"]) (seq [.drop "l"] (call "byteLen" ["k"]))))
+#guard ok (bytesFuns ++ [giveBack, main (call "byteLen" [call "giveBack" [mkBytes 5]])])
+#guard refused "main" (bytesFuns ++ [giveBack, heldOn (call "linBytes" [mkBytes 5])])
+#guard runs (bytesFuns ++ [giveBack, heldOn (call "linBytes" [mkBytes 5])]) == "fault"
 
 /-! ## `case`: only for what's ordinary -/
 
-def caseList (s n : Src) (x xt : String) (t : Src) : Src := .case .case s "Nil" [] n "Cons" [x, xt] t
 def tl (how : How) (p r : Ty) : SFun := { name := "tl", ps := p, r, args := ["xs"], body := .case how "xs" "Nil" [] nil "Cons" ["_x", "xt"] "xt" }
 #guard ok [tl .case (o (List' a)) (List' a)]
 #guard ok [len, tl .case (o (List' a)) (List' a), main (.lett "xs" (list [1, 2, 3]) (.arith false (call "len" [call "tl" ["xs"]]) (call "len" ["xs"])))]
@@ -1265,3 +1373,5 @@ end Core.Examples
 #print axioms Core.twins_same
 #print axioms Core.either_nothing
 #print axioms Core.fields_kind
+#print axioms Core.view_either
+#print axioms Core.twins_kind

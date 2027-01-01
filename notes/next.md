@@ -1,6 +1,6 @@
 # Next
 
-As of 2026-12-31, on `any-linear`. What's wrong is in `memory-problems.md`.
+As of 2027-01-01, on `any-linear`. What's wrong is in `memory-problems.md`.
 
 ## 0. Start here
 
@@ -14,7 +14,7 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 946 in compiler-lib, 158 in interpreters, 194 in codegen
+    stack test                          # 959 in compiler-lib, 158 in interpreters, 202 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
@@ -24,7 +24,47 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 Linear's seeds up to about 30,000 have been used in places, so start higher to find something new. To make a program
 with a fault smaller, build `Shrink.hs` as `run.sh` builds the others, and give it the file.
 
-**To do:** what's below: section 1 for the proofs, and 2 and 3 for the compiler and the stdlib.
+**To do:** "Left to do" comes first. Then section 1 for the proofs, and 2 and 3 for the compiler and the stdlib.
+
+### Done on 2027-01-01
+
+None of it was committed when this was written, in lang3 or lang3-stdlib. They need each other, so commit them together.
+
+- **`linear Bytes`.** `B.toLinear` makes them, and `drop` frees them, by `Core.Bytes.release`, which `Specialise.hs` puts in.
+  They have `Copy`, `Eq` and `Ord`. They're in the linear heap: see `linear_cell` in `Core.c` and
+  `Core.linux-x86_64.s`.
+- **`Collections.Linear.Stream`**, whose lines are linear Bytes. A stream is a state and a step from it, so its type doesn't
+  have the result's, and elements, state and result can all be linear. The state is in the type, and each `take`, `append`
+  and `flatMap` adds to it. Counting 100,000 lines of 100 different words holds 5,600 bytes, and 35MB with
+  `Collections.Stream` and a `Map`. It's about as fast.
+- **`view T` is of either kind, for any data type T, and Bytes**: in any function's signature, a method's and a foreign
+  function's. A tree's children are then of the tree's kind. It's rules 12 and 17 in `proofs/core/README.md`, and proved:
+  `view_either`, and `lookAny`, which had to be made more general. In the compiler it's `eitherKind` in `Core/Module.hs`.
+- In lang3-stdlib: `Collections/Linear/Stream.l3` is new, and `Core/Bytes.l3`, `Copy.l3`, `Eq.l3`, `Ord.l3` and `IO.l3` changed.
+
+What `view T` being of either kind refuses, that it didn't before:
+
+- Giving it to what looks for an ordinary one, as `isVowel` does in a `Set Bytes`. Its parameter has to be `Bytes`, and not a view.
+- Giving a tree's children to a function of a `view List (Rose Int)`, which is of ordinary trees. Take a `Rose Int`, and not a view.
+- `fold`, of Foldable, on what might be either, as each kind of list has its own instance. `List.foldl` is for both.
+
+### Left to do
+
+1. **Put this in the online docs.** The feature matrix doesn't have `linear Bytes`, or the more general `view T`. If the by-example
+   doc still says `isVowel : view Bytes -> Bool`, it should be `Bytes -> Bool`.
+2. **Run the tests on a Mac.** That uses `Core.c` for `linear Bytes`, which has only been run on Linux.
+3. **The comment in `examples/number-lines.l3` is wrong.** It says each line is freed before the next is read, and `S.fold` keeps
+   them all. Use `Collections.Linear.Stream`, or change the comment.
+4. **A `linear Map`**, which would free each node as it's replaced: see `memory-problems.md`. With `linear Bytes` for its keys, it
+   could count words without leaving anything behind.
+5. **`view T` inside a function's type**, as in `(view List a -> Int) -> Int`, is only of the ordinary one. For either, what it's
+   given would have to be polymorphic, and only top levels are. It goes with section 1.
+6. **On hold, by John:** `foldCopy` for `Collections.Stream`, which would run each step in an arena and copy out the result. The
+   linear stream has one.
+7. **A poor error**, when an instance's method takes only the ordinary kind: it says "type variable a0 would have to be
+   ordinary", and doesn't mention `view`.
+
+Not proved: that the host's functions only look at the Bytes that they view, and that the compiler does as the design says.
 
 **Decided on 2026-12-31:** the collection classes, in https://claude.ai/artifact/VBVFFdWwydFnLUE5EHYzNF, which the
 compiler, the stdlib and `proofs/core/Infer.lean` now follow. `map` is pure, `traverse` is for functions with effects, and
@@ -87,8 +127,8 @@ The checker, the language and the standard library, in this order. Breaking chan
   It needs syntax, and `parseBinding` in `Parse/Expression.hs` to make a `Let` of several. Inference, `Reach.hs` and
   the code generator take several already, though no program has tested that, and `HasTy.group` in the proof has the rule.
   Top-level functions can already call each other, without using up the stack.
-- **`S.fold` keeps every element that it's given**, and `S.iterate`'s stages have no arena. `S.lines` and `S.generate` keep
-  only what comes out of the last stage. See `memory-problems.md`.
+- **`S.fold` keeps every element that it's given**: `Collections.Linear.Stream` is for when that matters. And `S.iterate`'s
+  stages have no arena. `S.lines` and `S.generate` keep only what comes out of the last stage. See `memory-problems.md`.
 - **To decide: should declaring a type `linear` always rule out `Drop`?** It does now. That's right for a `File`, but a type
   that only holds memory, like an array, then needs a function of its own to free it: see `free` in the
   library's `Collections/Array.l3`.

@@ -62,7 +62,9 @@ instance Monoid Signatures where
 signaturesOf :: Signatures -> Module a Name -> Module (Expr Ty Name) Name -> Signatures
 signaturesOf imported written typed =
     Signatures { sgFunctions = functions
-               , sgTypes     = M.fromList [ (t, (vs, map snd dcs)) | (t, vs, dcs) <- datas ]
+               , sgTypes     = M.fromList ([ (t, (vs, map snd dcs)) | (t, vs, dcs) <- datas ]
+                                            -- As far as memory goes, they're a data type with an Int in it.
+                                            <> [ ("Bytes", ([], [[typeInt]])) ])
                , sgClasses   = M.fromList [ (c, ([ s | Pred s _ <- ctx ], v, [ t | TypeSig _ _ t <- ms ])) | ClassDefn ctx c v ms <- getClasses typed ]
                , sgMethods   = own
                , sgInstances = M.fromList [ ((c, k), (headVars args, ctx)) | InstanceDefn ctx c t _ <- getInstances typed, Just (k, args) <- [splitTyCon t] ]

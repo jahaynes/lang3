@@ -1,7 +1,7 @@
 # Memory problems
 
 What's wrong or missing in arenas, most important first. All of it is about today's compiler, and not the
-design in `proofs/core/`, except where that's named. As of 2026-12-30, on Linux x86-64 unless it says. Examples
+design in `proofs/core/`, except where that's named. As of 2027-01-01, on Linux x86-64 unless it says. Examples
 of the rules are in `RulesTest`.
 
 ## 1. Only an arena frees anything
@@ -27,7 +27,14 @@ gives leaves it. So these need no more memory for a long input than for a short 
     S.lines |> map B.length |> S.fold (\n k. n + k) 0
 
 But `S.lines |> S.fold f x` keeps a copy of every line, as f is taken to keep all that it's given. `map` each to what's wanted
-of it first. Where that can't be done, write the loop, with an arena for each line:
+of it first. Where that can't be done, use `Collections.Linear.Stream`, whose lines are linear. So is the result, if it's to
+be: counting 100,000 lines of 100 different words into a linear tree holds 5,600 bytes, and into a `Map` with `S.fold`, 35MB.
+
+    L.lines () |> L.foldView (\n s. n + B.length s) 0
+    L.fold count Leaf (L.lines ())
+
+What's ordinary still stays there too, if a stage makes it: `L.traverseCopy` and `L.foldCopy` run their function in an
+arena. Or write the loop, with an arena for each line:
 
     count n =
         @line
@@ -57,7 +64,8 @@ on the branch `pause-linearity`. `proofs/core/` proves a new design for them. Mo
 `next.md`), but there's no linear `Map` yet:
 
 - A `linear Map` would free each node as it's replaced. An ordinary one would still leave them.
-- The spare copies would still stay if the keys are ordinary, and still without a warning.
+- The spare copies would still stay if the keys are ordinary, and still without a warning. With `linear Bytes` as the keys, the
+  spare one has to be dropped, so there are none.
 
 ## 2. Wasm never frees anything
 
