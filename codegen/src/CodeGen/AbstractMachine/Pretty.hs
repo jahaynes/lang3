@@ -3,7 +3,7 @@ module CodeGen.AbstractMachine.Pretty ( renderLabel
                                       , renderProgramWhere
                                       ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..), Width (..))
 import CodeGen.PortableHostInterface          (HostFunction (..))
 
 import qualified Data.ByteString.Char8 as C8
@@ -66,6 +66,8 @@ instr = \case
     AllocLinear d n  -> [i|alloc linear #{reg d} #{n}|]
     Free s n         -> [i|free #{reg s} #{n}|]
     WriteHeap d o s  -> [i|write #{reg d}[#{o}] #{reg s}|]
+    ReadElement d w s k  -> [i|read #{width w} #{reg d} #{reg s}[#{reg k}]|]
+    WriteElement w d k s -> [i|write #{width w} #{reg d}[#{reg k}] #{reg s}|]
     ReadHeap d s o   -> [i|read #{reg d} #{reg s}[#{o}]|]
     Host d f xs      -> [i|host #{foldMap ((<> " ") . reg) d}#{hostName f}(#{intercalate ", " (map reg xs)})|]
 
@@ -87,3 +89,8 @@ callee f xs = [i|#{target}(#{intercalate ", " (map reg xs)})|]
 
 reg :: R -> String
 reg (R n) = 'r' : show n
+
+width :: Width -> String
+width = \case
+    W8  -> "byte"
+    W64 -> "word"

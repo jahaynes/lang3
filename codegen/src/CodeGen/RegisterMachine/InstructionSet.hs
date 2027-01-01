@@ -18,7 +18,7 @@ module CodeGen.RegisterMachine.InstructionSet ( Block (..)
                                               , terminatorUses
                                               ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label, Signedness, Static)
+import CodeGen.AbstractMachine.InstructionSet (Label, Signedness, Static, Width)
 import CodeGen.PortableHostInterface          (HostFunction)
 import Core.Expression                        (Op)
 
@@ -48,6 +48,8 @@ data Instr r l
     | Free !r !Int
     | WriteHeap !r !Int !r
     | ReadHeap !r !r !Int
+    | ReadElement !r !Width !r !r
+    | WriteElement !Width !r !r !r
     | HostArg !Int !r
     | Host !HostFunction ![r] ![r]
     | ArgOut !Int !r
@@ -107,6 +109,8 @@ instrDefs = \case
     Free{}           -> []
     WriteHeap{}      -> []
     ReadHeap d _ _   -> [d]
+    ReadElement d _ _ _ -> [d]
+    WriteElement{}   -> []
     HostArg{}        -> []
     Host _ _ cs      -> cs
     ArgOut{}         -> []
@@ -129,6 +133,8 @@ instrUses = \case
     Free s _         -> [s]
     WriteHeap d _ s  -> [d, s]
     ReadHeap _ s _   -> [s]
+    ReadElement _ _ s k -> [s, k]
+    WriteElement _ d k s -> [d, k, s]
     HostArg _ s      -> [s]
     Host _ us _      -> us
     ArgOut _ s       -> [s]
@@ -177,6 +183,8 @@ mapInstr f = \case
     Free s n           -> Free (f s) n
     WriteHeap d o s    -> WriteHeap (f d) o (f s)
     ReadHeap d s o     -> ReadHeap (f d) (f s) o
+    ReadElement d w s k  -> ReadElement (f d) w (f s) (f k)
+    WriteElement w d k s -> WriteElement w (f d) (f k) (f s)
     HostArg k s        -> HostArg k (f s)
     Host h us cs       -> Host h (map f us) (map f cs)
     ArgOut k s         -> ArgOut k (f s)

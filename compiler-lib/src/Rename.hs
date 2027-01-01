@@ -11,7 +11,7 @@ import Core.Module      (ClassDefn (..), Export (..), Fun (..), Import (..), Ins
                          ModuleName (..), TypeSig (..), arenaAt, arenaNew, builtin, declaredInstance, dropFunction, inPrelude, instanceFunName, instanceHead, preludeName,
                          qualify, qualifyFunction, renderModuleName, unitConstructor)
 import Core.Position    (Declared (..), Located (..), Pos (..), locate, locateDeclared, unlocated)
-import Core.Primitive   (primitives)
+import Core.Primitive   (arrayPrimitives, primitives)
 import Transform.Names  (isSymbolic)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), isMemoryClass, renderType, tyArr, typeUnit, withoutMarks)
 
@@ -161,10 +161,10 @@ renameModule self imports exportList md = do
             d             -> M.findWithDefault d d instances
     funs    <- traverse (fun env instanceFuns) (getFunDefns md)
     pure (visible, md { getDataDefns = dds
-                      , getForeigns  = fos
-                      , getTypeSigs  = map fst prims <> sigs
-                      , getFunDefns  = map snd prims <> funs
-                      , getPrimitives = []
+                      , getForeigns  = fos <> [ sig | (sig, Nothing) <- prims ]
+                      , getTypeSigs  = [ sig | (sig, Just _) <- prims ] <> sigs
+                      , getFunDefns  = [ f | (_, Just f) <- prims ] <> funs
+                      , getPrimitives = [ sig | (sig, Nothing) <- prims ]
                       , getLinears   = S.map q (getLinears md)
                       , getNewtypes  = S.map q (getNewtypes md)
                       , getClasses   = classes
@@ -189,18 +189,24 @@ renameModule self imports exportList md = do
         | isSymbolic f = failed [i|foreign function #{f} can't be named by a symbol, as its host couldn't define it|]
         | otherwise    = typeSig env ts
 
+    -- With what it's defined as, unless only code generation knows.
     primitive env ts@(TypeSig f _ _) = do
         sig@(TypeSig f' ctx t) <- typeSig env ts
         let pos = M.findWithDefault (Pos 1 1) (Function f) (getPositions md)
         case lookup f primitives of
             Nothing
                 | f' == dropFunction, ctx == [Pred "Any" a, Pred "Drop" a], t == tyArr [a] typeUnit ->
-                    pure (sig, Fun f' (Lam pos ["x"] (DataCon pos unitConstructor [])))
+                    pure (sig, Just (Fun f' (Lam pos ["x"] (DataCon pos unitConstructor []))))
                 where a = TyVar "a"
-            Nothing -> failed [i|There is no primitive #{f}|]
-            Just (op, expected)
-                | null ctx, withoutMarks t == expected -> pure (sig, Fun f' (Lam pos ["x", "y"] (BinOp pos op (Term (Var pos "x")) (Term (Var pos "y")))))
-                | otherwise               -> failed [i|primitive #{f} must have type #{renderType expected}|]
+            Nothing -> case lookup f arrayPrimitives of
+                Nothing       -> failed [i|There is no primitive #{f}|]
+                Just expected -> (sig, Nothing) <$ hasType expected ctx t
+            Just (op, expected) ->
+                (sig, Just (Fun f' (Lam pos ["x", "y"] (BinOp pos op (Term (Var pos "x")) (Term (Var pos "y")))))) <$ hasType expected ctx t
+        where
+        hasType expected ctx t
+            | null ctx, withoutMarks t == expected = pure ()
+            | otherwise                            = failed [i|primitive #{f} must have type #{renderType expected}|]
 
     classDefn env (ClassDefn ctx c v ms) =
         ClassDefn <$> traverse (renamePred env) ctx

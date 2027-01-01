@@ -114,7 +114,7 @@ recursiveValue xs = do
     checked <- either (assertFailure . C8.unpack) pure (loaded >>= checkProgram)
     ms <- either (assertFailure . C8.unpack) pure (compileModules mempty checked)
     pure (() <$ compileUnits (concatMap (getDataDefns . cmTyped) checked)
-                    [ (m, [], map define fs) | (m, NModule fs) <- ms, m == mainModuleName ])
+                    [ (m, [], [], map define fs) | (m, NModule fs) <- ms, m == mainModuleName ])
     where
     define f@(NFun n t fvs ps _)
         | n == entryPoint = NFun n t fvs ps (NLetRec [(list, "xs", xs)] (AExpr (ATerm (LitInt 0))))

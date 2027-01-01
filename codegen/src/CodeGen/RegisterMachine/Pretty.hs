@@ -1,7 +1,7 @@
 module CodeGen.RegisterMachine.Pretty ( renderProgram
                                       ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label, Signedness (..))
+import CodeGen.AbstractMachine.InstructionSet (Label, Signedness (..), Width (..))
 import CodeGen.AbstractMachine.Pretty         (renderLabel)
 import CodeGen.PortableHostInterface          (HostFunction (..))
 import CodeGen.RegisterMachine.InstructionSet
@@ -34,6 +34,8 @@ instr reg = \case
     AllocLinear d n    -> [i|alloc linear #{reg d} #{n}|]
     Free s n           -> [i|free #{reg s} #{n}|]
     WriteHeap d o s    -> [i|write #{reg d}[#{o}] #{reg s}|]
+    ReadElement d w s k  -> [i|read #{width w} #{reg d} #{reg s}[#{reg k}]|]
+    WriteElement w d k s -> [i|write #{width w} #{reg d}[#{reg k}] #{reg s}|]
     ReadHeap d s o     -> [i|read #{reg d} #{reg s}[#{o}]|]
     HostArg k s        -> [i|hostarg #{k} #{reg s}|]
     Host f us cs       -> [i|host #{hostName f} #{regs reg us}#{clobbers reg cs}|]
@@ -63,3 +65,8 @@ clobbers :: (r -> String) -> [r] -> String
 clobbers reg = \case
     [] -> ""
     cs -> [i| clobbers #{regs reg cs}|]
+
+width :: Width -> String
+width = \case
+    W8  -> "byte"
+    W64 -> "word"

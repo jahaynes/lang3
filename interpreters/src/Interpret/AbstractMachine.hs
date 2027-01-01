@@ -1,7 +1,7 @@
 module Interpret.AbstractMachine ( runAbstractMachine
                                  ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Instr (..), R (..), Static (..), Terminator (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Instr (..), R (..), Static (..), Terminator (..), Width (..))
 import CodeGen.AbstractMachine.Link           (LinkedProgram (..))
 import CodeGen.PortableHostInterface          (HostFunction (..))
 import Interpret.Arithmetic                   (binOp, strOp)
@@ -109,6 +109,15 @@ runAbstractMachine maxCalls prog = enter start (entryAddr prog)
             if IM.member addr (heap m)
                 then pure m { heap = IM.insert addr v (heap m) }
                 else failWith [i|write to unallocated address #{addr}|]
+        ReadElement d _ s k  -> do
+            at <- element m s k
+            maybe (failWith [i|read from unallocated address #{at}|]) (pure . set m d) (IM.lookup at (heap m))
+        WriteElement w d k s -> do
+            at <- element m d k
+            v  <- reg m s
+            if IM.member at (heap m)
+                then pure m { heap = IM.insert at (stored w v) (heap m) }
+                else failWith [i|write to unallocated address #{at}|]
         ReadHeap d s o   -> do
             addr <- (+ o) <$> reg m s
             case IM.lookup addr (heap m) of
@@ -132,6 +141,23 @@ runAbstractMachine maxCalls prog = enter start (entryAddr prog)
             Just ps
                 | length vs < length ps -> failWith [i|call to #{addr} with #{length vs} arguments, expected #{length ps}|]
                 | otherwise -> pure (addr, IM.fromList (zip [ r | R r <- ps ] vs))
+
+-- | Each element has an address of its own here, whatever it takes.
+element :: Machine -> R -> R -> Run Int
+element m s k = do
+    p  <- reg m s
+    ix <- reg m k
+    case IM.lookup p (heap m) of
+        Nothing -> failWith [i|array at unallocated address #{p}|]
+        Just n
+            | ix < 0 || ix >= n -> Failed "index out of range"
+            | otherwise         -> pure (p + 1 + ix)
+
+-- | What's written of this.
+stored :: Width -> Int -> Int
+stored = \case
+    W8  -> (`mod` 256)
+    W64 -> id
 
 alloc :: Machine -> Int -> (Machine, Int)
 alloc m n =

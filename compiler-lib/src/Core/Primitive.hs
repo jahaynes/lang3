@@ -1,10 +1,11 @@
-module Core.Primitive ( inlinePrimitives
+module Core.Primitive ( arrayPrimitives
+                      , inlinePrimitives
                       , primitives
                       ) where
 
 import Core.Expression
 import Core.Module      (Fun (..), Module (..))
-import TypeSystem.Types (Type, tyArr, typeBool, typeInt, typeBytes, typeLinearBytes, typeWord)
+import TypeSystem.Types (Type, tyArr, typeBool, typeInt, typeBytes, typeLinearBytes, typeUnit, typeWord)
 
 import qualified Data.Map.Strict as M
 import           Data.String     (IsString)
@@ -26,7 +27,25 @@ primitives =
     where
     on t = tyArr [t, t] typeBool
 
--- | A primitive is a function like any other, so it can be passed around, but
+-- | What the machines can do with an array, given its address as an Int. That's of its length,
+-- and its elements follow, in 1 byte each or 8. An index that's out of range is an error, but
+-- nothing checks the address. To everything before code generation these are foreign functions,
+-- as what one gives depends on when it's called.
+arrayPrimitives :: (IsString s, Ord s) => [(s, Type s)]
+arrayPrimitives =
+    [ ("arrayLength", tyArr [typeInt] typeInt)
+    , ("loadByte",    load typeWord)
+    , ("loadWord",    load typeWord)
+    , ("loadInt",     load typeInt)
+    , ("storeByte",   store typeWord)
+    , ("storeWord",   store typeWord)
+    , ("storeInt",    store typeInt)
+    ]
+    where
+    load t  = tyArr [typeInt, typeInt] t
+    store t = tyArr [typeInt, t, typeInt] typeUnit
+
+-- | A comparison is a function like any other, so it can be passed around, but
 -- a call to one in the module that declares it is only its instruction. Nothing
 -- else defined there can be one of these comparisons, which symbols call.
 inlinePrimitives :: Ord s => Module (Expr t s) s -> Module (Expr t s) s

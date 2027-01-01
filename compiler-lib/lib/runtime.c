@@ -41,6 +41,12 @@ _Noreturn void l3_division_by_zero(void)
     l3_fail(&message);
 }
 
+_Noreturn void l3_out_of_range(void)
+{
+    static const l3_bytes message = { 18, "index out of range" };
+    l3_fail(&message);
+}
+
 _Noreturn void l3_overflow(void)
 {
     static const l3_bytes message = { 12, "Int overflow" };

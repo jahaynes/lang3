@@ -1,7 +1,7 @@
 module CodeGen.Wasm.Emit ( emitWasm
                          ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..), Width (..))
 import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
 import CodeGen.Wasm.Binary                    (Body (..), Data (..), Elements (..), Export (..), FuncType (..), Import (..), ImportKind (..), WasmModule (..), encode)
 import Core.Expression                        (Op (..))
@@ -199,7 +199,7 @@ distinct = go S.empty
         | otherwise         = x : go (S.insert x seen) xs
 
 runtimeMessages :: [ByteString]
-runtimeMessages = ["Int overflow", "division by zero"]
+runtimeMessages = ["Int overflow", "division by zero", "index out of range"]
 
 -- | Bytes as the heap has them: their length, then the bytes.
 string :: ByteString -> ByteString
@@ -315,6 +315,8 @@ instr ctx locals = \case
     -- Nothing is freed here yet: see lang3.mjs.
     Free{}            -> pure []
     WriteHeap d o s   -> pure [get d, W.i32WrapI64, get s, W.Store64 (8 * o)]
+    ReadElement d w s k  -> pure (element w s k <> [case w of { W8 -> W.Load8U 8; W64 -> W.Load64 8 }, set d])
+    WriteElement w s k x -> pure (element w s k <> [get x, case w of { W8 -> W.Store8 8; W64 -> W.Store64 8 }])
     ReadHeap d s o    -> pure [get s, W.i32WrapI64, W.Load64 (8 * o), set d]
     Host d f xs       -> do
         let gives = hostResult f /= HostUnit
@@ -324,6 +326,14 @@ instr ctx locals = \case
     where
     get = W.LocalGet . reg locals
     set = W.LocalSet . reg locals
+
+    -- Checks the index, and gives 8 bytes before the element. An index below 0 is a very big
+    -- one, unsigned.
+    element w s k =
+        [ get k, get s, W.i32WrapI64, W.Load64 0, W.i64GeU, W.If (trap ctx "index out of range")
+        , get s, get k ]
+        <> case w of { W8 -> []; W64 -> [W.I64Const 3, W.i64Shl] }
+        <> [W.i64Add, W.i32WrapI64]
 
     nth what xs ix = case drop ix xs of
         a : _ | ix >= 0 -> Right a
@@ -477,6 +487,8 @@ blockRegs (Block _ body exit) = concatMap instrRegs body <> termRegs exit
         Free s _          -> [s]
         WriteHeap d _ s   -> [d, s]
         ReadHeap d s _    -> [d, s]
+        ReadElement d _ s k  -> [d, s, k]
+        WriteElement _ d k s -> [d, k, s]
         Host d _ xs       -> maybe [] pure d <> xs
     termRegs = \case
         Return r        -> [r]

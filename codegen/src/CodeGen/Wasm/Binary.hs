@@ -130,6 +130,7 @@ data Instr
     | Load64 !Int
     | Load8U !Int
     | Store64 !Int
+    | Store8 !Int
     | MemorySize
     | MemoryGrow
     | MemoryCopy  -- ^ to, from and how many bytes, each an i32
@@ -240,6 +241,7 @@ instr = \case
     Unreachable              -> word8 0x00
     Load64 off               -> word8 0x29 <> u32 3 <> u32 off
     Load8U off               -> word8 0x31 <> u32 0 <> u32 off
+    Store8 off               -> word8 0x3c <> u32 0 <> u32 off
     Store64 off              -> word8 0x37 <> u32 3 <> u32 off
     MemorySize               -> word8 0x3f <> word8 0
     MemoryGrow               -> word8 0x40 <> word8 0

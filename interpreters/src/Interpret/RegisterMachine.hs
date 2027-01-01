@@ -1,7 +1,7 @@
 module Interpret.RegisterMachine ( runRegisterMachine
                                  ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label, Static (..))
+import CodeGen.AbstractMachine.InstructionSet (Label, Static (..), Width (..))
 import CodeGen.AbstractMachine.Pretty         (renderLabel)
 import CodeGen.PortableHostInterface          (HostFunction (..))
 import CodeGen.RegisterMachine.InstructionSet
@@ -133,6 +133,15 @@ runRegisterMachine maxCalls t prog = do
             if IM.member addr (heap m)
                 then pure m { heap = IM.insert addr v (heap m) }
                 else failWith [i|write to unallocated address #{addr}|]
+        ReadElement d _ s k  -> do
+            at <- element m s k
+            maybe (failWith [i|read from unallocated address #{at}|]) (pure . set m d) (IM.lookup at (heap m))
+        WriteElement w d k s -> do
+            at <- element m d k
+            v  <- reg m s
+            if IM.member at (heap m)
+                then pure m { heap = IM.insert at (stored w v) (heap m) }
+                else failWith [i|write to unallocated address #{at}|]
         ReadHeap d s o   -> do
             addr <- (+ o) <$> reg m s
             case IM.lookup addr (heap m) of
@@ -172,8 +181,24 @@ runRegisterMachine maxCalls t prog = do
         where
         misplaced x = maybe (x `elem` clobbers) (/= x)
 
+    -- Each element has an address of its own here, whatever it takes.
+    element m s k = do
+        p  <- reg m s
+        ix <- reg m k
+        case IM.lookup p (heap m) of
+            Nothing -> failWith [i|array at unallocated address #{p}|]
+            Just n
+                | ix < 0 || ix >= n -> Failed "index out of range"
+                | otherwise         -> pure (p + 1 + ix)
+
     reg m u@(Reg r) =
         maybe (failWith [i|#{renderLabel (fun m)}: read of clobbered or unset register #{targetRegName t u}|]) pure (IM.lookup r (regs m))
+
+-- | What's written of this.
+stored :: Width -> Int -> Int
+stored = \case
+    W8  -> (`mod` 256)
+    W64 -> id
 
 alloc :: Machine -> Int -> (Machine, Int)
 alloc m n =

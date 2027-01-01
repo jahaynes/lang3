@@ -14,7 +14,7 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 959 in compiler-lib, 158 in interpreters, 217 in codegen
+    stack test                          # 959 in compiler-lib, 159 in interpreters, 219 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
@@ -49,7 +49,13 @@ The second part:
   `take9` is made of `Collections.Edit`: steps as values, joined with `<>`, that can't be connected wrongly. It takes about a third longer
   than `take8`, for asking whether each byte is in reach.
 - Found with those, and not done: `putLine` flushes after each line, which is most of the time of a program that prints a lot, and
-  reading a byte takes two calls, by `Core.Bytes.byteAt` or `Collections.Buffer.byteAt`.
+  `Core.Bytes.byteAt` takes two calls.
+- **Arrays are read and written by instructions**, `ReadElement` and `WriteElement`, on every target and in the machines'
+  interpreters. In lang3 they're `primitive loadByte` and so on, in `Collections/Memory.l3`: see `arrayPrimitives` in
+  `Core/Primitive.hs`. To all that comes before code generation they're foreign functions, so nothing is moved past a write.
+  Programs that go by the byte take 5 to 25% less time. An array is a length and then its elements, as `Bytes` are.
+  The x86-64 code has been assembled, and its register allocation run by the interpreter, but **it hasn't been run
+  on Linux yet**: codegen's tests there will do that.
 - An instance's method that takes only the ordinary kind of a `view` now gets the error that mentions `view`. `instanceSigs`
   had renamed the variable that says so.
 - The online docs have `linear Bytes`, and `view T` for any T, and `isVowel` takes `Bytes`.
@@ -77,6 +83,13 @@ What `view T` being of either kind refuses, that it didn't before:
 
 ### Left to do
 
+0. **The rest of `Collections/memory.c`**, so that arrays work on every target with no C to link. Speed comes first, and wasm
+   only mustn't be ruled out: assume that it will free memory one day.
+   - Allocate arrays in the linear heap, as `linear Bytes` are, if it's as fast as `malloc`. `O.gathered` could then give its
+     array as `linear Bytes` with no copy.
+   - Reading the input into an array, and writing part of one, as functions of each runtime. `putLine` and `Collections.Out`
+     have to stay in order, so they'd share a buffer.
+   - `Core.Bytes.byteAt` could be `loadByte`, as the layout is the same.
 1. **`view T` inside a function's type**, as in `(view List a -> Int) -> Int`, is only of the ordinary one. For either, what it's
    given would have to be polymorphic, and only top levels are. It goes with section 1.
 

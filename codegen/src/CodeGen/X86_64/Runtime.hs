@@ -11,6 +11,7 @@ import Data.String.Interpolate (i)
 runtimeMessages :: [(Builder, ByteString)]
 runtimeMessages =
     [ ("l3_msg_division_by_zero", "division by zero")
+    , ("l3_msg_out_of_range", "index out of range")
     , ("l3_msg_out_of_memory", "out of memory")
     , ("l3_msg_overflow", "Int overflow")
     ]
@@ -114,6 +115,10 @@ l3_halt:
 
 l3_division_by_zero:
     lea rsi, [rip + l3_msg_division_by_zero]
+    jmp l3_trap
+
+l3_out_of_range:
+    lea rsi, [rip + l3_msg_out_of_range]
     jmp l3_trap
 
 l3_overflow:

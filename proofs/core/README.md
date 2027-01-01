@@ -114,7 +114,7 @@ or are written.
   allocator can then give its memory to another is taken for granted
 - Freeing an arena before a tail call
 - An `Int` that's too big. Here they're unbounded, and in the compiler that ends the program, as `error` does
-- C functions, and the host's own for Bytes. The compiler believes a `view` on one's parameter, so C that gives back or keeps
+- C functions, the host's own for Bytes, and the primitives for arrays, whose address is only an `Int` here. The compiler believes a `view` on one's parameter, so C that gives back or keeps
   what it only views is unsafe
 - Giving a function only some of its arguments
 - `Cons @tmp x xs`, which puts a constructor's cell in an arena

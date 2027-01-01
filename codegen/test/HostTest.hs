@@ -455,6 +455,27 @@ tests = testGroup "PortableHostInterface"
         printsTo [c] (source "7w") "" "255007255\n"
         runWithErrors [c] (source "256w") "" >>= (@?= Right (ExitFailure 1, "", "a Byte can't be more than 255\n"))
 
+    , testCase "its elements are each read as they were written" $ do
+        c <- memoryC
+        printsTo [c] (arrays <> C8.unlines
+            [ "yes : Bool -> Bytes"
+            , "yes b = if b then \"yes\" else \"no\""
+            , "main () ="
+            , "    let w = A.make 2 0w |> A.set 1 18446744073709551615w |> A.swap 0 1"
+            , "    putLine (yes (A.get 0 w == 18446744073709551615w && A.get 1 w == 0w))"
+            , "    A.free w"
+            , "    let n = A.make 3 (0 - 1) |> A.set 2 (-9223372036854775808)"
+            , "    putLine (yes (A.get 0 n == 0 - 1 && A.get 2 n == (-9223372036854775808)))"
+            , "    A.free n"
+            -- Only its own byte is changed.
+            , "    let b = A.make 9 (A.Byte 255w) |> A.set 3 (A.Byte 0w) |> A.set 8 (A.Byte 1w)"
+            , "    putLine (I.toDecimal (A.fold (\\k x. case x of A.Byte v -> k * 2 + (if v == 255w then 1 else 0)) 0 b))"
+            , "    A.free b"
+            , "    let f = A.make 9 True |> A.set 3 False |> A.modify 4 (\\x. not x)"
+            , "    putLine (I.toDecimal (A.fold (\\k x. k * 2 + (if x then 1 else 0)) 0 f))"
+            , "    A.free f"
+            ]) "" "yes\nyes\n478\n463\n"
+
     , testCase "an index outside an array is an error" $ do
         c <- memoryC
         mapM_ (\e -> runWithErrors [c] (arrays <> "main () =\n    let a = A.make 3 0" <> e <> "\n    let n = A.get 0 a\n    A.free a\n    putLine (I.toDecimal n)") ""

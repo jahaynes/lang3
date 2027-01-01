@@ -1,7 +1,7 @@
 module CodeGen.X86_64.Emit ( emitAssembly
                            ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
+import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..), Width (..))
 import CodeGen.Arena                          (linearSizes)
 import CodeGen.Assembly                       (Placed (..), argArea, comparison, hostArgArea, ins, inverse, mangle, placed, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
@@ -133,6 +133,12 @@ instr = \case
         , ".endif\n"
         ]
     WriteHeap d o s      -> pure (op2 "mov" (field d o) (reg s))
+    ReadElement d w s k  -> pure (inRange s k <> case w of
+        W8  -> op2 "movzx" (reg d) [i|byte ptr [#{reg s} + #{reg k} + 8]|]
+        W64 -> op2 "mov" (reg d) [i|qword ptr [#{reg s} + 8 * #{reg k} + 8]|])
+    WriteElement w s k x -> pure (inRange s k <> case w of
+        W8  -> op2 "mov" [i|byte ptr [#{reg s} + #{reg k} + 8]|] (byteReg x)
+        W64 -> op2 "mov" [i|qword ptr [#{reg s} + 8 * #{reg k} + 8]|] (reg x))
     ReadHeap d s o       -> pure (op2 "mov" (reg d) (field s o))
     HostArg k s          -> pure (op2 "mov" [i|qword ptr [rsp + #{8 * k}]|] (reg s))
     Host f _ _           -> pure (ins [i|call #{hostSymbol f}|])
@@ -140,6 +146,10 @@ instr = \case
     ArgIn d k            -> pure (op2 "mov" (reg d) (arg k))
     Spill k s            -> pure (op2 "mov" (slot k) (reg s))
     Reload d k           -> pure (op2 "mov" (reg d) (slot k))
+
+-- | An index below 0 is a very big one, unsigned.
+inRange :: Reg -> Reg -> Builder
+inRange s k = op2 "cmp" (reg k) (field s 0) <> ins "jae l3_out_of_range"
 
 -- | See 'linearSizes'.
 linearHeap :: Int -> Builder

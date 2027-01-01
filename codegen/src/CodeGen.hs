@@ -35,5 +35,6 @@ codegenUnits optimisations checked = do
     compileUnits (concatMap (getDataDefns . cmTyped) checked) units
     where
     unit names used (c, (m, NModule fs)) = do
-        hosts <- traverse hostFunction [ f | f@(TypeSig n _ _) <- getForeigns (cmTyped c), n `S.member` used ]
-        pure (m, hosts, [ f | f@(NFun n _ _ _ _) <- fs, n `S.member` names ])
+        let prims = [ n | TypeSig n _ _ <- getPrimitives (cmTyped c), n `S.member` used ]
+        hosts <- traverse hostFunction [ f | f@(TypeSig n _ _) <- getForeigns (cmTyped c), n `S.member` used, n `notElem` prims ]
+        pure (m, hosts, prims, [ f | f@(NFun n _ _ _ _) <- fs, n `S.member` names ])

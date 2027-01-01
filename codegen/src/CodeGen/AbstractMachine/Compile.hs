@@ -2,7 +2,7 @@ module CodeGen.AbstractMachine.Compile ( compileUnits
                                        , mergeUnits
                                        ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..))
+import CodeGen.AbstractMachine.InstructionSet (Block (..), Callee (..), Function (..), Instr (..), Label (..), Program (..), R (..), Signedness (..), Static (..), Terminator (..), Unit (..), Width (..))
 import CodeGen.Arena                          (linearSizes)
 import CodeGen.PortableHostInterface          (HostFunction (..), HostType (..))
 import Core.Expression                        (Op (And, Equals, Minus, NotEquals, Or), Pattern (..), Term (..))
@@ -11,7 +11,7 @@ import Transform.Anf                          (Atom (..), CExpr (..), NExpr (..)
 import Transform.Names                        (initialiser)
 import TypeSystem.Types                       (DCon (..), DataDefn (..), MType (..), Type (..), linearName, renderName, typeBool)
 
-import           Control.Monad              (foldM, forM_, unless, when)
+import           Control.Monad              (foldM, forM_, replicateM, unless, when)
 import           Control.Monad.Trans.Class  (lift)
 import           Control.Monad.Trans.Reader (ReaderT, asks, runReaderT)
 import           Control.Monad.Trans.State  (StateT, execStateT, get, gets, modify', put)
@@ -48,6 +48,7 @@ data Con =
 data Env =
     Env { envCons    :: !(Map Name Con)
         , envGlobals :: !(Map Name Global)
+        , envPrimitives :: !(Map Name Access)
         }
 
 data CState =
@@ -71,19 +72,21 @@ data Shell = Shell !R !(Map Name Name) !Name
 
 -- | The runtime's own function, the program's entry, and a unit for each
 -- module.
-compileUnits :: [DataDefn Name] -> [(ModuleName, [HostFunction], [NFun Ty Name])] -> Either ByteString (Map Label (Function Label), [Unit Label])
+-- | Given each module's host functions, its array primitives, and its own functions.
+compileUnits :: [DataDefn Name] -> [(ModuleName, [HostFunction], [Name], [NFun Ty Name])] -> Either ByteString (Map Label (Function Label), [Unit Label])
 compileUnits dds ms = do
     unless (M.member startPoint globals) $
         Left [i|#{renderName (startPoint :: Name)} is not defined|]
     checkBool dds
     cons <- constructors dds
-    let env = Env cons globals
+    prims <- M.fromList <$> sequence [ (,) f <$> arrayAccess f | (_, _, fs, _) <- ms, f <- fs ]
+    let env = Env cons (globals <> M.map (Global S.empty . accessArity) prims) prims
     runtime <- run env compileEntry
-    units   <- traverse (\(m, hosts, fs) -> unit m <$> run env (mapM_ compileHost hosts >> mapM_ compileFun fs)) ms
+    units   <- traverse (\(m, hosts, used, fs) -> unit m <$> run env (mapM_ compileHost hosts >> mapM_ compilePrimitive used >> mapM_ compileFun fs)) ms
     pure (functions runtime, units)
     where
-    globals = M.fromList [ (n, Global fvs (length ps)) | (_, _, fs) <- ms, NFun n _ fvs ps _ <- fs ]
-           <> M.fromList [ (hostName f, Global S.empty (length (hostParams f))) | (_, hosts, _) <- ms, f <- hosts ]
+    globals = M.fromList [ (n, Global fvs (length ps)) | (_, _, _, fs) <- ms, NFun n _ fvs ps _ <- fs ]
+           <> M.fromList [ (hostName f, Global S.empty (length (hostParams f))) | (_, hosts, _, _) <- ms, f <- hosts ]
 
     run env c = execStateT (runReaderT c env) (CState 0 M.empty [] Entry startPoint 0 [] M.empty M.empty M.empty)
 
@@ -160,6 +163,51 @@ compileEntry = do
         finish (TailCall (Direct (Fun startPoint)) [env])
         pure []
 
+-- | What an array primitive is an instruction for.
+data Access = Length | Load !Width | Store !Width
+
+arrayAccess :: Name -> Either ByteString Access
+arrayAccess f = case C8.takeWhileEnd (/= '.') f of
+    "arrayLength" -> Right Length
+    "loadByte"    -> Right (Load W8)
+    "loadWord"    -> Right (Load W64)
+    "loadInt"     -> Right (Load W64)
+    "storeByte"   -> Right (Store W8)
+    "storeWord"   -> Right (Store W64)
+    "storeInt"    -> Right (Store W64)
+    _             -> Left [i|Internal error: no instruction for #{renderName f}|]
+
+accessArity :: Access -> Int
+accessArity = \case
+    Length  -> 1
+    Load _  -> 2
+    Store _ -> 3
+
+access :: Access -> [R] -> Compile R
+access how xs = case (how, xs) of
+    (Length, [p])      -> giving (\d -> ReadHeap d p 0)
+    (Load w, [k, p])   -> giving (\d -> ReadElement d w p k)
+    (Store w, [k, x, p]) -> emit (WriteElement w p k x) >> unitValue
+    _                  -> failWith "an array primitive is given the wrong number of arguments"
+    where
+    giving instr = do
+        d <- freshReg
+        emit (instr d)
+        pure d
+
+-- | For where it's passed around, as a call to one is only its instruction.
+compilePrimitive :: Name -> Compile ()
+compilePrimitive f =
+    function (Fun f) f $ do
+        er  <- freshReg
+        how <- asks ((M.! f) . envPrimitives)
+        xs  <- replicateM (accessArity how) freshReg
+        access how xs >>= finish . Return
+        pure (er : xs)
+
+unitValue :: Compile R
+unitValue = atom (ACon (MTyCon "()") unitConstructor)
+
 -- | A host function as one of the program's own, so it can be called, or
 -- passed around, like any other. A Bool it gives is True if it isn't 0, as
 -- in C, so that its tag is 0 or 1.
@@ -171,7 +219,7 @@ compileHost f =
         case hostResult f of
             HostUnit -> do
                 emit (Host Nothing f xs)
-                atom (ACon (MTyCon "()") unitConstructor) >>= finish . Return
+                unitValue >>= finish . Return
             HostBool -> do
                 d    <- freshReg
                 zero <- freshReg
@@ -279,9 +327,11 @@ valueN = \case
 
 tailC :: CExpr Ty Name -> Compile ()
 tailC = \case
-    CApp _ f xs -> do
-        (fn, args) <- callee f xs
-        finish (TailCall fn args)
+    CApp _ f xs -> primitiveFor f >>= \case
+        Just how -> traverse atom xs >>= access how >>= finish . Return
+        Nothing  -> do
+            (fn, args) <- callee f xs
+            finish (TailCall fn args)
     CCase _ s alts -> do
         r <- atom s
         branchless r alts >>= \case
@@ -292,7 +342,9 @@ tailC = \case
 valueC :: CExpr Ty Name -> Compile R
 valueC = \case
 
-    CApp _ f xs -> callee f xs >>= uncurry call
+    CApp _ f xs -> primitiveFor f >>= \case
+        Just how -> traverse atom xs >>= access how
+        Nothing  -> callee f xs >>= uncurry call
 
     CMkClo _ captured f -> do
         checkCaptures captured f
@@ -365,6 +417,11 @@ callee f xs =
             emit (ReadHeap fp fr 0)
             emit (ReadHeap env fr 1)
             pure (Indirect fp, env : xs')
+
+primitiveFor :: Atom Ty Name -> Compile (Maybe Access)
+primitiveFor f = globalHead f >>= \case
+    Just (g, _) -> asks (M.lookup g . envPrimitives)
+    Nothing     -> pure Nothing
 
 globalHead :: Atom Ty Name -> Compile (Maybe (Name, Global))
 globalHead = \case

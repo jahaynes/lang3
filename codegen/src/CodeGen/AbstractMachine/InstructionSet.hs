@@ -9,6 +9,7 @@ module CodeGen.AbstractMachine.InstructionSet ( Block (..)
                                               , Static (..)
                                               , Terminator (..)
                                               , Unit (..)
+                                              , Width (..)
                                               ) where
 
 import CodeGen.PortableHostInterface (HostFunction)
@@ -43,8 +44,17 @@ data Instr l
       -- ^ what AllocLinear made, of as many words
     | WriteHeap !R !Int !R
     | ReadHeap !R !R !Int
+    | ReadElement !R !Width !R !R
+      -- ^ of the array at an address, at an index, which is checked
+    | WriteElement !Width !R !R !R
+      -- ^ the same, of the last
     | Host !(Maybe R) !HostFunction ![R]
         deriving (Eq, Show, Functor, Foldable, Traversable)
+
+-- | How much an array's element takes: a byte, which is the low one of what's written and the
+-- rest of what's read is 0, or all 8.
+data Width = W8 | W64
+    deriving (Eq, Show)
 
 -- | How arithmetic and comparisons take their operands' bits: an Int's are
 -- signed, and a Word's aren't.

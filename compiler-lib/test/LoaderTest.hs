@@ -165,6 +165,8 @@ tests = testGroup "Loader"
             failsWith [] "foreign (<+>) : Int -> Int\nmain = 1" "can't be named by a symbol"
             failsWith [] "primitive nope : (Int, Int) -> Bool\nmain = 1" "There is no primitive nope"
             failsWith [] "primitive intEquals : (Word, Word) -> Bool\nmain = 1" "primitive intEquals must have type (Int, Int) -> Bool"
+            failsWith [] "primitive loadByte : (Int, Int) -> Int\nmain = 1" "primitive loadByte must have type (Int, Int) -> Word"
+            failsWith [] "primitive storeInt : (Int, Int, Int) ->IO ()\nmain = 1" "primitive storeInt must have type (Int, Int, Int) -> ()"
 
         , testCase "Main can't be imported" $
             failsWith [("A", "import Main\na = 1")] "import A\nmain = a" "Import cycle: <main> -> A -> <main>"

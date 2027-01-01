@@ -1,7 +1,7 @@
 module CodeGen.Arm64.Emit ( emitAssembly
                           ) where
 
-import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..))
+import CodeGen.AbstractMachine.InstructionSet (Label (..), Signedness (..), Static (..), Width (..))
 import CodeGen.Arm64.Target                   (regName, scratch, scratch')
 import CodeGen.Assembly                       (Placed (..), argArea, comparison, hostArgArea, ins, inverse, mangle, placed, stringData, trapMessages)
 import CodeGen.PortableHostInterface          (hostSymbol)
@@ -142,6 +142,12 @@ instr out = \case
         , ".endif\n"
         ]
     WriteHeap d o s      -> pure (memory "str" s (reg d) o)
+    ReadElement d w s k  -> pure (element w s k <> case w of
+        W8  -> ins [i|ldrb #{low d}, #{field scratch 1}|]
+        W64 -> op2 "ldr" (reg d) (field scratch 1))
+    WriteElement w s k x -> pure (element w s k <> case w of
+        W8  -> ins [i|strb #{low x}, #{field scratch 1}|]
+        W64 -> op2 "str" (reg x) (field scratch 1))
     ReadHeap d s o       -> pure (memory "ldr" d (reg s) o)
     HostArg k s          -> pure (memory "str" s "sp" k)
     Host f _ _           -> pure (ins [i|bl _#{hostSymbol f}|])
@@ -149,6 +155,24 @@ instr out = \case
     ArgIn d k            -> pure (loadAddr scratch "args" <> memory "ldr" d (reg scratch) k)
     Spill k s            -> pure (memory "str" s "sp" (out + k))
     Reload d k           -> pure (memory "ldr" d "sp" (out + k))
+
+-- | Checks the index, and has scratch be 8 bytes before the element. An index below 0 is a very
+-- big one, unsigned.
+element :: Width -> Reg -> Reg -> Builder
+element w s k = mconcat
+    [ op2 "ldr" (reg scratch) (field s 0)
+    , op2 "cmp" (reg k) (reg scratch)
+    , ins "b.lo 1f"
+    , ins "bl _l3_out_of_range"
+    , "1:\n"
+    , case w of
+          W8  -> op3 "add" (reg scratch) (reg s) (reg k)
+          W64 -> op3 "add" (reg scratch) (reg s) [i|#{reg k}, lsl \#3|]
+    ]
+
+-- | Its low 32 bits, which is how a byte is loaded and stored.
+low :: Reg -> Builder
+low (Reg n) = [i|w#{n}|]
 
 -- | Its address, in scratch. See 'CodeGen.Arena.linearSizes'.
 linearHeap :: Builder

@@ -1,22 +1,29 @@
 module Main (main) where
 
+import CodeGen                        (codegen)
+import CodeGen.AbstractMachine.Link   (link)
 import CodeGen.Arm64.Target           (arm64)
+import CodeGen.PortableHostInterface  (HostFunction (..))
+import CodeGen.RegisterMachine        (registerMachine)
 import CodeGen.RegisterMachine.Target (Target (..), smallTarget)
 import CodeGen.X86_64.Target          (x86_64)
+import Interpret.AbstractMachine      (runAbstractMachine)
 import Interpret.Anf                  (runAnf)
 import Interpret.Both                 (Both (..), runBoth, runBothWithin)
 import Interpret.Common               (Value, renderValue)
 import Interpret.Core                 (runCore)
 import Interpret.Eval                 (Eval, collect)
 import Interpret.Host                 (implementations)
+import Interpret.RegisterMachine      (runRegisterMachine)
 import Core.Module                    (Module (..), ModuleName (..), TypeSig (..))
 import Loader                         (LoadedModule (..), fromDisk, libraryDir, loadPrelude, loadSource, loadWith)
 import Optimisation                   (Optimisation (..), Optimisations, allOptimisations)
 import Pipeline                       (compile, compileProgram)
 import Transform.Monomorphise.Module  (monomorphise)
-import TypeSystem.CheckProgram        (inferProgram)
+import TypeSystem.CheckProgram        (checkProgram, inferProgram)
 import TypeSystem.InferModule         (inferModule)
 
+import qualified CodeGen.AbstractMachine.InstructionSet as A
 import           Control.Exception       (AsyncException (StackOverflow), evaluate, try)
 import           Control.Monad           (forM_)
 import           Data.ByteString         (ByteString)
@@ -36,6 +43,10 @@ main = defaultMain $ testGroup "interpreters"
 
     , testCase "arithmetic" $
         runsTo "main = (1 + 2) * 10 - 8 / 2" "26"
+
+    , testCase "an array's elements are read and written by the machines" $ do
+        onMachines usesArrays (Right 7)
+        mapM_ (\src -> onMachines src (Left "index out of range")) outOfRange
 
     , testCase "Word arithmetic and comparisons are unsigned" $ do
         runsTo "main = toInt (2w + 3w * 4w - 20w / 3w)" "8"
@@ -1814,6 +1825,73 @@ runsOptimised maxCalls mods input output expected optimisations = do
         Right run -> case collect input run of
             (_, Left err)       -> assertFailure [i|#{stage}, #{show optimisations}: #{err}|]
             (printed, Right v)  -> (optimisations, stage, printed, render v) @?= (optimisations, stage, output, expected)
+
+-- | Given an array's length, object is an allocation of enough for it, and nothing in it is set.
+arrayProgram :: ByteString -> ByteString
+arrayProgram src = C8.unlines
+    [ "primitive arrayLength : Int -> Int"
+    , "primitive loadByte : (Int, Int) -> Word"
+    , "primitive loadWord : (Int, Int) -> Word"
+    , "primitive loadInt : (Int, Int) -> Int"
+    , "primitive storeByte : (Int, Word, Int) -> ()"
+    , "primitive storeWord : (Int, Word, Int) -> ()"
+    , "primitive storeInt : (Int, Int, Int) -> ()"
+    , "foreign object : Int ->IO Int"
+    ] <> src
+
+usesArrays :: ByteString
+usesArrays = C8.unlines
+    [ "through : ((Int, Int) -> Word, Int, Int) -> Word"
+    , "through f k p = f k p"
+    , "main : () ->IO Int"
+    , "main () ="
+    , "    let b = object 3"
+    , "    storeByte 0 300w b"
+    , "    storeByte 1 7w b"
+    , "    storeByte 2 255w b"
+    , "    let before = loadByte 1 b"
+    , "    storeByte 1 9w b"
+    , "    let w = object 2"
+    , "    storeWord 0 18446744073709551615w w"
+    , "    storeInt 1 (0 - 5) w"
+    , "    let bytes = loadByte 0 b == 44w && before == 7w && through loadByte 1 b == 9w && loadByte 2 b == 255w"
+    , "    let words = loadWord 0 w == 18446744073709551615w && loadInt 1 w == 0 - 5 && through loadWord 0 w > 5w"
+    , "    if bytes && words && arrayLength b == 3 && arrayLength w == 2 then 7 else 1"
+    ]
+
+-- | Each is an index that's out of range, of an array of 2.
+outOfRange :: [ByteString]
+outOfRange =
+    [ "main () = toInt (loadByte 2 (object 2))"
+    , "main () = toInt (loadByte (0 - 1) (object 2))"
+    , "main () = toInt (loadWord 2 (object 2))"
+    , "main () = loadInt (0 - 1) (object 2)"
+    , "main () = loadInt 0 (object 0)"
+    , "main () = storeByte 2 1w (object 2)"
+    , "main () = storeWord (0 - 1) 1w (object 2)"
+    , "main () = storeInt 2 1 (object 2)"
+    ]
+
+-- | The machines have no function to allocate an array with, so this is made from one that the
+-- program declares.
+withObjects :: A.Function l -> A.Function l
+withObjects f = f { A.funBlocks = [ b { A.blockBody = concatMap instr (A.blockBody b) } | b <- A.funBlocks f ] }
+    where
+    instr = \case
+        A.Host (Just d) h [n] | hostName h == "Main.object" -> [A.Alloc d 9, A.WriteHeap d 0 n]
+        x                                                   -> [x]
+
+onMachines :: ByteString -> Either ByteString Int -> Assertion
+onMachines src expected =
+    loadSource [] (arrayProgram src) >>= \loaded -> forM_ everyWay $ \optimisations -> do
+        let prog    = withArrays <$> (loaded >>= checkProgram >>= codegen optimisations)
+            check :: String -> Either ByteString (Eval ByteString Int) -> Assertion
+            check stage run = (src, optimisations, stage, run >>= snd . collect []) @?= (src, optimisations, stage, expected)
+        check "machine" (runAbstractMachine maxBound <$> (prog >>= link))
+        forM_ [("x86-64", x86_64), ("arm64", arm64), ("3 regs", smallTarget 3)] $ \(name, t) ->
+            check name (runRegisterMachine maxBound t <$> (prog >>= registerMachine t))
+    where
+    withArrays p = p { A.programFunctions = M.map withObjects (A.programFunctions p) }
 
 host :: M.Map ByteString ([Value ByteString] -> Eval ByteString (Value ByteString))
 host = implementations

@@ -66,7 +66,8 @@ data Module a s =
            , getContexts  :: !(Map s [Pred s])
              -- ^ each typed function's context, in its own type variables
            , getPrimitives :: ![TypeSig s]
-             -- ^ functions that are instructions, until they're renamed
+             -- ^ functions that are instructions. Once they're renamed, it's only those for
+             -- arrays, which are in getForeigns too
            , getPositions :: !(Positions s)
              -- ^ where they're all declared
            , getLinears :: !(Set s)

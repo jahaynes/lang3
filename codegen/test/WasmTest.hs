@@ -1,16 +1,19 @@
 module WasmTest ( tests ) where
 
 import CodeGen                 (codegenUnits)
+import CodeGen.PortableHostInterface (HostFunction (..))
 import CodeGen.Wasm            (buildWasm)
 import Core.Module             (ModuleName (..))
 import Loader                  (LoadedModule, fromDisk, libraryDir, loadSource, loadWith)
 import Optimisation            (Optimisations, allOptimisations)
 import TypeSystem.CheckProgram (checkProgram)
 
+import qualified CodeGen.AbstractMachine.InstructionSet as A
 import           Control.Exception       (bracket)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C8
+import qualified Data.Map.Strict as M
 import           Data.String.Interpolate (i)
 import           System.Directory        (createDirectory, doesFileExist, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import           System.Exit             (ExitCode (..))
@@ -38,6 +41,10 @@ tests = testGroup "WebAssembly"
     , testCase "or with 0 if main gives ()" $ do
         run "main = ()" "" >>= (@?= Right (ExitSuccess, "", ""))
         run "main : () ->IO ()\nmain () = putLine \"a\"" "" >>= (@?= Right (ExitSuccess, "a\n", ""))
+
+    , testCase "an array's elements are read and written" $ do
+        runArrays usesArrays >>= (@?= Right (ExitFailure 7, "", ""))
+        mapM_ (\src -> runArrays src >>= (@?= (src, Right (ExitFailure 1, "", "index out of range\n"))) . (,) src) outOfRange
 
     , testCase "Core's are implemented" $
         run (C8.unlines
@@ -366,6 +373,68 @@ printsTo src input output = run src input >>= (@?= Right (ExitSuccess, output, "
 gives :: ByteString -> ByteString -> Assertion
 gives src n = run (src <> "\nmain = if result == (" <> n <> ") then 0 else 1") "" >>= (@?= (n, Right (ExitSuccess, "", ""))) . (,) n
 
+-- | Given an array's length, object is an allocation of enough for it, and nothing in it is set.
+arrayProgram :: ByteString -> ByteString
+arrayProgram src = C8.unlines
+    [ "primitive arrayLength : Int -> Int"
+    , "primitive loadByte : (Int, Int) -> Word"
+    , "primitive loadWord : (Int, Int) -> Word"
+    , "primitive loadInt : (Int, Int) -> Int"
+    , "primitive storeByte : (Int, Word, Int) -> ()"
+    , "primitive storeWord : (Int, Word, Int) -> ()"
+    , "primitive storeInt : (Int, Int, Int) -> ()"
+    , "foreign object : Int ->IO Int"
+    ] <> src
+
+usesArrays :: ByteString
+usesArrays = C8.unlines
+    [ "through : ((Int, Int) -> Word, Int, Int) -> Word"
+    , "through f k p = f k p"
+    , "main : () ->IO Int"
+    , "main () ="
+    , "    let b = object 3"
+    , "    storeByte 0 300w b"
+    , "    storeByte 1 7w b"
+    , "    storeByte 2 255w b"
+    , "    let before = loadByte 1 b"
+    , "    storeByte 1 9w b"
+    , "    let w = object 2"
+    , "    storeWord 0 18446744073709551615w w"
+    , "    storeInt 1 (0 - 5) w"
+    , "    let bytes = loadByte 0 b == 44w && before == 7w && through loadByte 1 b == 9w && loadByte 2 b == 255w"
+    , "    let words = loadWord 0 w == 18446744073709551615w && loadInt 1 w == 0 - 5 && through loadWord 0 w > 5w"
+    , "    if bytes && words && arrayLength b == 3 && arrayLength w == 2 then 7 else 1"
+    ]
+
+-- | Each is an index that's out of range, of an array of 2.
+outOfRange :: [ByteString]
+outOfRange =
+    [ "main () = toInt (loadByte 2 (object 2))"
+    , "main () = toInt (loadByte (0 - 1) (object 2))"
+    , "main () = toInt (loadWord 2 (object 2))"
+    , "main () = loadInt (0 - 1) (object 2)"
+    , "main () = loadInt 0 (object 0)"
+    , "main () = storeByte 2 1w (object 2)"
+    , "main () = storeWord (0 - 1) 1w (object 2)"
+    , "main () = storeInt 2 1 (object 2)"
+    ]
+
+-- | The machines have no function to allocate an array with, so this is made from one that the
+-- program declares.
+withObjects :: A.Function l -> A.Function l
+withObjects f = f { A.funBlocks = [ b { A.blockBody = concatMap instr (A.blockBody b) } | b <- A.funBlocks f ] }
+    where
+    instr = \case
+        A.Host (Just d) h [n] | hostName h == "Main.object" -> [A.Alloc d 9, A.WriteHeap d 0 n]
+        x                                                   -> [x]
+
+runArrays :: ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))
+runArrays src = builtFrom' withArrays (loadSource [] (arrayProgram src)) $ \dir -> do
+    (code, printed, errors) <- readProcessWithExitCode "node" [dir </> "main.mjs"] ""
+    pure (code, C8.pack printed, C8.pack errors)
+    where
+    withArrays u = u { A.unitFunctions = M.map withObjects (A.unitFunctions u) }
+
 -- | Given this input, run by node, what a program prints, and to stderr.
 run :: ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))
 run src input = built src $ \dir -> do
@@ -385,7 +454,7 @@ withLib :: (Eq a, Show a) => ByteString -> (FilePath -> IO a) -> IO (Either Byte
 withLib src = builtFrom (loadWithLib src)
 
 withLibAs :: Optimisations -> ByteString -> (FilePath -> IO a) -> IO (Either ByteString a)
-withLibAs optimisations src = builtWith optimisations (loadWithLib src)
+withLibAs optimisations src = builtWith id optimisations (loadWithLib src)
 
 loadWithLib :: ByteString -> IO (Either ByteString [LoadedModule])
 loadWithLib src = do
@@ -434,19 +503,23 @@ built src = builtFrom (loadSource [] src)
 
 -- | What this gives has to be the same optimised and not.
 builtFrom :: (Eq a, Show a) => IO (Either ByteString [LoadedModule]) -> (FilePath -> IO a) -> IO (Either ByteString a)
-builtFrom load k = do
-    optimised <- builtWith allOptimisations load k
-    builtWith mempty load k >>= (@?= optimised)
+builtFrom = builtFrom' id
+
+-- | With this done to each unit's machine code.
+builtFrom' :: (Eq a, Show a) => (A.Unit A.Label -> A.Unit A.Label) -> IO (Either ByteString [LoadedModule]) -> (FilePath -> IO a) -> IO (Either ByteString a)
+builtFrom' change load k = do
+    optimised <- builtWith change allOptimisations load k
+    builtWith change mempty load k >>= (@?= optimised)
     pure optimised
 
-builtWith :: Optimisations -> IO (Either ByteString [LoadedModule]) -> (FilePath -> IO a) -> IO (Either ByteString a)
-builtWith optimisations load k =
+builtWith :: (A.Unit A.Label -> A.Unit A.Label) -> Optimisations -> IO (Either ByteString [LoadedModule]) -> (FilePath -> IO a) -> IO (Either ByteString a)
+builtWith change optimisations load k =
     bracket scratchDirectory removeDirectoryRecursive $ \dir -> do
         let out = dir </> "out"
         loaded <- load
         case loaded >>= checkProgram >>= codegenUnits optimisations of
             Left err   -> pure (Left err)
-            Right prog -> buildWasm out prog >>= either (pure . Left) (const (Right <$> k out))
+            Right prog -> buildWasm out (map change <$> prog) >>= either (pure . Left) (const (Right <$> k out))
     where
     scratchDirectory = do
         (path, h) <- getTemporaryDirectory >>= \tmp -> openTempFile tmp "lang3"

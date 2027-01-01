@@ -69,6 +69,8 @@ instr t = \case
     A.AllocLinear d n  -> [AllocLinear (v d) n]
     A.Free s n         -> [Free (v s) n]
     A.WriteHeap d o s  -> [WriteHeap (v d) o (v s)]
+    A.ReadElement d w s k  -> [ReadElement (v d) w (v s) (v k)]
+    A.WriteElement w d k s -> [WriteElement w (v d) (v k) (v s)]
     A.ReadHeap d s o   -> [ReadHeap (v d) (v s) o]
     A.Host d f xs      ->
         let args = zip (map Physical (targetHostArgs t)) (map v xs)
