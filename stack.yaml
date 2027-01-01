@@ -1,5 +1,5 @@
 snapshot:
-  url: https://raw.githubusercontent.com/commercialhaskell/stackage-snapshots/master/lts/25/1.yaml
+  url: https://raw.githubusercontent.com/commercialhaskell/stackage-snapshots/master/lts/25/3.yaml
 
 packages: [codegen, compiler-lib, compiler-server, interpreters]
 
