@@ -37,6 +37,36 @@ tests = testGroup "Arenas"
     , testCase "a sort of many" $
         prints (build <> sorted <> "main () = putLine (if inOrder (M.sort (build 2000 Nil)) then \"yes\" else \"no\")") "" "yes\n"
 
+    , testCase "a pair that a loop is given, and gives back from an arena of its own" $ do
+        prints (pairLoop "f (b, a + x) (x - 1)") "" "3 5\n"
+        prints (pairLoop "copy (f @t (b, a + x) (x - 1))") "" "3 5\n"
+
+    , testCase "what's linear, and viewed before a loop is given it, is freed" $
+        prints (C8.unlines
+            [ "linear data St = St Int Int"
+            , "linear data Nest = Nest Int St"
+            , "peek : (view St, Int) -> Int"
+            , "peek s k = if k <= 0 then 0 else view s of"
+            , "    St a b -> a + b + peek s (k - 1)"
+            , "f : (St, Int) -> Int"
+            , "f s x = open s of"
+            , "    St a b -> if x <= 0 then a * 3 + b else"
+            , "        let t = St (b + 1) (a + x)"
+            , "        let n = peek t 2"
+            , "        f t (x - 1 - (if n < 0 then 1 else 0))"
+            , "g : (Nest, Int) -> Int"
+            , "g s x = open s of"
+            , "    Nest a m -> if x <= 0 then a + f m 0 else"
+            , "        let n = peek m 2"
+            , "        let t = Nest (a + x) m"
+            , "        let k = view t of"
+            , "                Nest c i -> c + peek i n"
+            , "        g t (x - 1 - (if k < 0 then 1 else 0))"
+            , "main () ="
+            , "    putLine (I.toDecimal (f (St 1 2) 10))"
+            , "    putLine (I.toDecimal (g (Nest 1 (St 2 3)) 10))"
+            , "    putLine (I.toDecimal (A.linearHeld ()))" ]) "" "140\n65\n0\n"
+
     , testCase "a stream's elements" $
         prints "main () = S.begin (Cons \"a\" (Cons \"b\" Nil)) |> map (\\s. s <> s) |> S.filter (\\s. s /= \"aa\") |> S.end |> iter putLine" "" "bb\n"
 
@@ -413,3 +443,16 @@ inScratch = bracket scratchDirectory removeDirectoryRecursive
         (path, h) <- getTemporaryDirectory >>= \tmp -> openTempFile tmp "lang3"
         hClose h >> removeFile path >> createDirectory path
         pure path
+
+-- | f's pair is what it's given if x is 0. It's made in an arena that's freed if @t is given.
+pairLoop :: ByteString -> ByteString
+pairLoop turn = C8.unlines
+    [ "f : ((Int, Int), Int) -> (Int, Int)"
+    , "f st x ="
+    , "    if x == 0 then st else"
+    , "        @t"
+    , "        let waste = I.toDecimal @t x"
+    , "        case st of"
+    , "            (a, b) -> " <> turn
+    , "main () = case f (1, 1) 3 of"
+    , "    (a, b) -> putLine (I.toDecimal a <> \" \" <> I.toDecimal b)" ]

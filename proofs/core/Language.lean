@@ -397,10 +397,22 @@ def copyVal (cur : Nat) : Val → St → Option (St × Val)
     | none => none
   | _, _ => none
 
+/-- Which cells of what a function is given are made again when it's called, in the call's own
+    arena: for its body, and the way to each one. The optimiser does that when it gives a loop
+    the fields of what it took: see Moved.lean. -/
+abbrev Moves := Tm → List Nat → Bool
+
+/-- With each ordinary cell that `m` says made again in `cur`. -/
+def Val.again (cur : Nat) : (List Nat → Bool) → Val → Val
+  | m, .con (.rgn α) tag fs => .con (.rgn (if m [] then cur else α)) tag (fs.again cur fun w => m (0 :: w))
+  | m, .con (.lin l) tag fs => .con (.lin l) tag (fs.again cur fun w => m (0 :: w))
+  | m, .cons v r => .cons (v.again cur fun w => m (0 :: w)) (r.again cur fun w => m (1 :: w))
+  | _, v => v
+
 /-- `cur` is the function's own allocator, `as` the ones that it can name, and `δ` the
     dictionaries it was given. Using
     freed memory is a fault, and so is anything that makes no sense. -/
-def eval (P : Prog) : Nat → St → Nat → List Nat → Dict → Val → Tm → Res
+def evalWith (R : Moves) (P : Prog) : Nat → St → Nat → List Nat → Dict → Val → Tm → Res
   | 0, _, _, _, _, _, _ => .timeout
   | j + 1, s, cur, as, δ, env, e => match e with
     | .var i => match env.get i with
@@ -420,7 +432,7 @@ def eval (P : Prog) : Nat → St → Nat → List Nat → Dict → Val → Tm �
       | .done v => .ok s v
       | .busy => .abort s.log
       | .unmade => match P.top g with
-        | some (_, b) => match eval P j (s.mark g (ds.sub δ) .busy) 0 [] (ds.sub δ) .nil b with
+        | some (_, b) => match evalWith R P j (s.mark g (ds.sub δ) .busy) 0 [] (ds.sub δ) .nil b with
           | .ok s' v => .ok (s'.mark g (ds.sub δ) (.done v)) v
           | r => r
         | none => .fault
@@ -429,21 +441,21 @@ def eval (P : Prog) : Nat → St → Nat → List Nat → Dict → Val → Tm �
       | _ => .fault
     | .lam k m body => if cur ∈ s.live then .ok s (.clo cur (as.take k) δ (env.mask m) 1 (fun _ => body) 0) else .fault
     | .locl k m body b =>
-      if cur ∈ s.live then eval P j s cur as δ (.cons (.clo cur (as.take k) δ (env.mask m) 1 (fun _ => body) 0) env) b else .fault
+      if cur ∈ s.live then evalWith R P j s cur as δ (.cons (.clo cur (as.take k) δ (env.mask m) 1 (fun _ => body) 0) env) b else .fault
     | .group _ k mask m fs b =>
-      if cur ∈ s.live then eval P j s cur as δ ((selves cur (as.take k) δ (env.mask mask) m fs 0 m).app env) b else .fault
+      if cur ∈ s.live then evalWith R P j s cur as δ ((selves cur (as.take k) δ (env.mask mask) m fs 0 m).app env) b else .fault
     | .app k f xs =>
       match env.get f, pick env xs, callIn cur as k with
       | some vf, some vs, some cur' => match vf with
         | .clo α as' δ' env' m fs i =>
-          if α ∈ s.live then eval P j s cur' as' δ' (vs.app ((selves α as' δ' env' m fs 0 m).app env')) (fs i) else .fault
+          if α ∈ s.live then evalWith R P j s cur' as' δ' ((vs.again cur' (R (fs i))).app ((selves α as' δ' env' m fs 0 m).app env')) (fs i) else .fault
         | .fn c δ' => match P.code c with
-          | some b => eval P j s cur' [] δ' vs b
+          | some b => evalWith R P j s cur' [] δ' (vs.again cur' (R b)) b
           | none => .fault
         | _ => .fault
       | _, _, _ => .fault
     | .call k g ds _ xs => match pick env xs, callIn cur as k, P.code (.glob g) with
-      | some vs, some cur', some b => eval P j s cur' [] (ds.sub δ) vs b
+      | some vs, some cur', some b => evalWith R P j s cur' [] (ds.sub δ) (vs.again cur' (R b)) b
       | _, _, _ => .fault
     | .con lin tag xs => match pick env xs with
       | some vs =>
@@ -452,22 +464,22 @@ def eval (P : Prog) : Nat → St → Nat → List Nat → Dict → Val → Tm �
       | none => .fault
     | .case own i _ _ t f => match env.get i with
       | some (.con (.rgn α) tag fs) =>
-        if α ∈ s.live then eval P j s cur as δ (fs.app env) (if tag then t else f) else .fault
+        if α ∈ s.live then evalWith R P j s cur as δ (fs.app env) (if tag then t else f) else .fault
       | some (.con (.lin l) tag fs) =>
         if s.heap l = 0 then .fault
-        else eval P j (if own then s.free l else s) cur as δ (fs.app env) (if tag then t else f)
+        else evalWith R P j (if own then s.free l else s) cur as δ (fs.app env) (if tag then t else f)
       | _ => .fault
     | .ifz i t f => match env.get i with
-      | some (.int x) => eval P j s cur as δ env (if x = 0 then t else f)
+      | some (.int x) => evalWith R P j s cur as δ env (if x = 0 then t else f)
       | _ => .fault
-    | .lett _ e b => match eval P j s cur as δ env e with
-      | .ok s v => eval P j s cur as δ (.cons v env) b
+    | .lett _ e b => match evalWith R P j s cur as δ env e with
+      | .ok s v => evalWith R P j s cur as δ (.cons v env) b
       | r => r
     | .arena b =>
-      match eval P j { s with live := s.next :: s.live, next := s.next + 1 } cur (as ++ [s.next]) δ env b with
+      match evalWith R P j { s with live := s.next :: s.live, next := s.next + 1 } cur (as ++ [s.next]) δ env b with
       | .ok s' v => .ok { s' with live := s'.live.erase s.next } v
       | r => r
-    | .lend _ b => eval P j s cur as δ env b
+    | .lend _ b => evalWith R P j s cur as δ env b
     | .drop i => match env.get i with
       | some v => match dropVal v s with
         | some s => .ok s (.int 0)
@@ -479,6 +491,9 @@ def eval (P : Prog) : Nat → St → Nat → List Nat → Dict → Val → Tm �
         | none => .fault
       | none => .fault
     | .error => .abort s.log
+
+/-- As a program's written: nothing is made again. -/
+abbrev eval := evalWith fun _ _ => false
 
 /-! ## Typing -/
 

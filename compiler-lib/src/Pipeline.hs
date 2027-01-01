@@ -13,6 +13,7 @@ import Loader                         (LoadedModule)
 import Optimisation                   (Optimisation (..), Optimisations)
 import Optimisation.IdleArenas        (withoutIdleArenas)
 import Optimisation.Inline            (inlineModules)
+import Optimisation.LoopState         (withoutLoopState)
 import Optimisation.Unwrap            (unwrap, wrappers)
 import Optimisation.WithoutClosures   (withoutClosures)
 import Transform.Anf                  (Atom (..), CExpr (..), NExpr (..), NFun (..), NModule (..), anf)
@@ -69,9 +70,15 @@ unwrapWith optimisations mds
     | otherwise                           = id
 
 inlineWith :: (Functor f, Foldable f) => Optimisations -> f Saturated -> f Saturated
-inlineWith optimisations
-    | Inlining `S.member` optimisations = fmap withoutClosures . inlineModules
-    | otherwise                         = id
+inlineWith optimisations = closures . loops . inlining
+    where
+    inlining | Inlining `S.member` optimisations  = inlineModules
+             | otherwise                          = id
+    loops    | LoopState `S.member` optimisations = fmap withoutLoopState
+             | otherwise                          = id
+    -- Both make local functions.
+    closures | any (`S.member` optimisations) [Inlining, LoopState] = fmap withoutClosures
+             | otherwise                                            = id
 
 lower :: Optimisations -> Saturated -> Either ByteString (NModule (MType ByteString) ByteString)
 lower optimisations md = idle <$> (closureConvert md >>= hoist >>= anf)

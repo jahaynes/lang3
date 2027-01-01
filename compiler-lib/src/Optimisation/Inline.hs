@@ -1,4 +1,17 @@
-module Optimisation.Inline ( inlineModules
+module Optimisation.Inline ( E
+                           , M
+                           , callsTo
+                           , children
+                           , copy
+                           , fresh
+                           , inlineModules
+                           , isAtom
+                           , linearType
+                           , occurs
+                           , rewrite
+                           , runNames
+                           , simplified
+                           , size
                            ) where
 
 import Core.Expression  (Expr (..), Op (..), Pattern (..), Term (..), patternVars, takesArguments)
@@ -6,12 +19,13 @@ import Core.FreeVars    (freeVars)
 import Core.Module      (Fun (..), Module (..), TypeSig (..), boolConstructor)
 import Transform.Names  (inlined)
 import TypeSystem.Class (TypeOf (..))
-import TypeSystem.Types (MType (..), tyArr)
+import TypeSystem.Types (MType (..), isLinearName, tyArr)
 
 import           Control.Monad                    (foldM)
 import           Control.Monad.Trans.State.Strict (State, evalState, gets, modify', state)
 import           Data.Bifunctor                   (first)
 import           Data.Foldable                    (toList)
+import           Data.Functor.Identity            (Identity (..))
 import           Data.Graph                       (SCC (..), stronglyConnComp)
 import           Data.Map.Strict                  (Map)
 import qualified Data.Map.Strict as M
@@ -45,7 +59,7 @@ import           Data.String                      (IsString)
 -- else is in the program. So every module that has a copy of a specialisation
 -- is given the same result for it, as linking requires, and a module's code
 -- doesn't depend on what imports it.
-inlineModules :: (Functor f, Foldable f, IsString s, Ord s)
+inlineModules :: (Functor f, Foldable f, IsString s, Ord s, Show s)
               => f (Module (Expr (MType s) s) s)
               -> f (Module (Expr (MType s) s) s)
 inlineModules ms = fmap (\md -> md { getFunDefns = map result (getFunDefns md) }) ms
@@ -154,7 +168,7 @@ candidate e = case e of
             | otherwise                                = Nothing
 
 -- | \f xs. ... map f xt ... as \f ys. let go = \xs. ... go xt ... in go ys.
-loopCandidate :: (IsString s, Ord s) => s -> E s -> M s (Maybe (Candidate s))
+loopCandidate :: (IsString s, Ord s, Show s) => s -> E s -> M s (Maybe (Candidate s))
 loopCandidate self = \case
     e@(Lam t@(MTyArr ts r) ps body)
         | size e <= loopSize
@@ -232,17 +246,34 @@ occurrences e0 = go e0 M.empty
 
     add = M.insertWith (<>)
 
+-- | How many times a variable is used.
+occurs :: Ord s => s -> Expr t s -> Int
+occurs v = go
+    where
+    go = \case
+        Term (Var _ x) -> if x == v then 1 else 0
+        e              -> sum (map go (children e))
+
 -- * Names
 
-fresh :: (IsString s, Ord s) => M s s
-fresh =
-    state (\(Supply n taken) -> let s = inlined n in (s, Supply (n + 1) (S.insert s taken)))
+fresh :: (IsString s, Ord s, Show s) => M s s
+fresh = state next
+    where
+    next (Supply n taken)
+        | s `S.member` taken = next (Supply (n + 1) taken)
+        | otherwise          = (s, Supply (n + 1) (S.insert s taken))
+        where
+        s = inlined n
+
+-- | Given the names that can't be used.
+runNames :: Set s -> M s a -> a
+runNames taken m = evalState m (Supply 0 taken)
 
 -- | Give every variable an expression binds a name of its own: a new one, or
 -- if they needn't all be new, its own unless that's taken. With no name bound
 -- twice, or bound where a top level has it, an expression can be moved
 -- anywhere its variables are bound.
-rename :: (IsString s, Ord s) => Bool -> E s -> M s (E s)
+rename :: (IsString s, Ord s, Show s) => Bool -> E s -> M s (E s)
 rename allNew = go M.empty
     where
     go names = \case
@@ -279,13 +310,19 @@ rename allNew = go M.empty
         POpen c ps    -> POpen c (map (renamePattern names) ps)
         p             -> p
 
-copy :: (IsString s, Ord s) => E s -> M s (E s)
+copy :: (IsString s, Ord s, Show s) => E s -> M s (E s)
 copy = rename True
 
 -- * Simplifying
 
+-- | Simplified on its own, with nothing inlined but its own functions.
+simplified :: (IsString s, Ord s, Show s) => E s -> M s (E s)
+simplified e = do
+    before <- gets (\(Supply _ names) -> names)
+    optimise (freeVars e) M.empty e <* modify' (\(Supply n names) -> Supply n (names <> before))
+
 -- | A top level's parameters stay as they are, and one with none still has none.
-optimise :: (IsString s, Ord s) => Set s -> Map s (Candidate s) -> E s -> M s (E s)
+optimise :: (IsString s, Ord s, Show s) => Set s -> Map s (Candidate s) -> E s -> M s (E s)
 optimise tops candidates e0 = go passes e0 >>= keepValue
     where
     go 0 e = pure e
@@ -305,7 +342,7 @@ optimise tops candidates e0 = go passes e0 >>= keepValue
             pure (Let [(typeOf e, x, e)] (Term (Var (typeOf e) x)))
         | otherwise = pure e
 
-simplify :: (IsString s, Ord s) => Env s -> E s -> M s (E s)
+simplify :: (IsString s, Ord s, Show s) => Env s -> E s -> M s (E s)
 simplify env = \case
 
     Term (Var t v) -> pure $ case M.lookup v (envSubst env) of
@@ -333,7 +370,7 @@ simplify env = \case
 
     BinOp t op a b -> operator t op <$> simplify env a <*> simplify env b
 
-apply :: (IsString s, Ord s) => Env s -> MType s -> E s -> [E s] -> M s (E s)
+apply :: (IsString s, Ord s, Show s) => Env s -> MType s -> E s -> [E s] -> M s (E s)
 apply env t f xs =
     case f of
         Lam (MTyArr ts _) ps b | not (null ps), length ps == length xs ->
@@ -387,7 +424,7 @@ apply env t f xs =
         Just KnownCon{} -> True
         _               -> False
 
-simplifyLet :: (IsString s, Ord s) => Env s -> [(MType s, s, E s)] -> E s -> M s (E s)
+simplifyLet :: (IsString s, Ord s, Show s) => Env s -> [(MType s, s, E s)] -> E s -> M s (E s)
 simplifyLet env bs body
 
     | any (`S.member` foldMap (\(_, _, e) -> freeVars e) bs) names =
@@ -406,6 +443,7 @@ simplifyLet env bs body
     single t n e
         | unused, total e = simplify env body
         | usedOnce, not (isAtom e), Just body' <- plug n e body = simplify env body'
+        | linearType t, movable e, Just body' <- moved n t e body = simplify env body'
         | otherwise = do
             (outer, e')  <- floated <$> simplify env e
             (fields, e'') <- atomicFields e'
@@ -418,7 +456,10 @@ simplifyLet env bs body
 
         bound e'
             | isAtom e' = simplify env { envSubst = M.insert n e' (envSubst env) } body
-            | otherwise = Let [(t, n, e')] <$> simplify (knowing n e' env) body
+            | otherwise = do
+                (inner, e'') <- sameConstructor e'
+                body' <- simplify (knowing n e'' env) body
+                lets inner <$> fromMaybe (pure (Let [(t, n, e'')] body')) (caseOfLet t n e'' body')
 
     knowing n e = case e of
         Lam {}         -> know n (KnownLam e)
@@ -465,6 +506,84 @@ plug x e = go
         DataCon _ _ (_ : _) -> True
         _                   -> False
 
+-- | What's linear isn't in an arena, and is used once. So a constructor of one can be made
+-- where it's used, whatever is done before that, even if an arena is left or freed:
+--
+--     let got = Yield y            ~>   let _ = arenaFree each
+--     let _ = arenaFree each            case y of z -> ...
+--     open got of Yield z -> ...
+--
+-- It goes along with the only use there is, so it's never made without being opened, or
+-- opened without being made. It isn't put in a function, which could be called more than once
+-- or not at all, or in a constructor, whose fields are better as atoms.
+--
+-- If several alternatives of a case use it, it's made in each.
+moved :: Ord s => s -> MType s -> E s -> E s -> Maybe (E s)
+moved x t e = go
+    where
+    go body = case body of
+        Term (Var _ v) | v == x -> Just e
+        Case ct s alts
+            | uses body > 1, isCon, uses s == 0 -> Just (Case ct s [ (p, if uses b == 0 then b else Let [(t, x, e)] b) | (p, b) <- alts ])
+        App ty f xs             -> list (f : xs) >>= \case
+            f' : xs' -> Just (App ty f' xs')
+            []       -> Nothing
+        DataCon ty c xs
+            | any isX xs        -> Nothing
+            | otherwise         -> DataCon ty c <$> list xs
+        BinOp ty op a b         -> list [a, b] >>= \case
+            [a', b'] -> Just (BinOp ty op a' b')
+            _        -> Nothing
+        Case ct s alts          -> list (s : map snd alts) >>= \case
+            s' : es -> Just (Case ct s' (zip (map fst alts) es))
+            []      -> Nothing
+        Let bs b                -> list (b : [ r | (_, _, r) <- bs ]) >>= \case
+            b' : rs -> Just (Let [ (ty, n, r) | ((ty, n, _), r) <- zip bs rs ] b')
+            []      -> Nothing
+        _                       -> Nothing
+
+    -- All of its uses have to be in one of them.
+    list ys = case [ k | (k, y) <- zip [0 :: Int ..] ys, uses y > 0 ] of
+        [k] | (before, y : after) <- splitAt k ys -> (\y' -> before <> (y' : after)) <$> go y
+        _                                         -> Nothing
+
+    uses = occurs x
+
+    isCon = case e of
+        DataCon {} -> True
+        _          -> False
+
+    isX = \case
+        Term (Var _ v) -> v == x
+        _              -> False
+
+-- | A constructor of atoms, or a choice of them that reads nothing from memory, as what it
+-- read might have been freed by then.
+movable :: (IsString s, Eq s) => E s -> Bool
+movable = \case
+    DataCon _ _ xs -> all isAtom xs
+    Case _ s alts  -> unread s && covers (map fst alts) && all (movable . snd) alts
+    _              -> False
+    where
+    unread e = typeOf e == MTyCon "Bool" && case e of
+        BinOp _ op a b -> op `notElem` [Plus, Minus, Times, Div] && operand a && operand b
+        _              -> isAtom e
+
+    operand e = (isAtom e && typeOf e `elem` [MTyCon "Int", MTyCon "Word", MTyCon "Bool"]) || unread e
+
+    covers ps = all simple ps && (PWild `elem` ps || all (\b -> PDataCon (boolConstructor b) [] `elem` ps) [True, False])
+
+    simple = \case
+        PWild         -> True
+        PDataCon _ [] -> True
+        _             -> False
+
+linearType :: Show s => MType s -> Bool
+linearType = \case
+    MTyCon c   -> isLinearName c
+    MTyApp t _ -> linearType t
+    _          -> False
+
 -- * Case
 
 data Match s
@@ -510,7 +629,7 @@ matches known = go
         _                          -> Unsure
 
 -- | The scrutinee is simplified, and a constructor's fields are atoms.
-simplifyCase :: (IsString s, Ord s) => Env s -> MType s -> E s -> [(Pattern s, E s)] -> M s (E s)
+simplifyCase :: (IsString s, Ord s, Show s) => Env s -> MType s -> E s -> [(Pattern s, E s)] -> M s (E s)
 simplifyCase env t s alts
 
     -- case e == False of True -> a; False -> b
@@ -570,16 +689,29 @@ simplifyCase env t s alts
 --         ~>   case a of p -> x; q -> y
 --
 -- unless that would copy an alternative that isn't small.
-caseOfCase :: (IsString s, Ord s) => MType s -> E s -> [(Pattern s, E s)] -> Maybe (M s (E s))
-caseOfCase t s alts = case s of
-    Case {} | Just picks <- traverse pick (results s), affordable picks -> Just (push s)
+caseOfCase :: (IsString s, Ord s, Show s) => MType s -> E s -> [(Pattern s, E s)] -> Maybe (M s (E s))
+caseOfCase t s alts = do
+    pick <- picks s alts
+    Just (pushed t (\e -> copy (Case t e (pick e))) s)
+
+-- | The same, for what's used again after it's matched on:
+--
+--     let x = case a of p -> LT; q -> GT      ~>   case a of p -> let x = LT in f x
+--     case x of LT -> f x; GT -> y                           q -> let x = GT in y
+caseOfLet :: (IsString s, Ord s, Show s) => MType s -> s -> E s -> E s -> Maybe (M s (E s))
+caseOfLet t x e = \case
+    Case ct s@(Term (Var _ v)) alts | v == x -> do
+        pick <- picks e alts
+        Just (pushed ct (\r -> copy (Let [(t, x, r)] (Case ct s (pick r)))) e)
+    _ -> Nothing
+
+-- | The alternative that each result of a case would pick, if that's known of all of them,
+-- and none that isn't small would be copied.
+picks :: (IsString s, Ord s) => E s -> [(Pattern s, E s)] -> Maybe (E s -> [(Pattern s, E s)])
+picks s alts = case s of
+    Case {} | Just ks <- traverse pick (results s), affordable ks -> Just (\e -> [ alts !! k | Just k <- [pick e] ])
     _ -> Nothing
     where
-    results = \case
-        Let _ b     -> results b
-        Case _ _ as -> concatMap (results . snd) as
-        e           -> [e]
-
     pick e = go (0 :: Int) alts
         where
         go _ [] = Nothing
@@ -599,13 +731,60 @@ caseOfCase t s alts = case s of
         Term _         -> True
         _              -> False
 
-    affordable picks = and [ count <= (1 :: Int) || size (snd (alts !! k)) <= sharedAltSize
-                           | (k, count) <- M.toList (M.fromListWith (+) [ (k, 1) | k <- picks ]) ]
+    affordable ks = and [ count <= (1 :: Int) || size (snd (alts !! k)) <= sharedAltSize
+                        | (k, count) <- M.toList (M.fromListWith (+) [ (k, 1) | k <- ks ]) ]
 
-    push = \case
-        Let bs b     -> Let bs <$> push b
-        Case _ e as  -> Case t e <$> traverse (\(p, b) -> (,) p <$> push b) as
-        e            -> copy (Case t e [ alts !! k | Just k <- [pick e] ])
+-- | What an expression can give, from each way through it.
+results :: Expr t s -> [Expr t s]
+results = \case
+    Let _ b     -> results b
+    Case _ _ as -> concatMap (results . snd) as
+    e           -> [e]
+
+-- | Change each of the 'results', to something of the type given.
+pushed :: Applicative f => t -> (Expr t s -> f (Expr t s)) -> Expr t s -> f (Expr t s)
+pushed t f = go
+    where
+    go = \case
+        Let bs b    -> Let bs <$> go b
+        Case _ e as -> Case t e <$> traverse (\(p, b) -> (,) p <$> go b) as
+        e           -> f e
+
+-- | A case that gives the same constructor every way, with only one field that differs, is
+-- that constructor of a case:
+--
+--     case a of p -> More x; q -> More y   ~>   let f = case a of p -> x; q -> y
+--                                               More f
+--
+-- so that what it's put in knows which it is.
+sameConstructor :: (IsString s, Ord s, Show s) => E s -> M s ([[(MType s, s, E s)]], E s)
+sameConstructor e = case (e, results e) of
+    (Case {}, rs@(DataCon t c xs : _ : _))
+        | Just rows <- traverse (fieldsOf c) rs
+        , [k] <- [ j | j <- [0 .. length xs - 1], differs (map (!! j) rows) ]
+        , ty <- typeOf (xs !! k), ty /= MTyCon "?" -> do
+            f <- fresh
+            pure ( [[(ty, f, runIdentity (pushed ty (Identity . fieldAt k) e))]]
+                 , DataCon t c [ if j == k then Term (Var ty f) else x | (j, x) <- zip [0 ..] xs ] )
+    _ -> pure ([], e)
+    where
+    fieldsOf c = \case
+        DataCon _ d ys | c == d -> Just ys
+        _                       -> Nothing
+
+    fieldAt k = \case
+        DataCon _ _ ys -> ys !! k
+        r              -> r
+
+    -- One that isn't an atom is evaluated where it is, before the constructor's made.
+    differs ys = not (all isAtom ys) || or (zipWith (/=) ys (drop 1 ys)) || any (`S.member` inside) [ v | Term (Var _ v) <- ys ]
+
+    inside = binders e
+
+    binders = \case
+        Let bs b      -> S.fromList [ n | (_, n, _) <- bs ] <> binders b
+        Case _ _ alts -> foldMap (\(p, b) -> S.fromList (patternVars p) <> binders b) alts
+        _             -> S.empty
 
 -- * Operators
 
@@ -703,7 +882,7 @@ floated = \case
     e        -> ([], e)
 
 -- | A constructor whose fields are atoms, given what they're bound to.
-atomicFields :: (IsString s, Ord s) => E s -> M s ([[(MType s, s, E s)]], E s)
+atomicFields :: (IsString s, Ord s, Show s) => E s -> M s ([[(MType s, s, E s)]], E s)
 atomicFields = \case
     DataCon t c xs | not (all isAtom xs) -> do
         (bs, xs') <- foldM field ([], []) xs

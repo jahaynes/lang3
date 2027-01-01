@@ -510,7 +510,7 @@ use sigs ctx = go
             Just (Own t)    -> t
             Just (Viewed _ t) -> t
             _ -> case M.lookup v (sgFunctions sigs) of
-                Just (Scheme _ s) -> overlay (tidy s) (tidy (nodeType n))
+                Just (Scheme says s) -> overlay (plainly (anyIn sigs says) (tidy s)) (tidy (nodeType n))
                 Nothing           -> tidy (nodeType n)
         App _ f xs     -> after (length xs) <$> marked f
         DataCon n c xs ->
@@ -518,6 +518,19 @@ use sigs ctx = go
                 rest  = drop (length xs) (fieldsOf sigs c whole)
             in pure (if null rest then whole else TyArr rest mempty whole)
         _ -> pure (written e)
+
+    -- What's of a plain a can be kept, even from a view a, so a function there can't have views
+    -- in it. With the view left on, it would be a view (b -> c), which can:
+    --
+    --     back : view a -> a
+    --     let view g = \n. look file + n
+    --     back g
+    plainly any' = \case
+        TyView (TyVar a) | a `S.notMember` any' -> TyVar a
+        TyView t      -> TyView (plainly any' t)
+        TyArr ps e t  -> TyArr (map (plainly any') ps) e (plainly any' t)
+        TyApp f x     -> TyApp (plainly any' f) (plainly any' x)
+        t             -> t
 
     -- With the views that are written on it, if it's a lambda.
     written e = writtenViews e (tidy (typeAt e))

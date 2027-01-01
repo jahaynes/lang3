@@ -1785,7 +1785,7 @@ needsMoreThan maxCalls src =
             Right ok           -> assertFailure [i|#{stage}, #{show optimisations}: #{if ok then "ran" else "failed" :: String}, without overflowing the stack|]
 
 everyWay :: [Optimisations]
-everyWay = map S.fromList [[], [Inlining], [Unwrapping], [Inlining, Unwrapping]]
+everyWay = map S.fromList [[], [Inlining], [LoopState], [Unwrapping], [Inlining, Unwrapping], [minBound ..]]
 
 runsOptimised :: Int -> [LoadedModule] -> [ByteString] -> [ByteString] -> String -> Optimisations -> Assertion
 runsOptimised maxCalls mods input output expected optimisations = do

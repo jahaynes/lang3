@@ -14,10 +14,11 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 936 in compiler-lib, 158 in interpreters, 192 in codegen
+    stack test                          # 946 in compiler-lib, 158 in interpreters, 194 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
+    L3C=/path/to/l3c proofs/fuzz/examples.py    # the proofs' examples, given to the compiler
     proofs/fuzz/planted.sh              # each has some faults, but for Contain
 
 Linear's seeds up to about 30,000 have been used in places, so start higher to find something new. To make a program
@@ -33,6 +34,14 @@ compiler, the stdlib and `proofs/core/Infer.lean` now follow. `map` is pure, `tr
 **Decided on 2026-12-30:**
 
 - The dataflow pass is gone, and inlining (`Inline.hs`, `WithoutClosures.hs` and `IdleArenas.hs`) stays.
+  Since 2026-12-31 it makes a linear constructor where it's used (`moved` in `Inline.hs`), so one that's opened in the same
+  turn of a loop is never made.
+- `Optimisation/LoopState.hs`, new on 2026-12-31, gives a loop the fields of a constructor that it takes apart each time, so a
+  stream's state isn't made for each element: `take`, `map`, `filter` and `fold` are the loop that would be written by hand.
+  `l3c --no-loop-state` leaves it out. With two takes, only the first one's count is done. What's ordinary is left alone if
+  the loop needs it whole. `proofs/fuzz/loops.py 1 200` tests it, as `Fuzz` and `Linear` don't make such loops.
+  A linear constructor only counts if it's written in the call: one that's named and viewed first would never be freed.
+  That making ordinary state again is safe is proved, of a model of it, in `proofs/core/Moved.lean`.
 - `data` or `newtype` starts a type's definition, after `linear` if it's always linear: `linear newtype File = File Int`.
   A newtype costs nothing: `Optimisation/Unwrap.hs` takes it off, in values and in types, after everything's checked. One
   that's made from itself stays as `data`. `l3c --no-unwrap` leaves them all. The proof has no newtypes, as to the checker one is `data`.

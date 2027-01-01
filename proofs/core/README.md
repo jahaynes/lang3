@@ -6,6 +6,7 @@
 |---|---|
 | `Language.lean` | Types, terms, an evaluator that faults on any misuse of memory, and the typing rules |
 | `Soundness.lean` | `safety`: what's well typed never faults, leaks nothing linear, and does no IO if it's pure. `top_once`: a top-level value is only made once |
+| `Moved.lean` | A call's ordinary arguments can be made again in the arena that it's called in, as `Optimisation/LoopState.hs` does. `moved_safe`: that never faults or leaks. `moved_same`: it gives the same, and says the same. It's of a model of that pass, and not of its code |
 | `Check.lean` | A checker that runs. `accepted_safe`: what it accepts is safe |
 | `Infer.lean` | Hindley-Milner inference in front of the checker. Not proved: the checker looks at what it gives |
 | `Examples.lean` | Programs that are accepted and refused, some of them run without the checker to show the fault |
@@ -75,6 +76,9 @@
     local. In memory they'd refer to each other. Here a function has the code of its whole group instead, and a call gives it
     all of them, so no value has itself in it. Only the code differs between them, so they're all there or none is.
 
+`../fuzz/examples.py` gives every example here to the real compiler too, and says where it doesn't agree. The few places
+where it's known not to are listed there, with why.
+
 A lambda's marks (which parameters it views, and whether it may capture views) come from the type of what it's given to,
 or are written.
 
@@ -92,6 +96,7 @@ or are written.
 - The allocator. Here a freed cell's number is never used again, so that nothing uses a freed cell is what's proved. That the
   allocator can then give its memory to another is taken for granted
 - Freeing an arena before a tail call
+- An `Int` that's too big. Here they're unbounded, and in the compiler that ends the program, as `error` does
 - C functions. The compiler believes a `view` on one's parameter, so C that gives back or keeps what it only views is unsafe
 - Giving a function only some of its arguments
 - `Cons @tmp x xs`, which puts a constructor's cell in an arena

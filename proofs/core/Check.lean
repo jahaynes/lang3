@@ -915,7 +915,7 @@ theorem accepted_safe {ds : List Decl} {A : AProg} {g : Nat} {σ : AScheme} {b :
   have hD := data_sound h.1.1.1
   obtain ⟨_, S, t, hd⟩ := hP.glob g σ.erase b.erase (by simp [progOf, hg])
   have t' := t.sub hD (Δ' := none') (θ := fun _ => .int) (η := fun e => [.var e]) ⟨fun _ _ h => at_int hv h, hD.drop⟩
-  have r := run hD hP j (s := .start) (cur := 0) (as := []) (env := .nil) (F := fun _ => 0) t'
+  have r := run (R := fun _ _ => false) hD hP j (s := .start) (cur := 0) (as := []) (env := .nil) (F := fun _ => 0) t'
     (by simp only [AScheme.erase, hc]; exact .nil) rfl
     (by simp [AScheme.erase, hp, params]; trivial) St.start_ok (by simp [St.start]) (by simp)
     (by simp [St.start, AScheme.erase, hp, params, owns])

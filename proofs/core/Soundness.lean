@@ -11,7 +11,7 @@
 import Language
 namespace Core
 
-variable {D : Data} {P : Prog}
+variable {D : Data} {P : Prog} {R : Moves}
 
 /-! ## What a value may need -/
 
@@ -1167,6 +1167,67 @@ theorem take_sub {k N x : Nat} {as : List Nat} (h : k ≤ N) (m : x ∈ as.take 
   rw [show as.take k = (as.take N).take k by rw [List.take_take, Nat.min_eq_left h]] at m
   exact List.mem_of_mem_take m
 
+/-! ## What's made again for a call -/
+
+theorem again_none {cur} : ∀ {v : Val}, v.again cur (fun _ => false) = v
+  | .int _ | .nil | .fn _ _ | .clo _ _ _ _ _ _ _ => rfl
+  | .con (.rgn _) _ _ | .con (.lin _) _ _ => by simp [Val.again, again_none]
+  | .cons _ _ => by simp [Val.again, again_none]
+
+theorem again_ids {cur x} : ∀ {v : Val} {m}, (v.again cur m).ids x = v.ids x
+  | .int _, _ | .nil, _ | .fn _ _, _ | .clo _ _ _ _ _ _ _, _ => rfl
+  | .con (.rgn _) _ _, _ | .con (.lin _) _ _, _ => by simp [Val.again, Val.ids, again_ids]
+  | .cons _ _, _ => by simp [Val.again, Val.ids, again_ids]
+
+/-- It needs nothing new but the call's arena, which what a call gives may always need. -/
+theorem again_inside {cur} {A : Nat → Prop} (hc : A cur) : ∀ {v : Val} {m}, v.inside A → (v.again cur m).inside A
+  | .int _, _, h | .nil, _, h | .fn _ _, _, h | .clo _ _ _ _ _ _ _, _, h => h
+  | .con (.lin _) _ fs, _, h => again_inside (v := fs) hc h
+  | .con (.rgn _) _ fs, m, h => by
+    refine ⟨?_, again_inside (v := fs) hc h.2⟩
+    split
+    · exact hc
+    · exact h.1
+  | .cons _ _, _, h => ⟨again_inside hc h.1, again_inside hc h.2⟩
+
+theorem VT.again {cur v τ} (h : VT D P v τ) : ∀ {m}, VT D P (v.again cur m) τ := by
+  induction h with
+  | int => exact .int
+  | nil => exact .nil
+  | cons _ _ i j => exact .cons i j
+  | @con _ _ _ _ p a _ c d ih =>
+    intro m
+    cases p with
+    | lin l => exact .con a ih (fun _ h => by cases h) (fun _ _ => d l rfl)
+    | rgn α => exact .con a ih (fun _ _ => c α rfl) (fun _ h => by cases h)
+  | clo a b c d e f g h => exact .clo a b c d e f g h
+  | fn a b c d e => exact .fn a b c d e
+
+theorem Good.again {live F cur} (hc : cur ∈ live) : ∀ {Γ v m}, Good D P live F Γ v → Good D P live F Γ (v.again cur m)
+  | [], .nil, _, _ => trivial
+  | s :: _, .cons _ _, _, g => ⟨by
+      cases s with
+      | own => exact ⟨g.1.1.again, again_inside hc g.1.2⟩
+      | view => exact ⟨g.1.1.again, again_inside hc g.1.2.1, fun x h => g.1.2.2 x (by rwa [again_ids] at h)⟩
+      | gone => trivial, Good.again hc g.2⟩
+
+theorem again_owns {cur x} : ∀ {Γ v m}, owns Γ (v.again cur m) x = owns Γ v x
+  | [], v, _ => by simp [owns]
+  | s :: _, .cons _ _, _ => by cases s <;> simp [Val.again, owns, again_ids, again_owns]
+  | _ :: _, .int _, _ | _ :: _, .nil, _ | _ :: _, .fn _ _, _ | _ :: _, .clo _ _ _ _ _ _ _, _ => rfl
+  | _ :: _, .con (.rgn _) _ _, _ | _ :: _, .con (.lin _) _ _, _ => by simp [Val.again, owns]
+
+theorem again_get {cur} : ∀ {v : Val} {i w m}, (v.again cur m).get i = some w → ∃ w' m', v.get i = some w' ∧ w = w'.again cur m'
+  | .cons v _, 0, _, _, h => by simp only [Val.again, Val.get, Option.some.injEq] at h; exact ⟨v, _, rfl, h.symm⟩
+  | .cons _ r, i + 1, _, _, h => again_get (v := r) (i := i) h
+  | .int _, _, _, _, h | .nil, _, _, _, h | .fn _ _, _, _, _, h | .clo _ _ _ _ _ _ _, _, _, _, h => by simp [Val.again, Val.get] at h
+  | .con (.rgn _) _ _, _, _, _, h | .con (.lin _) _ _, _, _, _, h => by simp [Val.again, Val.get] at h
+
+theorem again_got {cur} {A : Nat → Prop} (hc : A cur) {v : Val} {i w m} (h : ∀ w, v.get i = some w → w.inside A)
+    (e : (v.again cur m).get i = some w) : w.inside A := by
+  obtain ⟨w', _, a, rfl⟩ := again_get e
+  exact again_inside hc (h _ a)
+
 /-! ## Running a program -/
 
 /-- What's true once something has been run. -/
@@ -1211,7 +1272,7 @@ theorem owns_scope (hD : D.Ok) {live live' F F' Γ env x} : ∀ {S T fs}, S.leng
 /-- What a well-typed expression does, for any number of steps. -/
 theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε Γ' F}, HasTy D P none' Ψ n Γ e τ ε Γ' → DT D P none' [] δ (.many Ψ) → as.length = n →
     Good D P s.live F Γ env → s.Ok D P → cur ∈ s.live → (∀ a ∈ as, a ∈ s.live) → (∀ x, s.heap x = owns Γ env x + F x) →
-    Post D P s cur as env e τ ε Γ Γ' F (eval P j s cur as δ env e) := by
+    Post D P s cur as env e τ ε Γ Γ' F (evalWith R P j s cur as δ env e) := by
   intro j
   induction j with
   | zero => intros; trivial
@@ -1225,12 +1286,12 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
       HasTy D P none' Ψ n (T ++ Γ₁) e τ ε (S ++ Γ') → as.length = n → S.length = T.length → (∀ x ∈ S, x.done D none') →
       Good D P s.live F T fs → Good D P s.live F Γ₁ env → s₁.Ok D P → cur ∈ s.live → (∀ a ∈ as, a ∈ s.live) → Shrinks Γ Γ₁ →
       (∀ x, s₁.heap x = owns T fs x + owns Γ₁ env x + F x) →
-      Post D P s cur as env e' τ ε Γ Γ' F (eval P j s₁ cur as δ (fs.app env) e) := by
+      Post D P s cur as env e' τ ε Γ Γ' F (evalWith R P j s₁ cur as δ (fs.app env) e) := by
     intro n s s₁ T S Γ₁ fs e e' F hl hg q₁ q₂ h hn hS hd gT g₁ ok hc ha hs hh
     have := ih (F := F) (s := s₁) (cur := cur) h hδ hn (by rw [hl]; exact gT.append g₁) ok (by rw [hl]; exact hc) (by rw [hl]; exact ha)
       (fun x => by rw [hh, own_append gT])
     revert this
-    cases eval P j s₁ cur as δ (fs.app env) e with
+    cases evalWith R P j s₁ cur as δ (fs.app env) e with
     | timeout => exact id
     | fault => exact id
     | abort l => exact fun x h => (x h).trans (hg h)
@@ -1250,18 +1311,19 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
       (∀ x, owns Γ env x = owns (params ps) vs x + owns Γ' env x) →
       (∀ A : Nat → Prop, A 0 ∧ A cur → (∀ a ∈ as, A a) → Clean A (fun _ => true) Γ env → vs.inside A ∧ env'.inside A ∧ (A 0 ∧ A cur') ∧ ∀ a ∈ as', A a) →
       (∀ (A : Nat → Prop) N K, A 0 ∧ A cur → (∀ a ∈ as.take N, A a) → Clean A K Γ env → clean N K (.app k f xs) → vs.inside A ∧ env'.inside A ∧ (A 0 ∧ A cur') ∧ ∀ a ∈ as', A a) →
-      Post D P s cur as env (.app k f xs) r ε Γ Γ' F (eval P j s cur' as' δ' (vs.app env') body) := by
+      Post D P s cur as env (.app k f xs) r ε Γ Γ' F (evalWith R P j s cur' as' δ' ((vs.again cur' (R body)).app env') body) := by
     intro Ψ' δ' vs ps ε' r body T S cur' as' env' k f xs h hδ' hd g₁ g₂ h0 hε hc ha hs ho n₁ n₂
-    have := ih h hδ' rfl (g₁.append g₂) ok hc ha (fun x => by rw [hh, ho, own_append g₁, h0]; omega)
+    have g₁ := g₁.again (m := R body) hc
+    have := ih h hδ' rfl (g₁.append g₂) ok hc ha (fun x => by rw [hh, ho, own_append g₁, h0, again_owns]; omega)
     revert this
-    cases eval P j s cur' as' δ' (vs.app env') body with
+    cases evalWith R P j s cur' as' δ' ((vs.again cur' (R body)).app env') body with
     | timeout => exact id
     | fault => exact id
     | abort l => exact fun x h => x fun m => h (hε _ m)
     | ok s' v =>
       rintro ⟨a, b, c, d, e₁, f, g', i, _⟩
       have all : ∀ A : Nat → Prop, (vs.inside A ∧ env'.inside A ∧ (A 0 ∧ A cur') ∧ ∀ a ∈ as', A a) → v.inside A := fun A h => by
-        refine i A h.2.2.1 h.2.2.2 (Clean.all g₁ h.1 ?_)
+        refine i A h.2.2.1 h.2.2.2 (Clean.all g₁ (again_inside h.2.2.1.2 h.1) ?_)
         exact fun i s v _ _ _ e => get_inside h.2.1 e
       refine ⟨a, b, c, d, hs, fun x => ?_, fun h => g' fun m => h (hε _ m), fun A k₁ k₂ k₃ => all A (n₁ A k₁ k₂ k₃), fun A N K _ k₁ k₂ k₃ k₄ => all A (n₂ A N K k₁ k₂ k₃ k₄)⟩
       rw [f, own_done hD ((g₁.append g₂).shrink e₁) hd]; show _ + 0 + (_ + _) = _; omega
@@ -1281,19 +1343,19 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
   cases h with
   | var a =>
     obtain ⟨v, hv, ht, hi, hs, ho⟩ := a.run hD g
-    simp only [eval, hv]
+    simp only [evalWith, hv]
     exact ⟨ht, hi, rfl, ok, hs, fun x => by rw [hh, ho], fun _ => rfl, fun A _ _ c => a.clean c rfl hv, fun A N K _ _ _ c k => a.clean c k hv⟩
   | lit => exact ⟨.int, trivial, rfl, ok, .refl _, fun x => by simp [hh, Val.ids], fun _ => rfl, fun _ _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial⟩
   | arith a b =>
     obtain ⟨v, hv, ht, _⟩ := a.run g
     obtain ⟨w, hw, ht', _⟩ := b.run g
     obtain ⟨_, rfl⟩ := ht.of_int; obtain ⟨_, rfl⟩ := ht'.of_int
-    simp only [eval, hv, hw]
+    simp only [evalWith, hv, hw]
     exact ⟨.int, trivial, rfl, ok, .refl _, fun x => by simp [hh, Val.ids], fun _ => rfl, fun _ _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial⟩
   | say a b =>
     obtain ⟨v, hv, ht, _⟩ := a.run g
     obtain ⟨_, rfl⟩ := ht.of_int
-    simp only [eval, hv]
+    simp only [evalWith, hv]
     exact ⟨.int, trivial, rfl, ⟨ok.live, ok.once, ok.fresh, ok.root, ok.tops⟩, .refl _, fun x => by simp [hh, Val.ids], fun h => absurd b h, fun _ _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial⟩
   | glob θ η a b c =>
     obtain ⟨l, S, hb, hd⟩ := hP.glob _ _ _ a
@@ -1306,7 +1368,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     obtain ⟨hp, hε, hd, hok⟩ := hP.top _ _ _ a
     have c' := c.close hδ
     have hd' : has D .dup none' (σ.r.sub θ η) := Inst.at (Δ := σ.caps) ⟨b, hD.drop⟩ hd
-    simp only [eval]
+    simp only [evalWith]
     split
     · -- It's been made, and what it is does for these types too.
       rename_i v hv
@@ -1324,13 +1386,13 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
         · exact ok.tops _ _ _ h⟩
       have made : ∀ θ' η', (∀ a c, σ.caps a c → has D c none' (θ' a)) → DT D P none' [] (ds.sub δ) (.many (σ.preds.map (psub θ' η'))) →
           ∃ S, Post D P (s.mark g₀ (ds.sub δ) .busy) 0 [] .nil body (σ.r.sub θ' η') [] [] S (fun x => owns Γ env x + F x)
-            (eval P j (s.mark g₀ (ds.sub δ) .busy) 0 [] (ds.sub δ) .nil body) := fun θ' η' b' c' => by
+            (evalWith R P j (s.mark g₀ (ds.sub δ) .busy) 0 [] (ds.sub δ) .nil body) := fun θ' η' b' c' => by
         obtain ⟨S, t, _⟩ := hok.at hD (θ := θ') (η := η') b'
         rw [hp, hε] at t
         exact ⟨S, ih t c' rfl trivial ok₁ ok.root (by simp) (fun x => by simpa [St.mark, owns, params, Ty.sub] using hh x)⟩
       obtain ⟨S, this⟩ := made θ η b c'
       revert this made
-      cases eval P j (s.mark g₀ (ds.sub δ) .busy) 0 [] (ds.sub δ) .nil body with
+      cases evalWith R P j (s.mark g₀ (ds.sub δ) .busy) 0 [] (ds.sub δ) .nil body with
       | timeout => exact fun _ => id
       | fault => exact fun _ => id
       | abort l => exact fun _ x _ => x (by simp)
@@ -1350,7 +1412,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     have a' := a.close hδ
     have d' := d.close hδ
     generalize hg : Goal.one c₀ (θ 0) = g₀ at a'
-    simp only [eval]
+    simp only [evalWith]
     generalize d₀.sub δ = D₀ at a' ⊢
     cases a' with
     | param h => simp at h
@@ -1381,7 +1443,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     have ha' : ∀ a ∈ as.take k, a ∈ s.live := fun x m => ha x (List.mem_of_mem_take m)
     rw [hn'] at b
     have hv := VT.clo (α := cur) (as := as.take k) (loc := false) (loc' := false) (m := 1) (i := 0) (ps := fun _ => _) (ε' := fun _ => _) (r := fun _ => _) (fs := fun _ => _) (S := fun _ => _) (ε := _) ht hk (fun _ _ => b) (fun _ _ => d) (by simp) (fun _ h => h) hδ Nat.one_pos
-    simp only [eval, hc, ite_true]
+    simp only [evalWith, hc, ite_true]
     exact ⟨hv, ⟨hc, ha', hi⟩, rfl, ok, .refl _, fun x => by simp [hh, hv.dup hD rfl], fun _ => rfl,
       fun A x y c => ⟨x.2, fun z m => y z (List.mem_of_mem_take m), a.clean c (held_true _)⟩,
       fun A N K _ x y c q => by
@@ -1394,7 +1456,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     have ha' : ∀ a ∈ as.take k, a ∈ s.live := fun x m => ha x (List.mem_of_mem_take m)
     rw [hn'] at b
     have hv := VT.clo (α := cur) (as := as.take k) (loc := true) (loc' := true) (m := 1) (i := 0) (ps := fun _ => _) (ε' := fun _ => _) (r := fun _ => _) (fs := fun _ => _) (S := fun _ => _) ht hk (fun _ _ => b) (fun _ _ => d) (by simp) (fun _ h => h) hδ Nat.one_pos
-    simp only [eval, hc, ite_true]
+    simp only [evalWith, hc, ite_true]
     exact scope (T := [_]) (S := [_]) (fs := .cons _ .nil) rfl (fun _ => rfl) (fun A x y c => ⟨⟨x.2, fun z m => y z (List.mem_of_mem_take m), a.clean c (held_true _)⟩, trivial⟩)
       (fun A N K _ x y c q => ⟨_, rfl, one fun h => by
         simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -1408,7 +1470,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     rw [hn'] at b
     have hv : ∀ i, i < m → VT D P (.clo cur (as.take k) δ (env.mask mask) m fs i) (.arr loc (ps i) (ε' i) (r i)) :=
       fun i h => .clo ht hk b d id (fun _ h => h) hδ h
-    simp only [eval, hc, ite_true]
+    simp only [evalWith, hc, ite_true]
     have gs := selves_good (F := F) hv ⟨hc, ha', hi⟩ (fun _ => hf) (m := m) (i := 0) (by omega)
     exact scope (T := group loc ps ε' r 0 m) rfl (fun _ => rfl)
       (fun A x y c => selves_inside ⟨x.2, fun z m => y z (List.mem_of_mem_take m), a.clean c (held_true _)⟩)
@@ -1424,7 +1486,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     obtain ⟨vs, hvs, _, _, hs, gv, ho⟩ := d.run hD g
     obtain ⟨vf, hvf, ht, hi, hf⟩ := a.run (g.shrink hs)
     obtain ⟨cur', hk, hc', called, called'⟩ := callee c
-    simp only [eval, hvf, hvs, hk]
+    simp only [evalWith, hvf, hvs, hk]
     cases ht with
     | con h => simp [Ty.isData] at h
     | clo t k' h d' l m hδ' hi' =>
@@ -1453,7 +1515,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
         (fun A N K x y w q => by
           simp only [clean, Bool.and_eq_true] at q
           exact ⟨d.clean hD g w q.2.2 hvs, trivial, called' A N x y q.1, by simp⟩)
-      rwa [show vs.app .nil = vs from good_app_nil gv] at this
+      rwa [show (vs.again cur' _).app .nil = vs.again cur' _ from good_app_nil (gv.again hc')] at this
   | call θ η a b c e hk d q =>
     rename_i g₀ σ body ds k xs ms
     obtain ⟨vs, hvs, _, _, hs, gv, ho⟩ := d.run hD g
@@ -1461,27 +1523,27 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     obtain ⟨l, S, hb, hd⟩ := hP.glob _ _ _ a
     have hb' := hb.sub hD (η := η) (Δ' := none') ⟨b, hD.drop⟩
     rw [← params_sub θ η l] at hb'
-    have := ih (as := []) (cur := cur') hb' (c.close hδ) rfl gv ok hc' (by simp) (fun x => by rw [hh, ho]; omega)
-    simp only [eval, hvs, hk', Prog.code, a, Option.map_some]
+    have := ih (as := []) (cur := cur') hb' (c.close hδ) rfl (gv.again (m := R body) hc') ok hc' (by simp) (fun x => by rw [hh, ho, again_owns]; omega)
+    simp only [evalWith, hvs, hk', Prog.code, a, Option.map_some]
     revert this
-    cases eval P j s cur' [] (ds.sub δ) vs body with
+    cases evalWith R P j s cur' [] (ds.sub δ) (vs.again cur' (R body)) body with
     | timeout => exact id
     | fault => exact id
     | abort l => exact fun x h => x fun m => h (e _ m)
     | ok s' v =>
       rintro ⟨a₁, b₁, c₁, d₁, e₁, f₁, g₁, i₁, i₂⟩
       refine ⟨a₁, b₁, c₁, d₁, hs, fun x => ?_, fun h => g₁ fun m => h (e _ m), fun A x y w => ?_, fun A N K _ x y w p => ?_⟩
-      · rw [f₁, own_done hD (gv.shrink e₁) (done_sub ⟨b, hD.drop⟩ hd)]; show _ + 0 + (_ + _) = _; omega
-      · exact i₁ A (called A x y) (by simp) fun i s v _ _ _ e => get_inside (d.clean hD g w (by simp) hvs) e
+      · rw [f₁, own_done hD ((gv.again hc').shrink e₁) (done_sub ⟨b, hD.drop⟩ hd)]; show _ + 0 + (_ + _) = _; omega
+      · exact i₁ A (called A x y) (by simp) fun i s v _ _ _ e => get_inside (again_inside (called A x y).2 (d.clean hD g w (by simp) hvs)) e
       · simp only [clean, Bool.and_eq_true] at p
         rcases q with rfl | q
-        · exact i₁ A (called' A N x y p.1) (by simp) fun i s v _ _ _ e => d.kept hD g w p.2 hvs i v (by simp [Core.kept, push]) e
-        · exact i₂ A 0 _ (Nat.zero_le _) (called' A N x y p.1) (by simp) (fun i s v k _ _ e => d.kept hD g w p.2 hvs i v k e) q
+        · exact i₁ A (called' A N x y p.1) (by simp) fun i s v _ _ _ e => again_got (called' A N x y p.1).2 (fun v e => d.kept hD g w p.2 hvs i v (by simp [Core.kept, push]) e) e
+        · exact i₂ A 0 _ (Nat.zero_le _) (called' A N x y p.1) (by simp) (fun i s v k _ _ e => again_got (called' A N x y p.1).2 (fun v e => d.kept hD g w p.2 hvs i v k e) e) q
   | con l a k =>
     rename_i xs d tag
     obtain ⟨vs, hvs, ht, hi, hs, gv, ho⟩ := a.run hD g
     have hw : (D.fieldsAt d tag τ).owned := owned_sub (hD.owned d tag)
-    simp only [eval, hvs]
+    simp only [evalWith, hvs]
     cases hl : D.lin d with
     | true =>
       simp only [ite_true]
@@ -1503,7 +1565,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     | rgn α => simp [k] at q₁
     | lin c =>
       have hl : s.heap c ≠ 0 := by rw [hh, ho]; simp [Val.ids]
-      simp only [eval, hv, hl, ite_false, ite_true]
+      simp only [evalWith, hv, hl, ite_false, ite_true]
       have gf := good_owned (F := F) hw ht hi
       have hh' : ∀ x, (s.free c).heap x = owns (params (D.fieldsAt d tag ρ)) fs x + owns Γ₁ env x + F x := fun x =>
         free_heap ok (by rw [hh, ho, own_fields hw gf, Val.ids]; omega)
@@ -1520,7 +1582,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     obtain rfl := isData_unique l hd
     cases p with
     | rgn α =>
-      simp only [eval, hv, hi.1, ite_true]
+      simp only [evalWith, hv, hi.1, ite_true]
       have gf := good_views (F := F) (fields_isList hD) ht hi.2 hf
       have hh' : ∀ x, s.heap x = owns (views (D.fieldsAt d tag ρ)) fs x + owns Γ env x + F x := fun x => by
         rw [hh, own_views gf, Nat.zero_add]
@@ -1529,7 +1591,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
       · exact scope rfl (fun _ => rfl) (fun A _ _ c => (c i _ _ rfl a (by simp) hv).2) (fun A N K _ _ _ c k => ⟨_, by simpa using flats_views u₁, fields_clean hD ht u₁ (fun x => (c i _ _ x a (by simp) hv).2), by simp only [clean, Bool.and_eq_true] at k; exact k.1⟩) b₁ hn c₁ d₁ gf g ok hc ha (.refl _) hh'
     | lin c =>
       have hl : s.heap c ≠ 0 := by rw [hh]; have := hf c (by simp [Val.ids]; omega); omega
-      simp only [eval, hv, hl, ite_false, Bool.false_eq_true]
+      simp only [evalWith, hv, hl, ite_false, Bool.false_eq_true]
       have gf := good_views (F := F) (fields_isList hD) ht hi (fun x p => hf x (by simp [Val.ids]; omega))
       have hh' : ∀ x, s.heap x = owns (views (D.fieldsAt d tag ρ)) fs x + owns Γ env x + F x := fun x => by
         rw [hh, own_views gf, Nat.zero_add]
@@ -1539,7 +1601,7 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
   | ifz a b₁ b₂ =>
     obtain ⟨v, hv, ht, _⟩ := a.run g
     obtain ⟨z, rfl⟩ := ht.of_int
-    simp only [eval, hv]
+    simp only [evalWith, hv]
     by_cases hz : z = 0
     · simp only [hz, ite_true]
       exact scope (T := []) (S := []) (fs := .nil) rfl (fun _ => rfl) (fun _ _ _ _ => trivial) (fun A N K _ _ _ _ k => ⟨[], rfl, by simp, by simp only [clean, Bool.and_eq_true] at k; simpa only [push_nil] using k.1⟩) b₁ hn rfl (by simp) trivial g ok hc ha (.refl _) (by simpa [owns] using hh)
@@ -1548,8 +1610,8 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
   | lett a b d fl =>
     have := ih a hδ hn g ok hc ha hh
     revert this
-    simp only [eval]
-    cases eval P j s cur as δ env _ with
+    simp only [evalWith]
+    cases evalWith R P j s cur as δ env _ with
     | timeout => exact id
     | fault => exact id
     | abort l => exact id
@@ -1573,8 +1635,8 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
         · exact old _ (ha a h)
         · simp at h; simp [h]) hh
     revert this
-    simp only [eval]
-    cases eval P j _ cur (as ++ [s.next]) δ env _ with
+    simp only [evalWith]
+    cases evalWith R P j _ cur (as ++ [s.next]) δ env _ with
     | timeout => exact id
     | fault => exact id
     | abort l => exact id
@@ -1593,8 +1655,8 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     have := ih (F := fun x => v.ids x + F x) b hδ hn (g.set_view a hv) ok hc ha
       (fun x => by rw [hh, own_set (s := .view σ) g a hv (by simp)]; omega)
     revert this
-    simp only [eval]
-    cases eval P j s cur as δ env _ with
+    simp only [evalWith]
+    cases evalWith R P j s cur as δ env _ with
     | timeout => exact id
     | fault => exact id
     | abort l => exact id
@@ -1610,12 +1672,12 @@ theorem run (hD : D.Ok) (hP : P.Ok D) : ∀ j {Ψ δ n s cur as env Γ e τ ε �
     obtain ⟨v, hv, ht, hi⟩ := g.get a
     obtain ⟨s', e, ok', l', g', h'⟩ := dropVal_ok hD ht b (G := fun x => owns (Γ.set i .gone) env x + F x) ok hi
       (fun x => by rw [hh, own_set (s := .gone) g a hv (by simp)]; omega)
-    simp only [eval, hv, e]
+    simp only [evalWith, hv, e]
     exact ⟨.int, trivial, l', ok', .set _ _, fun x => by simp [h', Val.ids], fun _ => g', fun _ _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial⟩
   | copy a b =>
     obtain ⟨v, hv, ht, hi, hf⟩ := a.run g
     obtain ⟨s', v', e, t', i', ok', l', g', h'⟩ := copyVal_ok hD ht b ok hc hi (fun x p => by rw [hh]; exact hf x p)
-    simp only [eval, hv, e]
+    simp only [evalWith, hv, e]
     exact ⟨t', i'.mono (fun a e => by rw [e]; exact hc) _, l', ok', .refl _, fun x => by rw [h', hh]; omega, fun _ => g',
       fun A x _ _ => i'.mono (fun a e => by rw [e]; exact x.2) _, fun A N K _ x _ _ _ => i'.mono (fun a e => by rw [e]; exact x.2) _⟩
   | error => exact fun _ => rfl
@@ -1633,15 +1695,15 @@ theorem St.start_ok : St.start.Ok D P := ⟨by simp [St.start], by simp [St.star
     - The linear cells in use are the ones in its result, each there once.
     - If its type is pure, it says nothing, even if it ends in an error. -/
 theorem safety (hD : D.Ok) (hP : P.Ok D) (h : HasTy D P none' [] 0 [] e τ ε []) (j : Nat) :
-    match eval P j .start 0 [] .nil .nil e with
+    match evalWith R P j .start 0 [] .nil .nil e with
     | .timeout => True
     | .fault => False
     | .abort log => .io ∉ ε → log = []
     | .ok s v => VT D P v τ ∧ s.live = [0] ∧ v.inside (· = 0) ∧ (∀ x, s.heap x = v.ids x) ∧ (∀ x, v.ids x ≤ 1) ∧ (.io ∉ ε → s.log = []) := by
-  have := run hD hP j (s := .start) (cur := 0) (as := []) (env := .nil) (F := fun _ => 0) h .nil rfl trivial
+  have := run (R := R) hD hP j (s := .start) (cur := 0) (as := []) (env := .nil) (F := fun _ => 0) h .nil rfl trivial
     St.start_ok (by simp [St.start]) (by simp) (by simp [St.start, owns])
   revert this
-  cases eval P j .start 0 [] .nil .nil e with
+  cases evalWith R P j .start 0 [] .nil .nil e with
   | timeout | fault | abort => exact id
   | ok s v =>
     rintro ⟨a, b, c, d, _, f, g, _, _⟩
@@ -1649,9 +1711,9 @@ theorem safety (hD : D.Ok) (hP : P.Ok D) (h : HasTy D P none' [] 0 [] e τ ε []
     exact ⟨a, c, b.mono (by simp [St.start]) _, f', fun x => by rw [← f']; exact d.once x, g⟩
 
 /-- So a program that gives a number has freed everything linear. -/
-theorem no_leaks (hD : D.Ok) (hP : P.Ok D) (h : HasTy D P none' [] 0 [] e .int ε []) (hr : eval P j .start 0 [] .nil .nil e = .ok s v) :
+theorem no_leaks (hD : D.Ok) (hP : P.Ok D) (h : HasTy D P none' [] 0 [] e .int ε []) (hr : evalWith R P j .start 0 [] .nil .nil e = .ok s v) :
     ∀ x, s.heap x = 0 := by
-  have := safety hD hP h j
+  have := safety (R := R) hD hP h j
   rw [hr] at this
   obtain ⟨a, _, _, b, _⟩ := this
   obtain ⟨_, rfl⟩ := a.of_int
@@ -1699,7 +1761,7 @@ theorem copyVal_tops {cur} : ∀ {v s s' v'}, copyVal cur v s = some (s', v') �
     · cases h
 
 /-- Whatever is run, typed or not, a top-level value that's been made stays what it was. -/
-theorem eval_keeps : ∀ j {s cur as δ env e s' v}, eval P j s cur as δ env e = .ok s' v → Keeps s s' := by
+theorem eval_keeps : ∀ j {s cur as δ env e s' v}, evalWith R P j s cur as δ env e = .ok s' v → Keeps s s' := by
   intro j
   induction j with
   | zero => intro _ _ _ _ _ _ _ _ h; cases h
@@ -1707,7 +1769,7 @@ theorem eval_keeps : ∀ j {s cur as δ env e s' v}, eval P j s cur as δ env e 
     intro s cur as δ env e s' v h
     cases e with
     | top g ds =>
-      simp only [eval] at h; split at h
+      simp only [evalWith] at h; split at h
       · cases h; exact .of rfl
       · cases h
       · rename_i hu; split at h
@@ -1720,44 +1782,44 @@ theorem eval_keeps : ∀ j {s cur as δ env e s' v}, eval P j s cur as δ env e 
           · rename_i hn; exact absurd h (hn _ _)
         · cases h
     | lett _ e b =>
-      simp only [eval] at h; split at h
+      simp only [evalWith] at h; split at h
       · rename_i e; exact (ih e).trans (ih h)
       · rename_i hn; exact absurd h (hn _ _)
     | arena b =>
-      simp only [eval] at h; split at h
+      simp only [evalWith] at h; split at h
       · rename_i e; cases h; exact fun g δ v x => ih e g δ v x
       · rename_i hn; exact absurd h (hn _ _)
     | drop i =>
-      simp only [eval] at h; split at h
+      simp only [evalWith] at h; split at h
       · split at h
         · rename_i e; cases h; exact .of (dropVal_tops e)
         · cases h
       · cases h
     | copy i =>
-      simp only [eval] at h; split at h
+      simp only [evalWith] at h; split at h
       · split at h
         · rename_i e; cases h; exact .of (copyVal_tops e)
         · cases h
       · cases h
     | case own i _ _ t f =>
-      simp only [eval] at h
+      simp only [evalWith] at h
       repeat' split at h
       all_goals first | (cases h; done) | exact fun g δ v x => ih h g δ v x
     | _ =>
-      simp only [eval] at h
+      simp only [evalWith] at h
       repeat' split at h
       all_goals first | (cases h; exact .of rfl) | (cases h; done) | exact ih h
 
 /-- So it's only made once. After its first use, it's there for any other, from anywhere, and
     using it does nothing. -/
-theorem top_once {j s cur as δ env g ds s₁ v} (h : eval P j s cur as δ env (.top g ds) = .ok s₁ v)
-    {j' s₂ cur' as' δ' env' e w} (h' : eval P j' s₁ cur' as' δ' env' e = .ok s₂ w)
-    {k cur'' as'' δ'' env'' ds'} (hd : ds'.sub δ'' = ds.sub δ) : eval P (k + 1) s₂ cur'' as'' δ'' env'' (.top g ds') = .ok s₂ v := by
+theorem top_once {j s cur as δ env g ds s₁ v} (h : evalWith R P j s cur as δ env (.top g ds) = .ok s₁ v)
+    {j' s₂ cur' as' δ' env' e w} (h' : evalWith R P j' s₁ cur' as' δ' env' e = .ok s₂ w)
+    {k cur'' as'' δ'' env'' ds'} (hd : ds'.sub δ'' = ds.sub δ) : evalWith R P (k + 1) s₂ cur'' as'' δ'' env'' (.top g ds') = .ok s₂ v := by
   have made : s₁.tops g (ds.sub δ) = .done v := by
     cases j with
     | zero => cases h
     | succ j =>
-      simp only [eval] at h; split at h
+      simp only [evalWith] at h; split at h
       · cases h; assumption
       · cases h
       · split at h
@@ -1765,7 +1827,7 @@ theorem top_once {j s cur as δ env g ds s₁ v} (h : eval P j s cur as δ env (
           · cases h; simp [St.mark]
           · rename_i hn; exact absurd h (hn _ _)
         · cases h
-  simp only [eval, hd, eval_keeps j' h' _ _ _ made]
+  simp only [evalWith, hd, eval_keeps j' h' _ _ _ made]
 
 /-! ## Ordinary and linear -/
 
@@ -1812,8 +1874,8 @@ theorem VT.linear {v τ d} (h : VT D P v τ) (hd : τ.isData d) (hl : D.lin d = 
 /-- It's so of what any expression gives, anywhere in a program, and not only at the end. -/
 theorem run_pure (hD : D.Ok) (hP : P.Ok D) {j Ψ δ n s cur as env Γ e τ ε Γ' F s' v} (h : HasTy D P none' Ψ n Γ e τ ε Γ')
     (hδ : DT D P none' [] δ (.many Ψ)) (hn : as.length = n) (g : Good D P s.live F Γ env) (ok : s.Ok D P) (hc : cur ∈ s.live)
-    (ha : ∀ a ∈ as, a ∈ s.live) (hh : ∀ x, s.heap x = owns Γ env x + F x) (hr : eval P j s cur as δ env e = .ok s' v) : v.pure := by
-  have := run hD hP j h hδ hn g ok hc ha hh
+    (ha : ∀ a ∈ as, a ∈ s.live) (hh : ∀ x, s.heap x = owns Γ env x + F x) (hr : evalWith R P j s cur as δ env e = .ok s' v) : v.pure := by
+  have := run (R := R) hD hP j h hδ hn g ok hc ha hh
   rw [hr] at this
   exact this.1.pure hD
 

@@ -6,7 +6,7 @@ import Core.Expression    (Expr (..), Pattern (..), Term (..))
 import Core.Module        (ClassDefn (..), Fun (..), InstanceDefn (..), Module (..), declaredInstance, instanceFunName)
 import Core.Position      (Declared (..), Located (..), Pos (..))
 import TypeSystem.Classes (ClassEnv (..), InstanceInfo (..))
-import TypeSystem.Types   (DCon (..), DataDefn (..), Pred (..), Type (..), linear, linearName, renderType, splitTyCon, withItself)
+import TypeSystem.Types   (DCon (..), DataDefn (..), Pred (..), Type (..), isLinearName, linear, linearName, renderType, splitTyCon, withItself)
 
 import           Control.Monad           (forM_, unless)
 import           Data.ByteString         (ByteString)
@@ -93,9 +93,6 @@ needs can = \case
         (vs, asked) <- M.lookup k can
         unless (isLinearName k || not (any hasLinear args)) Nothing
         S.unions <$> traverse (needs can) [ a | (v, a) <- zip vs args, v `S.member` asked ]
-
-isLinearName :: Name -> Bool
-isLinearName = ("linear " `C8.isPrefixOf`)
 
 -- | The variables that are inside something ordinary, so they can only be ordinary too.
 inOrdinary :: Type Name -> Set Name

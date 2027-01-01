@@ -13,7 +13,7 @@ stack $STACK_ARGS exec -- ghc -w -O1 -i"$here" -outputdir "$out/o" -o "$out/run"
 one() {
     b=${1%.l3}
     for m in none all; do
-        set -- $m $([ $m = none ] && echo --no-inline --no-unwrap)
+        set -- $m $([ $m = none ] && echo --no-inline --no-loop-state --no-unwrap)
         "$L3C" --debug ${@:2} -o "$b.$1" "$b.l3" >"$b.err" 2>&1 || { echo "$b.l3 doesn't build, $1: $(head -c 200 "$b.err")"; continue; }
         timeout 10 "$b.$1" >"$b.$1.txt" 2>&1 || echo "$b.l3 fails, $1"
         awk 'NR % 2 == 0 && $0 != "0" { n++ } END { exit n > 0 }' "$b.$1.txt" || echo "$b.l3 leaves linear cells, $1"

@@ -3,6 +3,7 @@ module Main (main) where
 import qualified LinkTest
 import qualified LoaderTest
 import qualified Optimisation.InlineTest
+import qualified Optimisation.LoopStateTest
 import qualified Optimisation.UnwrapTest
 import qualified PipelineTest
 import qualified PositionTest
@@ -42,6 +43,7 @@ main = defaultMain $ testGroup "compiler-lib"
     , Transform.ClosureConvertTest.tests
     , Transform.HoistTest.tests
     , Optimisation.InlineTest.tests
+    , Optimisation.LoopStateTest.tests
     , Optimisation.UnwrapTest.tests
     , Transform.AnfTest.tests
     , Pretty.AnfTest.tests

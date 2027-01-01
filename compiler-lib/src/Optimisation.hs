@@ -15,6 +15,7 @@ import qualified Data.Set as S
 -- others, and none changes what a program does.
 data Optimisation
     = Inlining    -- ^ see 'Optimisation.Inline'
+    | LoopState   -- ^ see 'Optimisation.LoopState'
     | Unwrapping  -- ^ see 'Optimisation.Unwrap'
         deriving (Bounded, Enum, Eq, Ord, Show)
 
@@ -26,6 +27,7 @@ allOptimisations = S.fromList [minBound ..]
 optimisationName :: Optimisation -> String
 optimisationName = \case
     Inlining   -> "inline"
+    LoopState  -> "loop-state"
     Unwrapping -> "unwrap"
 
 optimisationNamed :: String -> Maybe Optimisation

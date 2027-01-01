@@ -20,6 +20,7 @@ module TypeSystem.Types ( DataDefn (..)
                         , layoutType
                         , layoutTypeAt
                         , linear
+                        , isLinearName
                         , linearName
                         , mapEffects
                         , withoutMarks
@@ -126,6 +127,10 @@ elementsOf container = concatMap $ \case
 -- | What a linear one is called where types are only names.
 linearName :: (IsString s, Show s) => s -> s
 linearName t = fromString ("linear " <> renderName t)
+
+-- | Whether 'linearName' gave it.
+isLinearName :: Show s => s -> Bool
+isLinearName t = take 7 (renderName t) == "linear "
 
 -- | What stands for which kind a view is of, in a signature: see 'Core.Module.eitherKind'.
 isKindVar :: Show s => s -> Bool

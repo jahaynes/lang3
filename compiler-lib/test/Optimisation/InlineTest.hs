@@ -54,21 +54,40 @@ tests = testGroup "Inline"
                   length (concatMap (\f -> [ () | CBinOp {} <- complex f ]) fs) @?= 1)
             ["9223372036854775807 + 1", "1 / 0", "(-9223372036854775808) / (-1)"]
 
-    -- If the open went first, what makes it would have to go too, in a later round that
-    -- might not come, or nothing would free it.
-    , testCase "what's linear is opened if it's made" $ do
-        fs <- program inlined (C8.unlines
-            [ "linear data File = File Int", "close : File -> Int", "close f = open f of", "    File n -> n"
-            , "loop : Int -> Int", "loop n = if n == 0 then 0 else loop (n - 1)"
-            , "f : Int -> Int", "f n =", "    let x = File n", "    let a = loop n", "    let y = x", "    a + close y", "main = f 1" ])
-        let made   = length [ () | f <- fs, CDataCon _ "Main.File" _ <- complex f ]
-            opened = length [ () | f <- fs, CCase _ _ alts <- complex f, (POpen "Main.File" _, _) <- alts ]
-        assertBool "there's one to open" (made > 0)
-        opened @?= made
-
     , testCase "what's opened where it's made isn't made" $ do
         fs <- program inlined "linear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nmain = close (File 1)"
         length [ () | f <- fs, CDataCon _ "Main.File" _ <- complex f ] @?= 0
+
+    , testCase "what's linear and opened once is never made, whatever is done in between" $
+        mapM_ (\body -> do
+                  fs <- program inlined (C8.unlines
+                      ([ "import Core.Bytes qualified as B", "import Core.Int qualified as I", "linear data File = File Int | Shut", "close : File -> Int", "close f = open f of", "    File n -> n", "    Shut -> 0"
+                       , "loop : Int -> Int", "loop n = if n == 0 then 0 else loop (n - 1)", "f : Int -> Int", "f n =" ] <> body <> [ "main = f 1" ]))
+                  [ (body, c) | f <- fs, CDataCon _ c _ <- complex f, c `elem` ["Main.File", "Main.Shut"] ] @?= []
+                  [ (body, c) | f <- fs, CCase _ _ alts <- complex f, (POpen c _, _) <- alts ] @?= [])
+            [ [ "    let x = File n", "    let a = loop n", "    a + close x" ]
+            , [ "    let x = File n", "    let a =", "        @tmp", "        loop (B.length (I.toDecimal @tmp n))", "    a + close x" ]
+            , [ "    let x = if n > 3 then File n else Shut", "    let a = loop n", "    a + close x" ]
+            ]
+
+    -- What it's chosen by might be in an arena that's freed before it's opened.
+    , testCase "but a choice of them that reads memory stays where it is" $ do
+        fs <- program inlined (C8.unlines
+            [ "linear data File = File Int | Shut", "close : File -> Int", "close f = open f of", "    File n -> n", "    Shut -> 0"
+            , "data Box = Box Int | Empty", "loop : Int -> Int", "loop n = if n == 0 then 0 else loop (n - 1)"
+            , "f : (Int, Box) -> Int", "f n b =", "    let x = case b of", "        Box k -> File k", "        Empty -> Shut", "    let a = loop n", "    a + close x"
+            , "g : Int -> Box", "g n = if n == 0 then Empty else g (n - 1)", "main = f 1 (g 2)" ])
+        assertBool "it's made" (not (null [ () | f <- fs, CDataCon _ "Main.File" _ <- complex f ]))
+        -- If the open went, nothing would free it.
+        assertBool "and opened" (not (null [ () | f <- fs, CCase _ _ alts <- complex f, (POpen "Main.File" _, _) <- alts ]))
+
+    , testCase "a stream makes nothing linear for an element but its state" $
+        mapM_ (\body -> do
+                  fs <- program inlined (C8.unlines ["import Collections.Stream qualified as S", "f : Int -> Int", "f n = " <> body, "main = f 3"])
+                  [ (body, c) | f <- fs, CDataCon _ c _ <- complex f, c `elem` map ("Collections.Stream." <>) ["Skip", "Yield", "Reached", "Pulled", "End"] ] @?= [])
+            [ "S.unfold (\\k. if k == 0 then Nothing else Just (k, k - 1)) n |> map (\\x. x * 2) |> S.fold (\\a x. a + x) 0"
+            , "S.iterate (\\x. x + 1) 1 |> S.take n |> map (\\x. x * 2) |> S.filter (\\x. x > 3) |> S.fold (\\a x. a + x) 0"
+            ]
 
     , testCase "a top-level value is still one" $ do
         fs <- program inlined (list <> "xs = map (\\x. x + 1) (Cons 1 Nil)\nmain = sum xs + sum xs")

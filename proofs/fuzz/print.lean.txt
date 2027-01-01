@@ -1,0 +1,180 @@
+-- For examples.py, which puts this at the end of ../core/Infer.lean: verdict also prints the program as
+-- lang3 source, with what the model says of it. Names get a z in front, so that none is a keyword or the library's.
+/-! ## As lang3 source -/
+namespace Pr
+
+def nm (x : String) : String := if x == "_" then "_" else "z" ++ ((((((x.replace "'" "q").replace "_" "U").replace " " "_").replace "<" "lt").replace ">" "gt").replace "=" "eq")
+def tn (d n : Nat) : String := if d < n then s!"T{d}" else s!"linear T{d - n}"
+
+def eff (ε : Eff) : String :=
+  let xs := ε.eraseDups.map fun | .io => "IO" | .var e => s!"e{e}"
+  match xs with | [] => " " | [x] => x ++ " " | xs => "{" ++ ", ".intercalate xs ++ "} "
+
+mutual
+partial def ty (n : Nat) (atomic : Bool) (lins : List Bool) : Ty → String
+  | .int => "Int"
+  | .var a => s!"t{a}"
+  | .con d => if d ≥ n && atomic then "(" ++ tn d n ++ ")" else tn d n
+  | t@(.app ..) | t@(.eapp ..) =>
+    let (h, xs) := spine n lins t []
+    let s := h ++ " " ++ " ".intercalate xs
+    if atomic then "(" ++ s ++ ")" else s
+  | .arr _ ps ε r => let s := pars n lins ps ++ " ->" ++ eff ε ++ ty n false lins r; if atomic then "(" ++ s ++ ")" else s
+  | _ => "?"
+partial def spine (n : Nat) (lins : List Bool) : Ty → List String → String × List String
+  | .app f t, xs => spine n lins f (ty n true lins t :: xs)
+  | .eapp f e, xs => spine n lins f (("{" ++ (match eff e with | " " => "" | s => (s.replace "{" "").replace "} " "") ++ "}") :: xs)
+  | t, xs => (ty n false lins t, xs)
+partial def pars (n : Nat) (lins : List Bool) (ps : Ty) : String :=
+  let xs := ps.toList.map fun (v, t) => (if v then "view " else "") ++ ty n (v && (match t with | .arr .. => true | _ => false)) lins t
+  match ps.toList, xs with
+  | [], _ => "()"
+  | [(_, .arr ..)], [x] => "(" ++ x ++ ")"
+  | _, [x] => x
+  | _, xs => "(" ++ ", ".intercalate xs ++ ")"
+end
+
+def ind (k : Nat) (s : String) : String := "".pushn ' ' (4 * k) ++ s
+
+partial def atomic : Src → Bool | .v _ | .n _ | .con _ [] => true | _ => false
+/-- That it's written on one line. -/
+partial def line : Src → Option String
+  | .v x => some (nm x)
+  | .n z => some (if z < 0 then s!"(0 - {-z})" else s!"{z}")
+  | .con c [] => some ("Z" ++ c)
+  | .con c xs => do let ys ← xs.mapM line; pure s!"(Z{c} {" ".intercalate ys})"
+  | .arith m a b => do pure s!"({← line a} {if m then "-" else "+"} {← line b})"
+  | .say e => do pure s!"(say {← line e})"
+  | .copy e => do pure s!"(copy {← line e})"
+  | .call k (.v f) xs => do let ys ← xs.mapM line; pure s!"({nm f}{(k.map (" @z" ++ ·)).getD ""} {if ys.isEmpty then "()" else " ".intercalate ys})"
+  | .lam l ps b => do
+    if l == some true then none
+    pure s!"(\\{" ".intercalate (params ps)}. {← line b})"
+  | .error => some "(error \"\")"
+  | _ => none
+where params (ps : List (Option Bool × String)) : List String :=
+  if ps.isEmpty then ["()"] else ps.map fun (v, x) => if v == some true then s!"(view {nm x})" else nm x
+
+abbrev M := StateM Nat
+def fresh : M String := do let n ← get; set (n + 1); pure s!"y{n}"
+
+mutual
+/-- Lines to go first, and then what's an expression on one line, or the last with more under it. -/
+partial def expr (k : Nat) (e : Src) : M (List String × String) := do
+  match line e with
+  | some s => pure ([], s)
+  | none => match e with
+    | .con c xs => do let (ls, ys) ← args k xs; pure (ls, s!"(Z{c} {" ".intercalate ys})")
+    | .arith m a b => do
+      let (ls, ys) ← args k [a, b]
+      pure (ls, s!"({" ".intercalate [ys[0]!, if m then "-" else "+", ys[1]!]})")
+    | .say e => do let (ls, ys) ← args k [e]; pure (ls, s!"(say {ys[0]!})")
+    | .copy e => do let (ls, ys) ← args k [e]; pure (ls, s!"(copy {ys[0]!})")
+    | .call a (.v f) xs => do
+      let (ls, ys) ← args k xs
+      pure (ls, s!"({nm f}{(a.map (" @z" ++ ·)).getD ""} {if ys.isEmpty then "()" else " ".intercalate ys})")
+    | .call a f xs => do
+      let (ls, ys) ← args k (f :: xs)
+      pure (ls, s!"({ys[0]!}{(a.map (" @z" ++ ·)).getD ""} {if xs.isEmpty then "()" else " ".intercalate (ys.drop 1)})")
+    | .lam l ps b => do
+      if l == some true then
+        let y ← fresh
+        let b ← block (k + 1) b
+        pure (ind k s!"let view {y} = \\{" ".intercalate (line.params ps)}." :: b, y)
+      else
+        let b ← block (k + 2) b
+        pure ([], s!"(\\{" ".intercalate (line.params ps)}.\n" ++ "\n".intercalate b ++ ")")
+    | e => do
+      let y ← fresh
+      let b ← block (k + 1) e
+      pure (ind k s!"let {y} =" :: b, y)
+/-- If any needs lines of its own, then all but what's in a function are done first, in order. -/
+partial def args (k : Nat) (xs : List Src) : M (List String × List String) := do
+  let isLam : Src → Bool := fun | .lam .. => true | _ => false
+  let simple := xs.all fun x => (line x).isSome || isLam x
+  let mut ls := []
+  let mut ys := []
+  for x in xs do
+    let (l, y) ← expr k x
+    if simple || atomic x || isLam x || !(l.getLast?.map (fun (_ : String) => (line x).isNone && (match x with | .call .. | .con .. | .arith .. | .say .. | .copy .. => false | _ => true))).getD false == false then
+      ls := ls ++ l; ys := ys ++ [y]
+    else
+      let v ← fresh
+      ls := ls ++ l ++ [ind k s!"let {v} = {y}"]; ys := ys ++ [v]
+  pure (ls, ys)
+partial def block (k : Nat) (e : Src) : M (List String) := do
+  match e with
+  | .lett x (.drop y) b => do pure (ind k s!"let _ = drop {nm y}" :: (← block k b)) <* pure x
+  | .lett x (.lam l ps d) b => do
+    let d ← block (k + 1) d
+    pure (ind k s!"let {if l == some true then "view " else ""}{nm x} {" ".intercalate (line.params ps)} =" :: d ++ (← block k b))
+  | .lett x e b => do
+    let ls ← match line e with
+      | some s => pure [s]
+      | none => pure ("" :: (← block (k + 1) e))
+    let bind (y : String) := ls.zipIdx.map fun (l, i) => if i == 0 then ind k s!"let {y} = {l}" else l
+    -- There, a let that uses its own name is recursive.
+    if x != "_" && ls.any (fun (l : String) => (l.splitOn (nm x)).length > 1) then
+      let y ← fresh
+      pure (bind y ++ [ind k s!"let {nm x} = {y}"] ++ (← block k b))
+    else pure (bind (nm x) ++ (← block k b))
+  | .ifz e t f => do
+    let (ls, s) ← expr k e
+    pure (ls ++ [ind k s!"if {s} == 0", ind (k + 1) "then"] ++ (← block (k + 2) t) ++ [ind (k + 1) "else"] ++ (← block (k + 2) f))
+  | .case h e c xs t c' ys f => do
+    let (ls, s) ← expr k e
+    let how := match h with | .open => "open" | .view => "view" | .case => "case"
+    pure (ls ++ [ind k s!"{how} {s} of", ind (k + 1) (" ".intercalate (s!"Z{c}" :: xs.map nm) ++ " ->")] ++ (← block (k + 2) t) ++
+      [ind (k + 1) (" ".intercalate (s!"Z{c'}" :: ys.map nm) ++ " ->")] ++ (← block (k + 2) f))
+  | .arena a b => do pure (ind k s!"@z{a}" :: (← block k b))
+  | .lend _ b => block k b
+  | .drop x => pure [ind k s!"drop {nm x}", ind k "0"]
+  | .recs .. => pure [ind k "MUTUAL"]
+  | e => do let (ls, s) ← expr k e; pure (ls ++ [ind k s])
+end
+
+def ctx (cs : List String) : String := match cs with | [] => "" | [c] => c ++ " => " | cs => "(" ++ ", ".intercalate cs ++ ") => "
+
+section
+variable (S : Source)
+def n : Nat := S.datas.length
+def t (a : Bool) (x : Ty) : String := ty (n S) a [] x
+def cname (c : Nat) : String := "Z" ++ ((S.classes[c]?.map (·.name)).getD "?")
+def constraints (any : List Nat) (caps : List (Nat × Cap)) (preds : List Pred) : List String :=
+  any.eraseDups.map (s!"Any t{·}") ++ caps.filterMap (fun | (a, .copy) => some s!"Copy t{a}" | (a, .drop) => some s!"Drop t{a}" | _ => none) ++
+    preds.map fun (c, x) => s!"{cname S c} {t S true x}"
+def sig (cs : List String) (ps : Ty) (ε : Eff) (r : Ty) : String := ctx cs ++ pars (n S) [] ps ++ " ->" ++ eff ε ++ t S false r
+
+def dataOf (d : SData) (i : Nat) : String :=
+  let vs := (d.effs.foldl (fun (vs, a, e) isEff => if isEff then (vs ++ [s!"e{e}"], a, e + 1) else (vs ++ [s!"t{a}"], a + 1, e)) (([] : List String), 0, 0)).1
+  let con (c : String) (fs : Ty) := " ".intercalate (s!"Z{c}" :: fs.toList.map fun (_, x) => t S true x)
+  s!"{if d.lin then "linear " else ""}data {" ".intercalate (s!"T{i}" :: vs)} = {con d.c d.t} | {con d.c' d.f}"
+
+def defn (name : String) (args : List String) (body : Src) (k : Nat) : String :=
+  let as := if args.isEmpty then ["()"] else args.map nm
+  "\n".intercalate (ind k (" ".intercalate (nm name :: as) ++ " =") :: (block (k + 1) body).run' 0)
+
+def source : String :=
+  let datas := S.datas.zipIdx.map fun (d, i) => dataOf S d i
+  let classes := S.classes.map fun C =>
+    "class " ++ ctx ((if C.any then ["Any t0"] else []) ++ constraints S [] (C.scaps.map (0, ·)) (C.supers.map (·, .var 0))) ++ s!"Z{C.name} t0\n" ++
+      "\n".intercalate (C.methods.map fun m => ind 1 s!"{nm m.name} : {sig S (constraints S (m.any ++ m.own) m.caps m.preds) m.ps m.ε m.r}")
+  let insts := S.insts.zipIdx.filter (fun (I, i) => !(S.insts.drop (i + 1)).any fun J => J.cls == I.cls && J.head == I.head)
+  let insts := insts.map fun (I, _) =>
+    "instance " ++ ctx (constraints S I.any I.caps I.preds) ++ s!"{cname S I.cls} {t S true I.head}\n" ++
+      "\n".intercalate ((((S.classes[I.cls]?.map (·.methods)).getD []).zip I.methods).map fun (m, as, b) => defn m.name as b 1)
+  let funs := S.funs.map fun F => s!"{nm F.name} : {sig S (constraints S F.any F.caps F.preds) F.ps F.ε F.r}\n{defn F.name F.args F.body 0}"
+  let tops := S.tops.map fun F => s!"{nm F.name} : {ctx (constraints S F.any F.caps F.preds)}{t S false F.r}\n" ++
+    "\n".intercalate (s!"{nm F.name} =" :: (block 1 F.body).run' 0)
+  "\n\n".intercalate (datas ++ classes ++ insts ++ tops ++ funs)
+end
+end Pr
+
+/-- As `verdict0`, and says what it was. -/
+def verdict (S : Source) : Verdict :=
+  let r := verdict0 S
+  let what := match r with | .accepted => "accepted" | .untyped e => s!"untyped {e.replace "\n" " "}" | .refused r => s!"refused {r}"
+  let main := S.funs.any fun F => F.name == "main" && F.ps == .nil && F.r == .int
+  let out := if r == .accepted && main then runMain S "main" else "-"
+  dbgTrace s!"%%PROGRAM\n%%{what}\n%%{if main then "main" else "nomain"}\n%%{out}\n{Pr.source S}" fun _ => r
+

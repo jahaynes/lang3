@@ -277,6 +277,9 @@ tests = testGroup "Linear"
             accepted
                 "f : Int -> Int\nf x =\n    let view g = \\n. n + x\n    g 1\nmain = 0"
 
+        , testCase "given for a view a, with Any a, which can't be kept" $ accepted
+                "linear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlook : view File -> Int\nlook f = view f of\n    File n -> n\nwith : Any a => (view a, view a -> Int) -> Int\nwith x k = k x\nf : view File -> Int\nf x =\n    let view g = \\n. look x + n\n    with g (\\h. h 1)\nmain = 0"
+
         , testCase "on one line" $
             accepted
                 "linear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlook : view File -> Int\nlook f = view f of\n    File n -> n\nf : view File -> Int\nf x = let view g = \\n. look x + n in g 1\nmain = 0"
@@ -328,6 +331,14 @@ tests = testGroup "Linear"
         , testCase "or give it to what keeps it" $
             refused "g is only viewed here"
                 "linear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlook : view File -> Int\nlook f = view f of\n    File n -> n\nkeep : (Int -> Int) -> (Int -> Int)\nkeep h = h\nf : view File -> Int\nf x =\n    let view g = \\n. look x + n\n    let h = keep g\n    h 1\nmain = 0"
+
+        , testCase "nor to what gives back a view a, if a is plain" $
+            refused "g is only viewed here"
+                "linear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlook : view File -> Int\nlook f = view f of\n    File n -> n\nback : view a -> a\nback x = x\nf : File -> Int\nf x =\n    let h =\n            let view g = \\n. look x + n\n            back g\n    let n = close x\n    n + h 1\nmain = 0"
+
+        , testCase "even if that's given to something else" $
+            refused "just the same linear parameters"
+                "linear data File = File Int\nclose : File -> Int\nclose f = open f of\n    File n -> n\nlook : view File -> Int\nlook f = view f of\n    File n -> n\nback : view a -> a\nback x = x\napp : (view (Int -> Int) -> (Int -> Int), view (Int -> Int)) -> (Int -> Int)\napp k h = k h\nf : File -> Int\nf x =\n    let h =\n            let view g = \\n. look x + n\n            app back g\n    let n = close x\n    n + h 1\nmain = 0"
 
         , testCase "nor of what isn't a function" $
             refused "only for a function"

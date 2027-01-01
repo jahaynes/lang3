@@ -36,6 +36,7 @@ library
                       Optimisation
                       Optimisation.IdleArenas
                       Optimisation.Inline
+                      Optimisation.LoopState
                       Optimisation.Unwrap
                       Optimisation.WithoutClosures
                       Parse.Expression
@@ -99,6 +100,7 @@ test-suite compiler-lib-test
                       PositionTest
                       Support
                       Optimisation.InlineTest
+                      Optimisation.LoopStateTest
                       Optimisation.UnwrapTest
                       Parse.ExpressionTest
                       Parse.ModuleTest
