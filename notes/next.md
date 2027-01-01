@@ -14,7 +14,7 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 959 in compiler-lib, 158 in interpreters, 206 in codegen
+    stack test                          # 959 in compiler-lib, 158 in interpreters, 217 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
@@ -28,8 +28,7 @@ with a fault smaller, build `Shrink.hs` as `run.sh` builds the others, and give 
 
 ### Done on 2027-01-01
 
-The first part is committed, in lang3 and in lang3-stdlib. The second isn't yet, and each repo's half needs the other's, so
-commit them together.
+`git status` says what isn't committed yet. What's in lang3 and in lang3-stdlib need each other, so commit them together.
 
 The second part:
 
@@ -42,6 +41,15 @@ The second part:
 - `examples/number-lines.l3` uses `Collections.Linear.Stream`, so each line is freed before the next, as it says.
 - `Collections.Linear.Stream` has `unfold`, `generate` and `bracket`. There won't be a `foldCopy` for `Collections.Stream`: its result
   has to be ordinary, so each copy of it would stay. The linear stream's does that job, and leaves nothing if the result is linear.
+- `S.pieces`, `S.piecesFrom` and `Buffer.pieces` cut up Bytes, anything read in parts, and the input. The program gives the size of
+  the next piece, so what a line or a word is isn't the library's business. `toolkit/take7` is made of it. A piece has to fit in
+  memory about five times over, so it's for small ones. `take8` holds no line at all: it's made of
+  `Collections.Cursor`, a linear place in the input that carries a result with it, and `Collections.Out`, for what's put. `take6` was the
+  first go at that. `O.gathered` takes about five times as much memory as it gives.
+  `take9` is made of `Collections.Edit`: steps as values, joined with `<>`, that can't be connected wrongly. It takes about a third longer
+  than `take8`, for asking whether each byte is in reach.
+- Found with those, and not done: `putLine` flushes after each line, which is most of the time of a program that prints a lot, and
+  reading a byte takes two calls, by `Core.Bytes.byteAt` or `Collections.Buffer.byteAt`.
 - An instance's method that takes only the ordinary kind of a `view` now gets the error that mentions `view`. `instanceSigs`
   had renamed the variable that says so.
 - The online docs have `linear Bytes`, and `view T` for any T, and `isVowel` takes `Bytes`.

@@ -491,6 +491,231 @@ tests = testGroup "PortableHostInterface"
         c <- memoryC
         printsTo [c] "import Collections.Buffer (Choice(..)) qualified as B\nmain () = case B.sift (\\_ before b. if before == b then 1 else 0) (\\same _. if same == 1 then Drop else Keep) 0 of\n    (_, _) -> putLine \"\"" "\naabbbc" "abc\n"
 
+    , testCase "a cursor copies, skips and changes what it goes past" $ do
+        c <- memoryC
+        let source = C8.unlines
+                [ "import Collections.Cursor (Cursor) qualified as C"
+                , "import Collections.Linear.Stream qualified as L"
+                , "import Collections.Out (Out) qualified as O"
+                , "import Core.Allocator qualified as A (linearHeld)"
+                , "import Core.Int qualified as I"
+                , "isLetter : Word -> Bool"
+                , "isLetter b = b > 32w"
+                , "isSpace : Word -> Bool"
+                , "isSpace b = not (isLetter b)"
+                , "upper : Word -> Word"
+                , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+                , "main : () ->IO ()"
+                , "main () ="
+                , "    C.start (O.toStdout ()) |> C.while C.more line |> C.finish |> O.end"
+                , "    putLine (I.toDecimal (A.linearHeld ()))"
+                , "line : Cursor Out ->IO Cursor Out"
+                , "line c ="
+                , "    c |> C.skipWhile (\\b. b == 32w)"
+                , "      |> C.upTo 2 (C.nextIs isLetter) word"
+                , "      |> C.skipWhile (\\b. b /= 10w)"
+                , "      |> C.update (O.put 33w)"
+                , "      |> C.update (O.put 10w)"
+                , "      |> C.skipNext"
+                , "word : Cursor Out ->IO Cursor Out"
+                , "word c ="
+                , "    c |> C.foldNext (\\out b. O.put (upper b) out)"
+                , "      |> C.copyWhile isLetter"
+                , "      |> C.copyWhile (\\b. b == 32w)" ]
+        printsTo [c] source "the cat sat\n\n  on  a mat\nend" "The Cat !\n!\nOn  A !\nEnd!\n0\n"
+        printsTo [c] source "" "0\n"
+
+    , testCase "and carries a result, which can change its type" $ do
+        c <- memoryC
+        let source = C8.unlines
+                [ "import Collections.Cursor (Cursor) qualified as C"
+                , "import Collections.Linear.Stream qualified as L"
+                , "import Collections.Out (Out) qualified as O"
+                , "import Core.Allocator qualified as A (linearHeld)"
+                , "import Core.Int qualified as I"
+                , "isLetter : Word -> Bool"
+                , "isLetter b = b > 32w"
+                , "isSpace : Word -> Bool"
+                , "isSpace b = not (isLetter b)"
+                , "upper : Word -> Word"
+                , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+                , "main : () ->IO ()"
+                , "main () ="
+                , "    let c = C.start 0 |> C.foldWhile (\\b. b /= 10w) (\\n b. n + 1) |> C.skipNext"
+                , "    putLine (if C.more c then \"more\" else \"end\")"
+                , "    let c2 = C.update (\\n. noted n) c"
+                , "    let rest = c2 |> C.copyWhile (\\b. b /= 10w) |> C.skipNext |> C.foldWhile (\\_. True) (\\o b. O.put (upper b) o) |> C.finish |> O.putText \".\" |> O.gathered"
+                , "    putLine rest"
+                , "    putLine (I.toDecimal (A.linearHeld ()))"
+                , "noted : Int ->IO Out"
+                , "noted n ="
+                , "    putLine (I.toDecimal n)"
+                , "    O.toMemory ()" ]
+        printsTo [c] source "abc\nde\nfg h" "more\n3\ndeFG H.\n0\n"
+        printsTo [c] source "" "end\n0\n.\n0\n"
+
+    , testCase "or is a stream, that a take can stop" $ do
+        c <- memoryC
+        printsTo [c] (C8.unlines
+            [ "import Collections.Cursor (Cursor) qualified as C"
+            , "import Collections.Linear.Stream qualified as L"
+            , "import Collections.Out (Out) qualified as O"
+            , "import Core.Allocator qualified as A (linearHeld)"
+            , "import Core.Int qualified as I"
+            , "isLetter : Word -> Bool"
+            , "isLetter b = b > 32w"
+            , "isSpace : Word -> Bool"
+            , "isSpace b = not (isLetter b)"
+            , "upper : Word -> Word"
+            , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+            , "main : () ->IO ()"
+            , "main () ="
+            , "    let some = C.start () |> C.bytes |> L.filter (\\b. isLetter b) |> map upper |> L.take 3"
+            , "    O.end (L.fold (\\out b. O.put b out) (O.toStdout ()) some)"
+            , "    let u = C.start () |> C.skipNext |> C.skipWhile isLetter |> C.finish"
+            , "    putLine (I.toDecimal (A.linearHeld ()))"
+            ]) "a b\nc d" "ABC0\n"
+
+    , testCase "and what it goes past can be longer than it reads at once" $ do
+        c <- memoryC
+        let n = 200000
+        printsTo [c] (C8.unlines
+            [ "import Collections.Cursor (Cursor) qualified as C"
+            , "import Collections.Linear.Stream qualified as L"
+            , "import Collections.Out (Out) qualified as O"
+            , "import Core.Allocator qualified as A (linearHeld)"
+            , "import Core.Int qualified as I"
+            , "isLetter : Word -> Bool"
+            , "isLetter b = b > 32w"
+            , "isSpace : Word -> Bool"
+            , "isSpace b = not (isLetter b)"
+            , "upper : Word -> Word"
+            , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+            , "main : () ->IO ()"
+            , "main () ="
+            , "    let all = C.start (O.toMemory ()) |> C.copyWhile isLetter |> C.copyWhile isSpace |> C.foldWhile isLetter (\\o b. O.put (upper b) o) |> C.finish |> O.gathered"
+            , "    putLine all"
+            ]) (C8.replicate n 'x' <> C8.replicate n ' ' <> C8.replicate n 'y') (C8.replicate n 'x' <> C8.replicate n ' ' <> C8.replicate n 'Y' <> "\n")
+
+    , testCase "an edit's steps stay in their reach" $ do
+        c <- memoryC
+        let source = (C8.unlines
+                [ "import Collections.Edit (Edit) qualified as E"
+                , "import Core.Allocator qualified as A (linearHeld, bytesHeld)"
+                , "import Core.Int qualified as I"
+                , "isSpace : Word -> Bool"
+                , "isSpace b = b <= 32w"
+                , "isLetter : Word -> Bool"
+                , "isLetter b = not (isSpace b)"
+                , "every : Word -> Bool"
+                , "every _ = True"
+                , "upper : Word -> Word"
+                , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+                , "word : Edit r"
+                , "word = E.copy isLetter <> E.copy isSpace"
+                , "main : () ->IO ()"
+                , "main () ="
+                , "    E.run (E.parts 10w (E.skip isSpace <> E.upTo 2 word))"
+                , "    putLine (I.toDecimal (A.linearHeld ()))"
+                ])
+        printsTo [c] source "a b c\n\n  d\n e f g" "a b \n\nd\ne f \n0\n"
+        printsTo [c] source "" "0\n"
+        let long = C8.replicate 100000 'x'
+        printsTo [c] source (long <> " " <> long <> " " <> long <> "\ny") (long <> " " <> long <> " \ny\n0\n")
+
+    , testCase "and parts of parts keep what's between them" $ do
+        c <- memoryC
+        printsTo [c] (C8.unlines
+                [ "import Collections.Edit (Edit) qualified as E"
+                , "import Core.Allocator qualified as A (linearHeld, bytesHeld)"
+                , "import Core.Int qualified as I"
+                , "isSpace : Word -> Bool"
+                , "isSpace b = b <= 32w"
+                , "isLetter : Word -> Bool"
+                , "isLetter b = not (isSpace b)"
+                , "every : Word -> Bool"
+                , "every _ = True"
+                , "upper : Word -> Word"
+                , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+                , "main : () ->IO ()"
+                , "main () = E.run (E.parts 10w (E.fields 44w (E.skip isSpace <> E.changeNext upper <> E.copy every)))"
+                ]) "ab, cd,,ef\n\nx,\n y" "Ab,Cd,,Ef\n\nX,\nY\n"
+
+    , testCase "an edit can carry something, and depend on it" $ do
+        c <- memoryC
+        let source = (C8.unlines
+                [ "import Collections.Edit (Edit) qualified as E"
+                , "import Core.Allocator qualified as A (linearHeld, bytesHeld)"
+                , "import Core.Int qualified as I"
+                , "isSpace : Word -> Bool"
+                , "isSpace b = b <= 32w"
+                , "isLetter : Word -> Bool"
+                , "isLetter b = not (isSpace b)"
+                , "every : Word -> Bool"
+                , "every _ = True"
+                , "upper : Word -> Word"
+                , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+                , "main : () ->IO ()"
+                , "main () ="
+                , "    @a"
+                , "    let n = E.runWith @a 0 (E.parts 10w (E.count <> E.when (\\n. n > 2) (E.text \"...\") (E.say (\\n. I.toDecimal n <> \": \") <> E.copy every)))"
+                , "    putLine (I.toDecimal n)"
+                ])
+        printsTo [c] source "a\n\nb\nc" "1: a\n2: \n...\n...\n4\n"
+        printsTo [c] (C8.unlines
+                [ "import Collections.Edit (Edit) qualified as E"
+                , "import Core.Allocator qualified as A (linearHeld, bytesHeld)"
+                , "import Core.Int qualified as I"
+                , "isSpace : Word -> Bool"
+                , "isSpace b = b <= 32w"
+                , "isLetter : Word -> Bool"
+                , "isLetter b = not (isSpace b)"
+                , "every : Word -> Bool"
+                , "every _ = True"
+                , "upper : Word -> Word"
+                , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+                , "main : () ->IO ()"
+                , "main () = putLine (I.toDecimal (E.runWith 0 (E.each (E.skip isSpace <> E.ifNext isLetter E.count empty <> E.skip isLetter))))"
+                ]) " a bc  d\n" "3\n"
+
+    , testCase "or be gathered" $ do
+        c <- memoryC
+        printsTo [c] (C8.unlines
+                [ "import Collections.Edit (Edit) qualified as E"
+                , "import Core.Allocator qualified as A (linearHeld, bytesHeld)"
+                , "import Core.Int qualified as I"
+                , "isSpace : Word -> Bool"
+                , "isSpace b = b <= 32w"
+                , "isLetter : Word -> Bool"
+                , "isLetter b = not (isSpace b)"
+                , "every : Word -> Bool"
+                , "every _ = True"
+                , "upper : Word -> Word"
+                , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+                , "main : () ->IO ()"
+                , "main () ="
+                , "    putLine (E.gather (empty <> E.change upper isLetter <> E.skipNext <> E.copyNext <> E.put 33w))"
+                , "    putLine (I.toDecimal (A.linearHeld ()))"
+                ]) "ab cd" "ABc!\n0\n"
+
+    , testCase "and it's an error to do one again and again that stays where it is" $ do
+        c <- memoryC
+        runWithErrors [c] (C8.unlines
+                [ "import Collections.Edit (Edit) qualified as E"
+                , "import Core.Allocator qualified as A (linearHeld, bytesHeld)"
+                , "import Core.Int qualified as I"
+                , "isSpace : Word -> Bool"
+                , "isSpace b = b <= 32w"
+                , "isLetter : Word -> Bool"
+                , "isLetter b = not (isSpace b)"
+                , "every : Word -> Bool"
+                , "every _ = True"
+                , "upper : Word -> Word"
+                , "upper b = if b >= 97w && b <= 122w then b - 32w else b"
+                , "main : () ->IO ()"
+                , "main () = E.run (E.each (E.copy isLetter))"
+                ]) "ab c" >>= (@?= Right (ExitFailure 1, "ab", "an edit that's done again and again has to go past something\n"))
+
     , testCase "a program is given its arguments" $ do
         c <- libraryDir >>= \lib -> C8.readFile (lib </> "System" </> "args.c")
         printsTo [c] "import Collections.List (length)\nimport Core.Int qualified as I\nimport System.Args (args)\nmain () = putLine (I.toDecimal (length (args ())))" "" "0\n"

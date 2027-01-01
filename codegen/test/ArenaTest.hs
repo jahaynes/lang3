@@ -249,6 +249,40 @@ tests = testGroup "Arenas"
         , testCase "keeps nothing to count them for take, however many takes there are" $
             measures "main () =\n    let a = A.bytesHeld ()\n    let n = S.iterate (\\x. x + 1) 1 |> S.take 90000 |> S.filter (\\x. x > 5) |> S.take 80000 |> S.fold (+) 0\n    let used = A.bytesHeld () - a\n    putLine (I.toDecimal n)\n    putLine (if used < 1000 then \"yes\" else \"no\")\n    putLine (I.toDecimal (A.linearHeld ()))" "" "3200440000\nyes\n0\n"
 
+        , testCase "can be of pieces, which the program says the size of, across the parts that are read" $
+            measures (C8.unlines
+                [ "import Core.Bytes qualified as B"
+                , "import Core.Slice (Slice) qualified as P"
+                , "upTo : (Word, Slice) -> Int"
+                , "upTo end s = P.countWhile (\\b. b /= end) s + 1"
+                , "start : () ->IO List Bytes"
+                , "start () ="
+                , "    putLine \"start\""
+                , "    Cons \"ab;c\" (Cons \"d\" (Cons \";;e\" (Cons \"f;gh\" Nil)))"
+                , "next : List Bytes ->IO linear (linear Bytes, List Bytes)"
+                , "next parts = case parts of"
+                , "    Nil -> (B.toLinear \"\", Nil)"
+                , "    Cons x xt -> (B.toLinear x, xt)"
+                , "show : Slice ->IO ()"
+                , "show s = putLine (P.toBytes s)"
+                , "main : () ->IO ()"
+                , "main () ="
+                , "    S.pieces (\\s. upTo 44w s) (P.fromBytes \"a,bc,,d\") |> S.iter show"
+                , "    S.pieces (\\_. 2) (P.fromBytes \"abcde\") |> S.iter show"
+                , "    S.pieces (\\_. 2) (P.fromBytes \"\") |> S.iter show"
+                , "    S.piecesFrom (\\s. upTo 59w s) start (\\_. putLine \"stop\") (\\parts. next parts) |> S.iter show"
+                , "    S.piecesFrom (\\s. upTo 59w s) start (\\_. putLine \"stop\") (\\parts. next parts) |> S.take 1 |> S.iter show"
+                , "    let a = A.bytesHeld ()"
+                , "    let n = S.piecesFrom (\\s. upTo 59w s) (\\_. 5000) (\\_. ()) (\\k. more k) |> map P.length |> S.fold (+) 0"
+                , "    putLine (if n == 15000 && A.bytesHeld () - a < 1000 then \"none\" else \"some\")"
+                , "    putLine (I.toDecimal (A.linearHeld ()))"
+                , "more : Int ->IO linear (linear Bytes, Int)"
+                , "more k = (B.toLinear (if k == 0 then \"\" else \"x;y\"), if k == 0 then 0 else k - 1)" ])
+                "" "a,\nbc,\n,\nd\nab\ncd\ne\nstart\nab;\ncd;\n;\nef;\ngh\nstop\nstart\nab;\nstop\nnone\n0\n"
+
+        , testCase "but a piece can't be empty" $
+            fails "import Core.Slice qualified as P\nmain () = S.pieces (\\_. 0) (P.fromBytes \"ab\") |> S.iter (\\s. putLine (P.toBytes s))" "a piece has to have at least 1 byte\n"
+
         , testCase "can be joined to another, and have streams made of it" $
             prints "import Collections.Stream ((>>=))\nmain () = (S.lines <> S.begin (Cons \"z\" Nil)) >>= (\\s. S.begin (Cons s (Cons (s <> \"!\") Nil))) |> S.fold (<>) \"\" |> putLine" "a\nb\n" "aa!bb!zz!\n"
         ]
