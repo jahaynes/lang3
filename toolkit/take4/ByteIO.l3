@@ -1,0 +1,11 @@
+export (peekByte, skipByte, putByte)
+
+-- Input and output a byte at a time, which needs no memory. byteio.c has the foreign functions.
+-- Don't use getLine or S.lines as well, as each reads ahead.
+
+-- The next byte of the input, which is left there, or -1 at its end.
+foreign peekByte : () ->IO Int
+
+foreign skipByte : () ->IO ()
+
+foreign putByte : Int ->IO ()

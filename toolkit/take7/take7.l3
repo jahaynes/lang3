@@ -1,0 +1,40 @@
+import Collections.Buffer qualified as B (pieces)
+import Collections.List (List(..))
+import Collections.Stream qualified as S (fold, iter, pieces, take)
+import Core.Int qualified as I (fromDecimal)
+import Core.Slice (Slice) qualified as P (countWhile, drop, dropWhile, length, take, takeWhile, toBytes)
+import System.Args (args)
+
+main : () ->IO ()
+main () =
+    let n = count (args ())
+    B.pieces lineSize |> map (firstWords n) |> S.iter putLine
+
+firstWords : (Int, Slice) -> Bytes
+firstWords n line =
+    let text = line |> P.takeWhile inLine |> P.dropWhile isSpace
+    let size = S.pieces wordSize text |> S.take n |> map P.length |> S.fold (+) 0
+    P.toBytes (P.take size text)
+
+-- With its newline.
+lineSize : Slice -> Int
+lineSize s = P.countWhile inLine s + 1
+
+-- With the spaces after it.
+wordSize : Slice -> Int
+wordSize s =
+    let end = P.countWhile (\b. not (isSpace b)) s
+    end + P.countWhile isSpace (P.drop end s)
+
+inLine : Word -> Bool
+inLine b = b /= 10w
+
+isSpace : Word -> Bool
+isSpace b = b == 32w || (b >= 9w && b <= 13w)
+
+count : List Bytes -> Int
+count xs = case xs of
+    Cons x Nil -> case I.fromDecimal x of
+        Just n  -> n
+        Nothing -> error "Not a number"
+    _ -> error "Expected one integer argument"

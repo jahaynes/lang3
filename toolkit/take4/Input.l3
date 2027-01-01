@@ -1,0 +1,93 @@
+import ByteIO (peekByte, putByte, skipByte)
+import Collections.Stream (Stream) qualified as S (scoped)
+
+export (Input, stdin, while, lines, words, atEnd, put, skip)
+
+-- A part of the standard input: from wherever it's been read to, up to its end or the first
+-- byte that the function is False for. Nothing of it is in memory, so it can only be read
+-- once, and reading a part reads what it's a part of.
+--
+--     I.lines I.stdin |> S.iter (\line. I.words I.skip line |> S.take 1 |> S.iter I.put)
+--
+-- A stage can stop before the end of the part that it's given, but mustn't read past it, by
+-- using what it's a part of. It can't keep it for later, which the arenas check.
+data Input = All | While (Int -> Bool)
+
+stdin : Input
+stdin = All
+
+-- The part before the first byte that f is False for.
+while : (Int -> Bool, Input) -> Input
+while f part = case part of
+    All -> While f
+    While g -> While (\b. f b && g b)
+
+-- Each line, without its newline. What isn't read of one is skipped before the next.
+lines : Copy b => Input -> Stream b r {IO} Input
+lines part = S.scoped (\_. nextLine part) (endLine part)
+
+nextLine : Input ->IO Maybe Input
+nextLine part = if atEnd part then Nothing else Just (while (\b. b /= 10) part)
+
+endLine : (Input, Input) ->IO ()
+endLine part line =
+    skip line
+    if atEnd part then () else skipByte ()
+
+-- Each word, without the spaces around it. What isn't read of one is skipped, and then
+-- after is given the spaces that follow it, to put or skip. Those before the first are skipped.
+words : Copy b => (Input ->IO (), Input) -> Stream b r {IO} Input
+words after part =
+    let word = while (\b. not (isSpace b)) part
+    let gap = while isSpace part
+    S.scoped (\_. nextWord gap word) (endWord after gap)
+
+nextWord : (Input, Input) ->IO Maybe Input
+nextWord gap word =
+    skip gap
+    if atEnd word then Nothing else Just word
+
+endWord : (Input ->IO (), Input, Input) ->IO ()
+endWord after gap word =
+    skip word
+    after gap
+
+atEnd : Input ->IO Bool
+atEnd part =
+    let b = peekByte ()
+    b < 0 || (case part of
+        All -> False
+        While f -> not (f b))
+
+-- Writes what's left of it.
+put : Input ->IO ()
+put part = case part of
+    All -> putWhile (\_. True)
+    While f -> putWhile f
+
+skip : Input ->IO ()
+skip part = case part of
+    All -> skipWhile (\_. True)
+    While f -> skipWhile f
+
+putWhile : (Int -> Bool) ->IO ()
+putWhile f =
+    let b = peekByte ()
+    if b >= 0 && f b
+        then
+            putByte b
+            skipByte ()
+            putWhile f
+        else ()
+
+skipWhile : (Int -> Bool) ->IO ()
+skipWhile f =
+    let b = peekByte ()
+    if b >= 0 && f b
+        then
+            skipByte ()
+            skipWhile f
+        else ()
+
+isSpace : Int -> Bool
+isSpace b = b == 32 || (b >= 9 && b <= 13)

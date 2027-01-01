@@ -1,0 +1,20 @@
+import ByteIO (putByte)
+import Collections.List (List(..))
+import Collections.Stream qualified as S (iter, take)
+import Core.Int qualified as Int (fromDecimal)
+import Input qualified as I (lines, put, stdin, words)
+import System.Args (args)
+
+main : () ->IO ()
+main () =
+    let n = count (args ())
+    I.lines I.stdin |> S.iter (\line.
+        I.words I.put line |> S.take n |> S.iter I.put
+        putByte 10)
+
+count : List Bytes -> Int
+count xs = case xs of
+    Cons x Nil -> case Int.fromDecimal x of
+        Just n  -> n
+        Nothing -> error "Not a number"
+    _ -> error "Expected one integer argument"

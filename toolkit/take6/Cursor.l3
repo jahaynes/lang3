@@ -1,0 +1,82 @@
+import Collections.Array qualified as A (free, make, size)
+import Collections.Buffer qualified as B (byteAt, fill, write)
+import Core.Memory (Array, Byte(..))
+
+export (Cursor, start, atEnd, nextIs, skipWhile, putWhile, putNext, close)
+
+-- A place in the standard input. It's linear, so there's only ever one, and moving it on gives
+-- another:
+--
+--     C.start () |> C.skipWhile isSpace |> C.putWhile isLetter |> C.close
+--
+-- However much input there is, this takes the same memory, which is 64KB. Don't use getLine or
+-- S.lines as well, as each reads ahead. Nor write anything else before close, as what's put isn't
+-- written at once.
+
+-- What's been read, and three indexes into it: where what's been put but not written starts, the
+-- next byte, and the end. There's always a next byte, except at the end of the input. What's put
+-- is written once something after it is skipped, so parts that are next to each other are written
+-- in one go, from where they were read to.
+linear data Cursor = Cursor (Array Byte) Int Int Int
+
+start : () ->IO Cursor
+start () = refill (A.make 65536 (Byte 0w))
+
+refill : Array Byte ->IO Cursor
+refill old =
+    let buf = B.fill old
+    let end = A.size buf
+    Cursor buf 0 0 end
+
+atEnd : view Cursor -> Bool
+atEnd c = view c of
+    Cursor _ _ k end -> k == end
+
+-- Whether there's a next byte that f is True for.
+nextIs : (Word -> Bool, view Cursor) -> Bool
+nextIs f c = view c of
+    Cursor buf _ k end -> k < end && f (B.byteAt k buf)
+
+-- Goes to the first byte that f is False for, or the end.
+skipWhile : (Word -> Bool, Cursor) ->IO Cursor
+skipWhile f c = open c of
+    Cursor buf from k end ->
+        let to = firstNot f k end buf
+        if to == k then Cursor buf from k end
+        else
+            writeSome from k buf
+            if to < end then Cursor buf to to end else skipWhile f (refill buf)
+
+-- The same, but it puts what it passes.
+putWhile : (Word -> Bool, Cursor) ->IO Cursor
+putWhile f c = open c of
+    Cursor buf from k end ->
+        let to = firstNot f k end buf
+        if to < end || to == k then Cursor buf from to end
+        else
+            writeSome from to buf
+            putWhile f (refill buf)
+
+-- Puts the next byte, if there is one.
+putNext : Cursor ->IO Cursor
+putNext c = open c of
+    Cursor buf from k end ->
+        if k + 1 < end then Cursor buf from (k + 1) end
+        else
+            writeSome from end buf
+            refill buf
+
+firstNot : (Word -> Bool, Int, Int, view Array Byte) -> Int
+firstNot f k end buf =
+    if k == end then k
+    else if f (B.byteAt k buf) then firstNot f (k + 1) end buf
+    else k
+
+writeSome : (Int, Int, view Array Byte) ->IO ()
+writeSome from to buf = if from < to then B.write from to buf else ()
+
+close : Cursor ->IO ()
+close c = open c of
+    Cursor buf from k _ ->
+        writeSome from k buf
+        A.free buf

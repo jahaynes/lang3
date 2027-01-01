@@ -1,0 +1,37 @@
+import Collections.Buffer (Choice(..)) qualified as B (sift)
+import Collections.List (List(..))
+import Core.Int qualified as I (fromDecimal)
+import System.Args (args)
+
+main : () ->IO ()
+main () =
+    let n = count (args ())
+    case B.sift wordsSoFar (choose n) 0 of
+        (_, last) -> if last == newline then () else putLine ""
+
+-- How many words of the line have started, given how many had before this byte.
+wordsSoFar : (Int, Word, Word) -> Int
+wordsSoFar words before b =
+    if b == newline then 0
+    else if isSpace before && not (isSpace b) then words + 1
+    else words
+
+-- Keeps the first n words, each with the spaces after it, and not those before the first.
+choose : (Int, Int, Word) -> Choice
+choose n words b =
+    if b == newline then Keep
+    else if words == 0 then Drop
+    else if words <= n then Keep
+    else DropLine
+
+newline = 10w
+
+isSpace : Word -> Bool
+isSpace b = b == 32w || (b >= 9w && b <= 13w)
+
+count : List Bytes -> Int
+count xs = case xs of
+    Cons x Nil -> case I.fromDecimal x of
+        Just n  -> n
+        Nothing -> error "Not a number"
+    _ -> error "Expected one integer argument"
