@@ -14,7 +14,7 @@ the compiler, then the stdlib. Breaking changes are fine. John makes the commits
 **Check that it works there:**
 
     export LANG3_STDLIB=/path/to/lang3-stdlib
-    stack test                          # 959 in compiler-lib, 159 in interpreters, 222 in codegen
+    stack test                          # 959 in compiler-lib, 159 in interpreters, 220 in codegen
     proofs/check.sh                     # Lean
     proofs/fuzz/run.sh Linear 1 20      # and Fuzz, for arenas: a line with FAULT is a bug
     L3C=/path/to/l3c proofs/fuzz/native.sh Linear 1 20    # and Fuzz
@@ -48,6 +48,12 @@ The second part:
   first go at that. `O.gathered` takes about five times as much memory as it gives.
   `take9` is made of `Collections.Edit`: steps as values, joined with `<>`, that can't be connected wrongly. It takes about a third longer
   than `take8`, for asking whether each byte is in reach.
+- `Buffer.sift` and `take5` are gone: `Collections.Cursor` and `take8` do that job, and can put and change bytes too. `sift` took 12 to
+  20% less time than `take8` when all of a line was kept, and about 17% more when most was skipped, but for short lines.
+  What it had that `Cursor` hasn't is a state to decide by, while still writing a run at once. That could be a `copyWhile` with a state:
+  `copyScan : ((s, Word, Word) -> s, s -> Bool, s, Word, Cursor Out) ->IO Cursor Out`, where next is given the byte before too. Tried in `take8`,
+  on 100MB: 0.56s and not 0.64s for long lines kept whole, but 0.67s and not 0.58s for three words of short ones. So it's to be
+  added when something needs it, such as copying up to a quote that isn't escaped, and not for speed.
 - Found with those, and not done: `putLine` flushes after each line, which is most of the time of a program that prints a lot, and
   `Core.Bytes.byteAt` takes two calls.
 - **Arrays are read and written by instructions**, `ReadElement` and `WriteElement`, on every target and in the machines'

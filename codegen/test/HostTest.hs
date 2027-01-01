@@ -543,24 +543,6 @@ tests = testGroup "PortableHostInterface"
             , "    A.free three"
             ]) "abcdef" "efbc\nend\n"
 
-    , testCase "sift keeps what it's told to, from one chunk to the next" $ do
-        c <- memoryC
-        let source = "import Collections.Buffer (Choice(..)) qualified as B\nmain () = case B.sift (\\n _ _. n + 1) (\\_ b. if b == 45w then Drop else if b == 35w then DropLine else Keep) 0 of\n    (n, last) -> putLine (if n == 7 then \"seven\" else if last == 10w then \"newline\" else \"other\")"
-        printsTo [c] source "a-b--c-" "abcseven\n"
-        printsTo [c] source "" "newline\n"
-        printsTo [c] source "a#b-c\n#\nd#" "a\n\ndseven\n"
-        printsTo [c] source (C8.concat (replicate 50000 "ab-")) (C8.concat (replicate 50000 "ab") <> "other\n")
-        -- What's left out of a line can be in more than one chunk.
-        printsTo [c] source ("a#" <> C8.replicate 200000 'x' <> "\nb\n") "a\nb\nnewline\n"
-
-    , testCase "leaving out the rest of a line, from its newline, leaves the next line" $ do
-        c <- memoryC
-        printsTo [c] "import Collections.Buffer (Choice(..)) qualified as B\nmain () = case B.sift (\\_ _ _. 0) (\\_ b. if b == 10w then DropLine else Keep) 0 of\n    (_, _) -> putLine \"\"" "a\nb\n\nc\n" "abc\n"
-
-    , testCase "and it's given each byte with the one before" $ do
-        c <- memoryC
-        printsTo [c] "import Collections.Buffer (Choice(..)) qualified as B\nmain () = case B.sift (\\_ before b. if before == b then 1 else 0) (\\same _. if same == 1 then Drop else Keep) 0 of\n    (_, _) -> putLine \"\"" "\naabbbc" "abc\n"
-
     , testCase "a cursor copies, skips and changes what it goes past" $ do
         c <- memoryC
         let source = C8.unlines
