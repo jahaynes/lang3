@@ -1,5 +1,5 @@
 import Collections.List (List(..), length)
-import Files (File, openFile, size, close, stillOpen)
+import Files (File, openFile, size, close)
 import Show (show, leftOver)
 
 sizeOf : Bytes ->IO Int
@@ -34,5 +34,4 @@ paths = Cons "data/a.txt" (Cons "data/b.txt" (Cons "data/c.txt" (Cons "data/d.tx
 main () =
     show "size of data/a.txt" (sizeOf "data/a.txt")
     show "how many were open" (countOpen paths)
-    show "still open" (stillOpen ())
     leftOver ()

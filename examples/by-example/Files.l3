@@ -1,25 +1,10 @@
-export (File, openFile, size, close, stillOpen)
+import System.Linear.File (File, close, size) qualified as F (openFile)
 
--- Real files: files.c has the foreign functions. A foreign function can only take and give
--- Int, Word, Bool, Bytes and (), so the FILE * is in an Int, and File wraps it.
-linear newtype File = File Int
+export (File, openFile, size, close)
 
-foreign openHandle : Bytes ->IO Int
-
-foreign handleSize : Int ->IO Int
-
-foreign closeHandle : Int ->IO ()
-
--- How many are open now.
-foreign stillOpen : () ->IO Int
-
+-- The library's files, for programs that can't do anything without theirs: openFile is an error
+-- if it can't be opened, where the library's gives a Maybe.
 openFile : Bytes ->IO File
-openFile path = File (openHandle path)
-
-size : view File ->IO Int
-size file = view file of
-    File h -> handleSize h
-
-close : File ->IO ()
-close file = open file of
-    File h -> closeHandle h
+openFile path = open F.openFile path of
+    Nothing -> error ("can't open " <> path)
+    Just file -> file

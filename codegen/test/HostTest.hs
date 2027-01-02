@@ -852,6 +852,7 @@ tests = testGroup "PortableHostInterface"
             printsTo cs (file "F.parts f |> L.take 0 |> L.iter (\\s. show s)") "" "0\n"
             printsTo cs (file "putLine (F.contents f)") "" ("a\n\n" <> long <> "\nlast\n0\n")
             printsTo cs (file "F.close f") "" "0\n"
+            printsTo cs (file "open F.nextLine f of\n            (got, g) ->\n                drop got\n                putLine (I.toDecimal (F.size g))\n                F.close g") "" "70008\n0\n"
 
     , testCase "and there's Nothing for one that can't be opened" $ do
         cs <- fileC

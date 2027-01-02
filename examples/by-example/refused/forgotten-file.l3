@@ -1,4 +1,4 @@
-import Files (openFile, size)
+import Files (File, openFile, size)
 
 -- The file is never closed.
 main () =

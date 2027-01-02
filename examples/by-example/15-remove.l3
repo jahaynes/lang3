@@ -1,4 +1,4 @@
-import Files (File, openFile, size, close, stillOpen)
+import Files (File, openFile, size, close)
 import Show (show, leftOver)
 import Tree (Tree(..), remove)
 
@@ -23,12 +23,16 @@ closeRest t = open t of
         closeRest l
         closeRest r
 
+count : view Tree Int File -> Int
+count t = view t of
+    Leaf -> 0
+    Branch _ _ l r -> count l + 1 + count r
+
 main () =
     let left = Branch 1 (openFile "data/a.txt") Leaf Leaf
     let right = Branch 3 (openFile "data/c.txt") Leaf Leaf
     let t = closeAt 2 (Branch 2 (openFile "data/b.txt") left right)
     let rest = closeAt 7 t
-    show "still open" (stillOpen ())
+    show "still open" (count rest)
     closeRest rest
-    show "still open" (stillOpen ())
     leftOver ()

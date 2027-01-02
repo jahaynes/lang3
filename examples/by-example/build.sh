@@ -40,8 +40,8 @@ mkdir -p "$build" || exit 1
 failed=0
 for name in $names; do
     c=
-    grep -q '^import Files' "$name.l3" && c="$c files.c"
-    grep -q '^import Collections.Array' "$name.l3" && c="$c $LANG3_STDLIB/Collections/memory.c"
+    grep -q '^import Files' "$name.l3" && c="$c $LANG3_STDLIB/System/Linear/file.c"
+    grep -q -E '^import (Collections.Array|Files)' "$name.l3" && c="$c $LANG3_STDLIB/Collections/memory.c"
     # shellcheck disable=SC2086
     if ! "$l3c" "$@" -o "$build/$name" "$name.l3" $c; then
         echo "build.sh: $name failed" >&2

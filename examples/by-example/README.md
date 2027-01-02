@@ -5,8 +5,8 @@ The programs from the doc ["lang3 by example"](https://claude.ai/artifact/KKjXbZ
     LANG3_STDLIB=/path/to/lang3-stdlib ./run.sh
 
 That builds them somewhere temporary, and compares what each prints with `expected/`. What's in `refused/` has to fail to compile, with the error there.
-`Lists`, `Tree`, `Heap`, `Roads` and `Files` are what several examples share, and `Show` prints. Files are real ones, in
-C, and arrays are the library's.
+`Lists`, `Tree`, `Heap`, `Roads` and `Files` are what several examples share, and `Show` prints. Files and
+arrays are the library's.
 
     ./build.sh                  # builds them all into build/
     ./build.sh 17-huffman       # or just some
@@ -26,6 +26,7 @@ These are the changes:
 | `Tree.l3` | `contains` and `lookupOr` say `Any k` | without it they refuse the linear keys that the doc's long loop goes on to use |
 | `10`, `11`, `12` | the library's `foldl`, `map` and `traverse`, in place of `foldl` and `mapOpen` | the library's work on linear lists now |
 | `11` | `Nearest` and `Stack` are a `linear newtype` each, around the heap and the list | a bare `Empty` is taken as an ordinary heap: see 1 below. They cost nothing |
+| `05`, `12`, `15` | the library's files, and no `stillOpen` | `System.Linear.File` has them now. An open file has linear memory, which the last line of each would show |
 | `14` | the library's `A.make`, `A.get`, `A.set` and `A.free` | `Collections.Array` has them now |
 | `20` | `further` is gone | `Cons @tmp x xs` works, though the doc says that it doesn't |
 
@@ -44,14 +45,14 @@ The design:
 The compiler:
 
 4. **`case` on something linear says "Unification fail", of ordinary and linear**, which should say to use `view` or `open`.
-5. **A foreign function can't take or give a linear type, or one of any type.** So `Files.l3` and the library's
+5. **A foreign function can't take or give a linear type, or one of any type.** So the library's files and
    arrays keep an address in an `Int`, with a newtype around it.
 
 The standard library:
 
 6. **The doc's `TreeSet`** can be a `linear Map a ()`, from `Collections.Linear.Map`, which is balanced. That was added on
    2027-01-01, and the examples still use `Tree.l3`, which isn't.
-7. **It has no** `mod`, `range`, `member`, linear `reverse`, `foldOpen` or files.
+7. **It has no** `mod`, `range`, `member`, linear `reverse` or `foldOpen`.
 
 ## What's slow
 

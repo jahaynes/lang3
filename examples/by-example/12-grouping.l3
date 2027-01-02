@@ -1,5 +1,5 @@
 import Collections.List (List(..), length)
-import Files (File, openFile, size, close, stillOpen)
+import Files (File, openFile, size, close)
 import Lists (foldOpen, fromList)
 import Show (show, leftOver)
 import Tree (Tree(..))
@@ -43,5 +43,4 @@ closeGroups t = open t of
 
 main () =
     closeGroups (groupBy (\(view f). size f) (traverse openFile (fromList paths)))
-    show "still open" (stillOpen ())
     leftOver ()
