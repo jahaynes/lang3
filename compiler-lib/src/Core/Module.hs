@@ -76,14 +76,16 @@ data Module a s =
              -- ^ the data types that are declared linear, so they always are
            , getNewtypes :: !(Set s)
              -- ^ those that are declared with newtype: see 'Optimisation.Unwrap'
+           , getForeignFiles :: ![ByteString]
+             -- ^ what implements its foreign functions, from the folder that the module's in
            } deriving (Eq, Show)
 
 instance Ord s => Semigroup (Module a s) where
-    Module dds fos tss fds cls ins ctx prs pos ls ns <> Module dds' fos' tss' fds' cls' ins' ctx' prs' pos' ls' ns' =
-        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs') (pos' <> pos) (ls <> ls') (ns <> ns')
+    Module dds fos tss fds cls ins ctx prs pos ls ns ffs <> Module dds' fos' tss' fds' cls' ins' ctx' prs' pos' ls' ns' ffs' =
+        Module (dds <> dds') (fos <> fos') (tss <> tss') (fds <> fds') (cls <> cls') (ins <> ins') (ctx <> ctx') (prs <> prs') (pos' <> pos) (ls <> ls') (ns <> ns') (ffs <> ffs')
 
 instance Ord s => Monoid (Module a s) where
-    mempty = Module [] [] [] [] [] [] mempty [] mempty mempty mempty
+    mempty = Module [] [] [] [] [] [] mempty [] mempty mempty mempty []
 
 -- | A class: its superclasses, its name, its type variable, and its
 -- methods' types, whose contexts can only be Any and Drop.

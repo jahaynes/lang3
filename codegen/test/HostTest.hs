@@ -6,7 +6,7 @@ import CodeGen.Platform           (Platform (..), buildExecutable)
 import CodeGen.Platforms          (linuxX86_64, thisPlatform)
 import CodeGen.RegisterMachine    (registerMachine)
 import Core.Module                (ModuleName (..))
-import Loader                     (libraryDir, loadSource, loadWith)
+import Loader                     (foreignFiles, libraryDir, loadFile, loadSource, loadWith)
 import Optimisation               (Optimisations, allOptimisations)
 import TypeSystem.CheckProgram    (checkProgram)
 
@@ -20,7 +20,7 @@ import qualified Data.ByteString.Char8 as C8
 import qualified Data.Map.Strict as M
 import           Data.Maybe              (fromMaybe)
 import           Data.String.Interpolate (i)
-import           System.Directory        (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
+import           System.Directory        (canonicalizePath, createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import           System.Exit             (ExitCode (..))
 import           System.FilePath         ((</>))
 import           System.IO               (hClose, openBinaryTempFile, openTempFile)
@@ -868,6 +868,25 @@ tests = testGroup "PortableHostInterface"
             , "    try \".\""
             , "    try \"\"" ]) "" "none\nnone\nnone\n"
 
+    , testCase "a module's foreign file is beside it, and is only given once" $
+        withFolder $ \dir -> do
+            createDirectory (dir </> "Lib")
+            C8.writeFile (dir </> "main.l3") "import Lib.A (one)\nimport Lib.B (two)\nforeign file \"Lib/c.c\"\nmain = one 1 + two 1"
+            C8.writeFile (dir </> "Lib" </> "A.l3") "foreign file \"c.c\"\nforeign one : Int -> Int"
+            C8.writeFile (dir </> "Lib" </> "B.l3") "foreign file \"../Lib/c.c\"\nforeign two : Int -> Int"
+            let path  = dir </> "main.l3"
+                found = loadFile [] path >>= either (pure . Left) (foreignFiles [] path)
+            found >>= \case
+                Left e  -> e @?= C8.pack ("In Lib.A: there's no foreign file " <> (dir </> "Lib/c.c"))
+                Right _ -> assertFailure "expected an error"
+            C8.writeFile (dir </> "Lib" </> "c.c") "#include \"lang3.h\"\nint64_t l3_host_Lib_A_one(int64_t n) { return n; }\nint64_t l3_host_Lib_B_two(int64_t n) { return n + 1; }"
+            file <- canonicalizePath (dir </> "Lib" </> "c.c")
+            found >>= (@?= Right [file])
+            prog <- either (assertFailure . C8.unpack) pure . (>>= (>>= registerMachine (platformTarget platform)) . (>>= codegen mempty) . checkProgram) =<< loadFile [] path
+            buildExecutable Release platform [file] [] (dir </> "out") prog >>= (@?= Right ())
+            (code, _, _) <- readProcessWithExitCode (dir </> "out") [] ""
+            code @?= ExitFailure 3
+
     , testCase "a symbol includes its module, so two modules can use one name" $
         map (\n -> hostSymbol (HostFunction n [] HostUnit)) ["Main.f", "List.f", "Data.List.f"]
             @?= ["l3_host_Main_f", "l3_host_List_f", "l3_host_Data_List_f"]
@@ -940,7 +959,7 @@ runWithErrors cs src input = do
 
 runBuilt :: Optimisations -> [ByteString] -> ByteString -> ByteString -> IO (Either ByteString (ExitCode, ByteString, ByteString))
 runBuilt optimisations cs src input =
-    bracket scratchDirectory removeDirectoryRecursive $ \dir -> do
+    withFolder $ \dir -> do
         let files = [ dir </> [i|c#{n}.c|] | (n, _) <- zip [1 :: Int ..] cs ]
             out   = dir </> "out"
         zipWithM_ (\f c -> C8.writeFile f ("#include \"lang3.h\"\n" <> c)) files cs
@@ -949,6 +968,10 @@ runBuilt optimisations cs src input =
             Right () -> do
                 (code, printed, errors) <- readProcessWithExitCode out [] (C8.unpack input)
                 pure (Right (code, C8.pack printed, C8.pack errors))
+
+-- | A new folder, which is removed afterwards.
+withFolder :: (FilePath -> IO a) -> IO a
+withFolder = bracket scratchDirectory removeDirectoryRecursive
     where
     scratchDirectory = do
         (path, h) <- getTemporaryDirectory >>= \tmp -> openTempFile tmp "lang3"

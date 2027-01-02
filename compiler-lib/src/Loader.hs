@@ -1,5 +1,6 @@
 module Loader ( Fetch
               , LoadedModule (..)
+              , foreignFiles
               , fromDisk
               , libraryDir
               , loadFile
@@ -22,6 +23,7 @@ import Rename            (Exports, renameModule, writtenNames)
 import Paths_compiler_lib (getDataDir)
 
 import           Control.Monad              (filterM, foldM)
+import           Control.Monad.Trans.Class  (lift)
 import           Control.Monad.Trans.Except (ExceptT (..), runExceptT, throwE)
 import           Data.Bifunctor             (first)
 import           Data.ByteString            (ByteString)
@@ -34,7 +36,7 @@ import           Data.Maybe                 (fromMaybe, listToMaybe)
 import           Data.Set                   (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate    (i)
-import           System.Directory           (doesDirectoryExist, doesFileExist, getCurrentDirectory)
+import           System.Directory           (canonicalizePath, doesDirectoryExist, doesFileExist, getCurrentDirectory)
 import           System.Environment         (lookupEnv)
 import           System.FilePath            ((<.>), (</>), joinPath, takeDirectory)
 
@@ -90,21 +92,31 @@ loadSource roots src = do
     loadWith (fromDisk (roots <> [lib])) src
 
 fromDisk :: [FilePath] -> Fetch IO
-fromDisk roots name = go roots
+fromDisk roots name = findModule roots name >>= maybe (pure (Left missing)) (fmap Right . BS.readFile)
     where
-    rel = moduleFilePath name
-    tried = map (</> rel) roots
+    missing = [i|Module #{renderModuleName name} not found; looked for:|]
+           <> mconcat [ [i|\n  #{r </> moduleFilePath name}|] | r <- roots ]
+           <> if inPrelude name
+                  then "\nIt's in the standard library, lang3-stdlib: LANG3_STDLIB can say where that is"
+                  else ""
 
-    go :: [FilePath] -> IO (Either ByteString ByteString)
-    go []     = pure . Left $ [i|Module #{renderModuleName name} not found; looked for:|]
-                           <> mconcat [ [i|\n  #{p}|] | p <- tried ]
-                           <> if inPrelude name
-                                  then "\nIt's in the standard library, lang3-stdlib: LANG3_STDLIB can say where that is"
-                                  else ""
-    go (r:rs) = do
-        let p = r </> rel
-        exists <- doesFileExist p
-        if exists then Right <$> BS.readFile p else go rs
+findModule :: [FilePath] -> ModuleName -> IO (Maybe FilePath)
+findModule roots name = listToMaybe <$> filterM doesFileExist [ r </> moduleFilePath name | r <- roots ]
+
+-- | What implements the foreign functions of modules that 'loadFile' loaded, given the same as it was.
+-- Each is there once, by its full path, however many modules name it.
+foreignFiles :: [FilePath] -> FilePath -> [LoadedModule] -> IO (Either ByteString [FilePath])
+foreignFiles roots path mods = do
+    lib <- libraryDir
+    let whereIs m | m == mainModuleName = pure (Just path)
+                  | otherwise           = findModule (roots <> [takeDirectory path, lib]) m
+    fmap (fmap nub) . runExceptT $ sequence
+        [ do source <- lift (whereIs (lmName m))
+             let file = maybe id ((</>) . takeDirectory) source (C8.unpack name)
+             exists <- lift (doesFileExist file)
+             if exists then lift (canonicalizePath file)
+                 else throwE (aboutModule (lmName m) [i|there's no foreign file #{file}|])
+        | m <- mods, name <- getForeignFiles (lmModule m) ]
 
 data Parsed =
     Parsed !ModuleName ![Located (Import ByteString)] !(Maybe [Export ByteString]) !Src

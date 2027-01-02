@@ -296,6 +296,10 @@
                 },
                 {
                     "name": "keyword.other.lang3",
+                    "match": "foreign\\s+file(?=\\s*\")"
+                },
+                {
+                    "name": "keyword.other.lang3",
                     "match": "(?:import|export|foreign|class|instance)(?![A-Za-z0-9])"
                 },
                 {

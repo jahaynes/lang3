@@ -6,7 +6,7 @@ import CodeGen.Platform        (Platform (..), buildExecutable)
 import CodeGen.Platforms       (platforms, thisPlatform)
 import CodeGen.RegisterMachine (registerMachine)
 import CodeGen.Wasm            (buildWasm)
-import Loader                  (LoadedModule, loadFile, sourceExtension)
+import Loader                  (LoadedModule, foreignFiles, loadFile, sourceExtension)
 import Optimisation            (Optimisations, allOptimisations, optimisationFlag, optimisationFlags)
 import TypeSystem.CheckProgram (checkProgram)
 
@@ -14,6 +14,7 @@ import qualified Data.ByteString.Lazy as BL
 import           Data.ByteString         (ByteString)
 import           Data.List               (find, intercalate, partition)
 import           Data.String.Interpolate (i)
+import           System.Directory        (canonicalizePath)
 import           System.Environment      (getArgs)
 import           System.Exit             (exitFailure)
 import           System.FilePath         (dropExtension, isExtensionOf, takeExtension)
@@ -55,7 +56,10 @@ main = getArgs >>= parseArgs (Opts [] Nothing False (Native <$> thisPlatform) Re
         let out = maybe (dropExtension path) id (output opts)
         if asmOnly opts
             then orDie "codegen" (platformAssembly platform prog) >>= BL.writeFile out
-            else buildExecutable (mode opts) platform (files opts) (libs opts) out prog >>= orDie "build"
+            else do
+                named <- orDie "load" =<< foreignFiles (roots opts) path mods
+                given <- mapM canonicalizePath (files opts)
+                buildExecutable (mode opts) platform (files opts <> filter (`notElem` given) named) (libs opts) out prog >>= orDie "build"
 
     Nothing -> hPutStrLn stderr [i|usage: l3c [-I DIR]... [-o OUT] [-S] [--debug] #{optimisationFlags} [--target #{names}] FILE.l3 [FILE.c|.s|.o|.a]... [-LDIR]... [-lLIB]...|] >> exitFailure
 

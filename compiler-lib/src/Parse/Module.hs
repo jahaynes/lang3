@@ -28,6 +28,7 @@ import           Data.Vector     ((!?))
 
 data ModuleElement s = ModuleDataDefn (Declaration s)
                      | ModuleForeign (TypeSig s)
+                     | ModuleForeignFile s
                      | ModulePrimitive (TypeSig s)
                      | ModuleTypeSig (TypeSig s)
                      | ModuleFunDefn (Fun (Expr Pos s) s)
@@ -44,6 +45,7 @@ parseDefns = foldMap (uncurry element) . V.toList <$> many ((,) <$> here <*> par
                               , getLinears   = S.fromList [ t | isLinear ]
                               , getNewtypes  = S.fromList [ t | isNewtype ] }
         ModuleForeign ts@(TypeSig f _ _)   -> (at (Function f)) { getForeigns = [ts] }
+        ModuleForeignFile file             -> mempty { getForeignFiles = [file] }
         ModulePrimitive ts@(TypeSig f _ _) -> (at (Function f) <> at (Signature f)) { getPrimitives = [ts] }
         ModuleTypeSig ts@(TypeSig f _ _)   -> (at (Signature f)) { getTypeSigs = [ts] }
         ModuleFunDefn fd                   -> function pos fd
@@ -118,6 +120,7 @@ parseDefn = atLineStart definition <?> "a definition at the start of a line"
     where
     definition = (ModuleClass <$> parseClassDefn)
              <|> (uncurry ModuleInstance <$> parseInstanceDefn)
+             <|> (ModuleForeignFile <$> parseForeignFile)
              <|> (ModuleForeign <$> parseForeign)
              <|> (ModulePrimitive <$> parsePrimitive)
              <|> (ModuleDataDefn <$> parseDeclaration)
@@ -215,6 +218,12 @@ parseNewtype name = do
 
 parseForeign :: Parser ParseState (TypeSig ByteString)
 parseForeign = token TForeign *> notAtLineStart parseSignature
+
+-- | foreign file "memory.c". A foreign function can still be called file.
+parseForeignFile :: Parser ParseState ByteString
+parseForeignFile = token TForeign *> notAtLineStart (token (TLowerStart "file")) *> notAtLineStart (parseSatisfy "a file's name" $ \case
+    TLitString s -> Just s
+    _            -> Nothing)
 
 -- | Not a keyword anywhere else.
 parsePrimitive :: Parser ParseState (TypeSig ByteString)
