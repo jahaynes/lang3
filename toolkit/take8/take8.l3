@@ -1,15 +1,15 @@
 import Collections.Cursor (Cursor) qualified as C (copyWhile, finish, more, nextIs, skipNext, skipWhile, start, update, upTo, while)
 import Collections.List (List(..))
-import Collections.Out (Out) qualified as O (end, put, toStdout)
+import Collections.Out (Out) qualified as O (finish, put, toStdout)
 import Core.Int qualified as I (fromDecimal)
 import System.Args (args)
 
 main : () ->IO ()
 main () =
     let n = count (args ())
-    C.start (O.toStdout ()) |> C.while C.more (takeLine n) |> C.finish |> O.end
+    C.start (O.toStdout ()) |> C.while C.more (takeLine n) |> C.finish |> O.finish
 
-takeLine : (Int, Cursor Out) ->IO Cursor Out
+takeLine : (Int, Cursor (Out r)) ->IO Cursor (Out r)
 takeLine n c =
     c |> C.skipWhile isBlank
       |> C.upTo n (C.nextIs inLine) putWord
@@ -18,7 +18,7 @@ takeLine n c =
       |> C.skipNext
 
 -- With the spaces after it.
-putWord : Cursor Out ->IO Cursor Out
+putWord : Cursor (Out r) ->IO Cursor (Out r)
 putWord c = c |> C.copyWhile isLetter |> C.copyWhile isBlank
 
 newline = 10w

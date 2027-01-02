@@ -45,7 +45,7 @@ The second part:
   the next piece, so what a line or a word is isn't the library's business. `toolkit/take7` is made of it. A piece has to fit in
   memory about five times over, so it's for small ones. `take8` holds no line at all: it's made of
   `Collections.Cursor`, a linear place in the input that carries a result with it, and `Collections.Out`, for what's put. `take6` was the
-  first go at that. `O.gathered` takes about five times as much memory as it gives.
+  first go at that. `O.finish`, of what's in memory, takes about five times as much memory as it gives.
   `take9` is made of `Collections.Edit`: steps as values, joined with `<>`, that can't be connected wrongly. It takes about a third longer
   than `take8`, for asking whether each byte is in reach.
 - `Buffer.sift` and `take5` are gone: `Collections.Cursor` and `take8` do that job, and can put and change bytes too. `sift` took 12 to
@@ -96,7 +96,7 @@ What `view T` being of either kind refuses, that it didn't before:
 
 0. **The rest of `Collections/memory.c`**, so that input and output through arrays work on every target with no C to link. Speed comes first, and wasm
    only mustn't be ruled out: assume that it will free memory one day.
-   - `O.gathered` could give its array as `linear Bytes` with no copy. `release` works out a block's size from the length of
+   - `O.finish` could give its array as `linear Bytes` with no copy. `release` works out a block's size from the length of
      what's in it, so the block would first have to be made that size, and the elements start 16 bytes later in an array.
    - Reading the input into an array, and writing part of one, as functions of each runtime. `putLine` and `Collections.Out`
      have to stay in order, so they'd share a buffer.
