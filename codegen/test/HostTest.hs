@@ -854,6 +854,51 @@ tests = testGroup "PortableHostInterface"
             printsTo cs (file "F.close f") "" "0\n"
             printsTo cs (file "open F.nextLine f of\n            (got, g) ->\n                drop got\n                putLine (I.toDecimal (F.size g))\n                F.close g") "" "70008\n0\n"
 
+    , testCase "foldLines lends each line, also one that's longer than what's read at once, and its result can be linear" $
+        withTestFile ("ab\n\n" <> C8.replicate 200000 'x' <> "ab\nb\nlast ab") $ \path -> do
+            cs <- fileC
+            printsTo cs (C8.unlines
+                [ "import Algorithms.Search qualified as S"
+                , "import Collections.Array (Array, Byte)"
+                , "import Collections.Out (Out) qualified as O"
+                , "import Core.Allocator qualified as M (linearHeld)"
+                , "import Core.Int qualified as I"
+                , "import System.Linear.File (File) qualified as F"
+                , "look : (Out (), Int, Int, view Array Byte) ->IO Out ()"
+                , "look out from to buf ="
+                , "    if S.rangeContains \"ab\" from to buf then O.putRange (to - 2) to buf out |> O.put 10w else out |> O.put 45w |> O.put 10w"
+                , "main : () ->IO ()"
+                , "main () ="
+                , "    open F.openFile " <> path <> " of"
+                , "        Nothing -> putLine \"none\""
+                , "        Just f -> O.finish (F.foldLines (\\out from to buf. look out from to buf) (O.toStdout ()) f)"
+                , "    putLine (I.toDecimal (M.linearHeld ()))" ]) "" "ab\n-\nab\n-\nab\n0\n"
+
+    , testCase "a pattern is found at its first place, in Bytes of either kind or part of an array" $ do
+        c <- memoryC
+        printsTo [c] (C8.unlines
+            [ "import Algorithms.Search qualified as S"
+            , "import Collections.Array qualified as A (free, withRoom)"
+            , "import Collections.Buffer qualified as B (append)"
+            , "import Core.Bytes (toLinear)"
+            , "import Core.Int qualified as I"
+            , "show : Maybe Int ->IO ()"
+            , "show got = case got of"
+            , "    Nothing -> putLine \"none\""
+            , "    Just k -> putLine (I.toDecimal k)"
+            , "main : () ->IO ()"
+            , "main () ="
+            , "    show (S.indexOf \"aab\" \"aaabaab\")"
+            , "    show (S.indexOf \"\" \"\")"
+            , "    show (S.indexOf \"abc\" \"ab\")"
+            , "    let s = toLinear \"xab\""
+            , "    putLine (if S.contains \"ab\" s then \"yes\" else \"no\")"
+            , "    drop s"
+            , "    let buf = B.append \"ab ab ab\" (A.withRoom 8)"
+            , "    show (S.indexInRange \"ab\" 1 8 buf)"
+            , "    show (S.indexInRange \"ab\" 4 7 buf)"
+            , "    A.free buf" ]) "" "1\n0\nnone\nyes\n3\nnone\n"
+
     , testCase "and there's Nothing for one that can't be opened" $ do
         cs <- fileC
         printsTo cs (C8.unlines
