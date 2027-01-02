@@ -5,7 +5,7 @@ module TypeSystem.CheckProgram ( CheckedModule (..)
                                ) where
 
 import Core.Expression        (Expr, withoutViews)
-import Core.Module            (Module, ModuleName, inImportOrder, mapBodies, unqualifyOwn, withKinds)
+import Core.Module            (Module, ModuleName, asWritten, inImportOrder, mapBodies, withKinds)
 import Core.Position          (renderLocated)
 import Loader                 (LoadedModule (..))
 import Transform.Arenas       (withoutArenas)
@@ -35,12 +35,12 @@ checkProgram = inImportOrder "checked" (\m -> (lmName m, lmImports m)) $
 
 -- | One module, given what's known of those that it imports.
 checkModule :: [(Interface, Signatures)] -> LoadedModule -> Either ByteString ((Interface, Signatures), CheckedModule)
-checkModule named (LoadedModule name imports exports loaded) = do
+checkModule named (LoadedModule name imports exports loaded written) = do
     let deps  = map fst named
         known = foldMap snd named
         datas = foldMap ifaceData deps
         linears = foldMap ifaceLinears deps
-        named' = first (unqualifyOwn name . renderLocated)
+        named' = first (asWritten name written . renderLocated)
     md       <- named' (withKinds datas linears <$> withCopies datas linears (foldMap classEnvOfInterface deps) loaded)
     named' (checkMarks md)
     inferred <- named' (inferModuleWith (imported deps) md)
@@ -48,7 +48,7 @@ checkModule named (LoadedModule name imports exports loaded) = do
     reached  <- named' (checkReach sigs md inferred)
     named' (checkLinear sigs md inferred reached)
     let typed = mapBodies withoutViews (withoutArenas reached inferred)
-    iface <- interfaceOf name exports deps typed
+    iface <- first (asWritten name written) $ interfaceOf name exports deps typed
     pure ((iface, sigs { sgKeeps = reachedKeeps reached <> sgKeeps sigs }), CheckedModule name imports deps iface typed)
 
 inferProgram :: [LoadedModule] -> Either ByteString (Module (Expr (Type ByteString) ByteString) ByteString)

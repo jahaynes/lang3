@@ -147,9 +147,11 @@ tests = testGroup "Pipeline"
             rejectsWith "data Pair a b = Pair a b\ninstance Eq (Pair a b)\n    (==) p q = case p of\n        Pair x y -> case q of\n            Pair u v -> x == u\nmain = 1"
                 "In <main>: 3:5: instance Eq (Pair a b) needs Eq a, which its context doesn't provide"
 
-        , testCase "qualifies other modules' names" $
+        , testCase "names other modules' types as its imports do" $ do
             rejectsWithModules [("A", "export (T(..))\ndata T = T")] "import A\nf = T == T\nmain = 1"
-                "In <main>: 2:7: f needs Eq A.T for its use of ==, but there is no such instance"
+                "In <main>: 2:7: f needs Eq T for its use of ==, but there is no such instance"
+            rejectsWithModules [("A", "export (T(..))\ndata T = T")] "import A qualified as B\nf = B.T == B.T\nmain = 1"
+                "In <main>: 2:9: f needs Eq B.T for its use of ==, but there is no such instance"
         ]
     ]
 

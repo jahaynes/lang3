@@ -8,6 +8,7 @@ module Core.Module ( ClassDefn (..)
                    , ModuleName (..)
                    , TypeSig (..)
                    , aboutModule
+                   , asWritten
                    , arenaAt
                    , arenaNew
                    , boolConstructor
@@ -33,7 +34,6 @@ module Core.Module ( ClassDefn (..)
                    , renderModuleName
                    , tupleConstructor
                    , unitConstructor
-                   , unqualifyOwn
                    , wholeModule
                    , withoutMarksIn
                    ) where
@@ -42,7 +42,8 @@ import Core.Position    (Declared (..), Positions)
 import Transform.Names  (instanceFunName, isSymbolChar, startPoint)
 import TypeSystem.Types (DCon (..), DataDefn (..), Pred (..), Type (..), anyElement, linear, splitTyCon, typeInt, withItself, withoutMarks)
 
-import           Control.Monad           (foldM)
+import           Control.Applicative     ((<|>))
+import           Control.Monad           (foldM, mfilter)
 import           Data.Bifunctor          (first)
 import           Data.ByteString         (ByteString)
 import qualified Data.ByteString as BS
@@ -50,6 +51,7 @@ import qualified Data.ByteString.Char8 as C8
 import           Data.Char               (isAlphaNum)
 import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
+import           Data.Maybe              (fromMaybe, listToMaybe)
 import           Data.Set                (Set)
 import qualified Data.Set as S
 import           Data.String             (IsString)
@@ -336,19 +338,21 @@ inModule = first . aboutModule
 aboutModule :: ModuleName -> ByteString -> ByteString
 aboutModule name e = [i|In #{moduleLabel name}: #{e}|]
 
--- | In a message about a module, which already names it, write the
--- module's own names unqualified: Main.List as List. Other modules' names,
--- and names nested further, like Main.Sub.x, are left as they are.
-unqualifyOwn :: ModuleName -> ByteString -> ByteString
-unqualifyOwn name = C8.concat . map unqualify . C8.groupBy (\a b -> isNameChar a == isNameChar b)
+-- | A message about a module, with names as that module's source would write them, rather than
+-- in full: see 'Rename.writtenNames'. The module's own are bare, whether or not it defines them.
+-- Any others, and generated ones, are left as they are.
+asWritten :: ModuleName -> Map ByteString ByteString -> ByteString -> ByteString
+asWritten self names = C8.concat . map written . C8.groupBy (\a b -> isNameChar a == isNameChar b)
     where
-    prefix = renderModuleName name <> "."
+    -- What can be in a name can come after one too: Main.List's, or Main.f:
+    written word = fromMaybe word $ listToMaybe
+        [ x <> end | end <- ["", "'s", C8.takeWhileEnd isPunctuation word]
+                   , Just name <- [BS.stripSuffix end word]
+                   , Just x <- [M.lookup name names <|> own name] ]
 
-    unqualify word =
-        let (core, dots) = C8.spanEnd (== '.') word
-        in case BS.stripPrefix prefix core of
-               Just rest | not (BS.null rest), C8.all (\c -> c /= '.' && c /= '$') rest -> rest <> dots
-               _ -> word
+    own name = mfilter (\x -> not (BS.null x) && C8.all (`notElem` (".$" :: String)) x) (BS.stripPrefix (renderModuleName self <> ".") name)
+
+    isPunctuation = (`elem` (".:" :: String))
 
     isNameChar c = isAlphaNum c || isSymbolChar c || c `elem` ("_'.$" :: String)
 

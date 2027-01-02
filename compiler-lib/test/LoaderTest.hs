@@ -463,7 +463,7 @@ tests = testGroup "Loader"
         , testCase "() can be" $
             loadModules [("A", "export (())")] "import A\nmain = 1" >>= \case
                 Left err  -> assertFailure (C8.unpack err)
-                Right lms -> [ (M.keys (exTypes ex), M.keys (exConstructors ex)) | LoadedModule (ModuleName ["A"]) _ ex _ <- lms ]
+                Right lms -> [ (M.keys (exTypes ex), M.keys (exConstructors ex)) | LoadedModule (ModuleName ["A"]) _ ex _ _ <- lms ]
                     @?= [(["()"], ["()"])]
 
         , testCase "the prelude's names can be" $

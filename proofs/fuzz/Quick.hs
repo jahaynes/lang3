@@ -5,7 +5,7 @@ import Core.Module
 import Core.Position
 import Loader
 import Parse.LexAndParse (runModuleWithHeader)
-import Rename (renameModule)
+import Rename (renameModule, writtenNames)
 import TypeSystem.CheckProgram
 import TypeSystem.Interface
 import TypeSystem.Signatures
@@ -34,7 +34,8 @@ quick (Lib lib) src = do
     (Header imps exps, md) <- first renderLocated (runModuleWithHeader src)
     let imports = unlocated (wholeModule preludeName) : map unlocated imps
         name (Located _ i) = importModule i
+        scope = [ (i, ex (name i)) | i <- imports ]
         ex n = maybe (error "import") (\(m, _, _, _) -> lmExports m) (lookup n lib)
-    (exports, md') <- first renderLocated (renameModule mainModuleName [ (i, ex (name i)) | i <- imports ] exps md)
-    (_, _, c) <- one lib (LoadedModule mainModuleName (nub (map name imports)) exports md')
+    (exports, md') <- first renderLocated (renameModule mainModuleName scope exps md)
+    (_, _, c) <- one lib (LoadedModule mainModuleName (nub (map name imports)) exports md' (writtenNames mainModuleName scope md))
     pure ([ c' | (_, (_, _, _, c')) <- lib ] <> [c])

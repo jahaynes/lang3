@@ -17,7 +17,7 @@ import Core.Module       (Export, Header (..), Import (..), Module (..), ModuleN
                           inPrelude, mainModuleName, moduleLabel, preludeName, renderModuleName, wholeModule)
 import Core.Position     (Declared (..), Located (..), renderLocated, unlocated)
 import Parse.LexAndParse (Source, runModuleWithHeader)
-import Rename            (Exports, renameModule)
+import Rename            (Exports, renameModule, writtenNames)
 
 import Paths_compiler_lib (getDataDir)
 
@@ -28,6 +28,7 @@ import           Data.ByteString            (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as C8
 import           Data.List                  (nub)
+import           Data.Map.Strict            (Map)
 import qualified Data.Map.Strict as M
 import           Data.Maybe                 (fromMaybe, listToMaybe)
 import           Data.Set                   (Set)
@@ -74,6 +75,8 @@ data LoadedModule =
                  , lmImports :: ![ModuleName]
                  , lmExports :: !Exports
                  , lmModule  :: !Src
+                 , lmWritten :: Map ByteString ByteString
+                   -- ^ 'writtenNames', which is only worked out for an error
                  } deriving Show
 
 loadFile :: [FilePath] -> FilePath -> IO (Either ByteString [LoadedModule])
@@ -177,8 +180,9 @@ withPrelude self imports
 renameAll :: [Parsed] -> Either ByteString [LoadedModule]
 renameAll = inImportOrder "renamed" (\p@(Parsed name _ _ _) -> (name, importsOf p)) $
     \p@(Parsed name imports exportList md) importExports -> do
-        (ex, md') <- first renderLocated (renameModule name (zip imports (map snd importExports)) exportList md)
-        pure (ex, LoadedModule name (nub (importsOf p)) ex md')
+        let scope = zip imports (map snd importExports)
+        (ex, md') <- first renderLocated (renameModule name scope exportList md)
+        pure (ex, LoadedModule name (nub (importsOf p)) ex md' (writtenNames name scope md))
 
 liftE :: Monad m => Either e a -> ExceptT e m a
 liftE = ExceptT . pure

@@ -62,9 +62,9 @@ tests = testGroup "Error positions"
 
     , testGroup "type checking"
         [ testCase "an operator's operands" $
-            fails ["main =", "    let x = 1", "    x + \"a\""] "3:7: Unification fail: Int <-> Bytes"
+            fails ["main =", "    let x = 1", "    x + \"a\""] "3:7: Unification fail:\n    Int\n    Bytes"
         , testCase "a call" $
-            fails ["f x = x + 1", "main =", "    f \"a\""] "3:5: Unification fail: Int <-> Bytes"
+            fails ["f x = x + 1", "main =", "    f \"a\""] "3:5: Unification fail:\n    Int\n    Bytes"
         , testCase "a value that needs itself" $
             failsStarting ["data L = N | C L", "f : L -> L", "f x = x", "main =", "    let y = 1", "    let xs = C (f xs)", "    y"] "In <main>: 6:9: xs is defined in terms of itself"
         , testCase "a call with too many arguments" $
@@ -72,7 +72,7 @@ tests = testGroup "Error positions"
                 "2:12: over-application: f has type Int -> Int, so takes 1 parameter, but is given 2 arguments; to call the function it returns, nest the applications"
         , testCase "an alternative's result" $
             fails ["f x = case x of", "    0 -> 1", "    _ -> \"a\" <> \"b\"", "main = 1"]
-                "3:14: Unification fail: Int <-> Bytes"
+                "3:14: Unification fail:\n    Int\n    Bytes"
         , testCase "an instance that's missing" $
             fails ["data A = A", "main =", "    if A == A then 1 else 2"]
                 "3:10: main needs Eq A for its use of ==, but there is no such instance"

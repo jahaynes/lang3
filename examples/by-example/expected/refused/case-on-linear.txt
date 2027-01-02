@@ -1,1 +1,3 @@
-codegen: In <main>: 5:12: Unification fail: ordinary <-> linear
+codegen: In <main>: 5:12: Unification fail:
+    ordinary
+    linear

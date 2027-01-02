@@ -4,6 +4,7 @@ module Rename ( Exports (..)
               , exportsOf
               , primitiveTypes
               , renameModule
+              , writtenNames
               ) where
 
 import Core.Expression  (Expr (..), Term (..), builtinSymbols, hole, patternVars, traverseScoped)
@@ -22,6 +23,7 @@ import           Data.Function           (on)
 import           Data.List               (nub, nubBy, partition)
 import           Data.Map.Strict         (Map)
 import qualified Data.Map.Strict as M
+import           Data.Maybe              (listToMaybe, mapMaybe)
 import           Data.Set                (Set)
 import qualified Data.Set as S
 import           Data.String.Interpolate (i)
@@ -295,6 +297,32 @@ visibleMembers sources m t = Exports (visible Functions) (visible Constructors) 
     types      = typeFrom sources m t
     members    = foldMap snd types
     visible ns = foldMap (M.filterWithKey (\x m' -> m' == m && x `S.member` members) . inNamespace ns) sources
+
+-- | How a module's source can write each name, by its name in full: bare if it can, and otherwise
+-- qualified as an import says. Each is looked up again, so it's never one that's ambiguous, or that
+-- means something else there. What isn't in scope has no entry, but for a name of the prelude's that
+-- would seem to be another one.
+writtenNames :: ModuleName -> [(Located (Import ByteString), Exports)] -> Module a ByteString -> Map ByteString ByteString
+writtenNames self imports md = either mempty names (Env self (exportsOf self md) <$> traverse importScope imports)
+    where
+    -- A type and a constructor can have the same name, and messages are mostly about types.
+    names env = M.unions [ namesIn env ns | ns <- [Types, Constructors, Functions] ]
+
+    namesIn env ns = M.fromList
+        [ (full, x') | ex <- envOwn env : map scopeExports (envImports env)
+                     , (x, m) <- M.toList (inNamespace ns ex)
+                     , let full = qualifyIn ns m x
+                     , Just x' <- [listToMaybe (mapMaybe (means m) (ways env x) <> inFull env ns m x full)] ]
+        where
+        means m (name, look) = if look == Right (Just m) then Just name else Nothing
+
+        ways env' x = (x, lookupBare env' ns x)
+                    : [ (renderModuleName q <> "." <> x, Just <$> lookupQualified env' ns q x)
+                      | Scope { scopeQualified = Just (q, _) } <- envImports env' ]
+
+    inFull env ns m x full
+        | full == x, lookupBare env ns x /= Right Nothing = [qualifyFunction m x]
+        | otherwise                                       = []
 
 anyOf :: ByteString -> [ModuleName] -> ByteString
 anyOf x ms = BS.intercalate " or " [ [i|#{renderModuleName m}.#{x}|] | m <- ms ]

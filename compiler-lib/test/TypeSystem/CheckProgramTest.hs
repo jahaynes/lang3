@@ -166,7 +166,7 @@ tests = testGroup "CheckProgram"
         , testCase "an orphan instance is rejected" $
             failsWith [("A", sizeModule), ("B", "data T = T")]
                       "import A\nimport B\ninstance Size T\n    size t = 1\nmain = 1"
-                      "orphan instance A.Size B.T"
+                      "orphan instance Size T"
 
         , testCase "an instance in its type's module, of an imported class, is accepted" $
             agrees [("A", sizeModule), ("B", "import A\ndata T = T\ninstance Size T\n    size t = 1")]
@@ -193,7 +193,7 @@ tests = testGroup "CheckProgram"
 
         , testCase "an imported type applied to the wrong number of arguments" $
             failsWith [("A", "data T a = C a")] "import A\nf : T -> Int\nf t = 1\nmain = 1"
-                "type A.T takes 1 argument(s), but is given 0"
+                "type T takes 1 argument(s), but is given 0"
 
         , testCase "a constructor field missing its type's arguments" $
             failsWith [] "data W = W Maybe\nmain = 1"
@@ -205,7 +205,7 @@ tests = testGroup "CheckProgram"
 
         , testCase "a constructor field misusing an imported type, in the importing module" $
             failsWith [("A", "data T a = C a")] "import A\ndata W = W T\nmain = 1"
-                "In <main>: 2:1: type A.T takes 1 argument(s), but is given 0"
+                "In <main>: 2:1: type T takes 1 argument(s), but is given 0"
 
         , testCase "a function type applied to arguments in a constructor field" $
             failsWith [] "data W = W ((Int -> Int) Int)\nmain = 1"
@@ -254,7 +254,26 @@ tests = testGroup "CheckProgram"
 
         , testCase "an imported class's kind is its own" $
             failsWith [("A", "class Sized f\n    size : f a -> Int")] "import A\nf : Sized a => a -> Int\nf x = 1\nmain = 1"
-                "type variable a has kind *, but class A.Sized is of types of kind * -> *"
+                "type variable a has kind *, but class Sized is of types of kind * -> *"
+
+        , testCase "names are as the module would write them" $ do
+            let wrong name imports = failsWith [ ("Some.A", "data T a = C a\nmk : Int -> T Int\nmk n = C n"), ("B", "data T a = D a")
+                                               , ("Mid", "import Some.A\nmade = mk 1") ]
+                                               (imports <> "\nmain = made + 1") (name <> " Int")
+            wrong " T"        "import Mid\nimport Some.A"
+            wrong " T"        "import Mid\nimport Some.A (T) qualified as S"
+            wrong " S.T"      "import Mid\nimport Some.A qualified as S"
+            wrong " S.T"      "import Mid\nimport Some.A qualified as S (T)"
+            wrong " S.T"      "import Mid\nimport Some.A (T) qualified as S\ndata T = Own"
+            wrong " S.T"      "import Mid\nimport Some.A (T) qualified as S\nimport B (T)"
+            wrong " Some.A.T" "import Mid\nimport Some.A (T)\nimport B (T)"
+            wrong " Some.A.T" "import Mid\nimport Some.A (mk)"
+            wrong " Some.A.T" "import Mid\ndata T = Own"
+
+        , testCase "and so are the prelude's, which are only in full if they'd seem to be others" $ do
+            failsWith [] "main = Just 1 + 1" " Maybe Int"
+            failsWith [("A", "class C a\n    c : a -> Int")] "import A qualified as B\nf x = B.c x\ng = f True\nmain = 1" "B.C Bool"
+            failsWith [] "data Maybe = Own\nmain = Just 1 + 1" " Core.Maybe Int"
 
         , testCase "an unconstrained parameter is of kind *" $
             agrees [] "data Phantom a = P\nx : Phantom Int\nx = P\nmain = case x of\n  P -> 1"

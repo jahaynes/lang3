@@ -43,7 +43,7 @@ The design:
 
 The compiler:
 
-4. **`case` on something linear says "Unification fail: ordinary <-> linear"**, which should say to use `view` or `open`.
+4. **`case` on something linear says "Unification fail", of ordinary and linear**, which should say to use `view` or `open`.
 5. **A foreign function can't take or give a linear type, or one of any type.** So `Files.l3` and the library's
    arrays keep an address in an `Int`, with a newtype around it.
 

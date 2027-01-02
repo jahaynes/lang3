@@ -19,7 +19,7 @@ import qualified Data.Map as M
 import           Data.Set                (Set)
 import qualified Data.Set as S
 import           Data.String             (IsString, fromString)
-import           Data.String.Interpolate (iii)
+import           Data.String.Interpolate (i, iii)
 
 data Constraint s
     = Equal (Type s) (Type s)
@@ -146,10 +146,8 @@ unifies (TyVar v) t = v `bind` t
 unifies t (TyVar v) = v `bind` t
 unifies t1@(TyArr ps e r) t2@(TyArr qs e' t)
     | length ps /= length qs =
-        Left $ fromString [iii|
-            arity mismatch: #{renderShape t1} (#{plural (length ps) "parameter"})
-            vs #{renderShape t2} (#{plural (length qs) "parameter"})
-        |]
+        Left $ mismatch "arity mismatch" [i|#{renderShape t1} (#{plural (length ps) "parameter"})|]
+                                         [i|#{renderShape t2} (#{plural (length qs) "parameter"})|]
     | otherwise =
         unifyMany (effectVar e <> (r : ps)) (effectVar e' <> (t : qs))
 
@@ -164,7 +162,11 @@ unifies (TyCon c') (TyKind (TyCon k) c) | c == c', TyCon k == ordinary = pure (S
 
 unifies (TyApp f1 x1) (TyApp f2 x2) = unifyMany [f1, x1] [f2, x2]
 
-unifies t1 t2 = Left $ fromString [iii|Unification fail: #{renderShape t1} <-> #{renderShape t2}|]
+unifies t1 t2 = Left $ mismatch "Unification fail" (renderShape t1) (renderShape t2)
+
+-- | Each is on a line of its own, and they start in the same column, so that they're easy to compare.
+mismatch :: IsString s => String -> String -> String -> s
+mismatch what one two = fromString [i|#{what}:\n    #{one}\n    #{two}|]
 
 ordinary :: IsString s => Type s
 ordinary = TyCon "ordinary"

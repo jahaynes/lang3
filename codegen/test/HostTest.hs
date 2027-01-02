@@ -23,7 +23,7 @@ import           Data.String.Interpolate (i)
 import           System.Directory        (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import           System.Exit             (ExitCode (..))
 import           System.FilePath         ((</>))
-import           System.IO               (hClose, openTempFile)
+import           System.IO               (hClose, openBinaryTempFile, openTempFile)
 import           System.Process          (readProcessWithExitCode)
 
 import Test.Tasty       (TestTree, testGroup)
@@ -828,6 +828,45 @@ tests = testGroup "PortableHostInterface"
         c <- libraryDir >>= \lib -> C8.readFile (lib </> "System" </> "args.c")
         printsTo [c] "import Collections.List (length)\nimport Core.Int qualified as I\nimport System.Args (args)\nmain () = putLine (I.toDecimal (length (args ())))" "" "0\n"
 
+    , testCase "a file is read by lines or parts, and is closed at the end or by a take" $
+        withTestFile ("a\n\n" <> C8.replicate 70000 'x' <> "\nlast") $ \path -> do
+            cs <- fileC
+            let long = C8.replicate 70000 'x'
+                file how = C8.unlines
+                    [ "import Collections.Linear.Stream qualified as L"
+                    , "import Core.Allocator qualified as M (linearHeld)"
+                    , "import Core.Int qualified as I"
+                    , "import System.Linear.File (File) qualified as F"
+                    , "show : linear Bytes ->IO ()"
+                    , "show s ="
+                    , "    putLine s"
+                    , "    drop s"
+                    , "main : () ->IO ()"
+                    , "main () ="
+                    , "    open F.openFile " <> path <> " of"
+                    , "        Nothing -> putLine \"none\""
+                    , "        Just f -> " <> how
+                    , "    putLine (I.toDecimal (M.linearHeld ()))" ]
+            printsTo cs (file "F.lines f |> L.iter (\\s. show s)") "" ("a\n\n" <> long <> "\nlast\n0\n")
+            printsTo cs (file "F.lines f |> L.take 2 |> L.iter (\\s. show s)") "" "a\n\n0\n"
+            printsTo cs (file "F.parts f |> L.take 0 |> L.iter (\\s. show s)") "" "0\n"
+            printsTo cs (file "putLine (F.contents f)") "" ("a\n\n" <> long <> "\nlast\n0\n")
+            printsTo cs (file "F.close f") "" "0\n"
+
+    , testCase "and there's Nothing for one that can't be opened" $ do
+        cs <- fileC
+        printsTo cs (C8.unlines
+            [ "import System.Linear.File (File) qualified as F"
+            , "try : Bytes ->IO ()"
+            , "try path = open F.openFile path of"
+            , "    Nothing -> putLine \"none\""
+            , "    Just f -> F.close f"
+            , "main : () ->IO ()"
+            , "main () ="
+            , "    try \"no/such/file\""
+            , "    try \".\""
+            , "    try \"\"" ]) "" "none\nnone\nnone\n"
+
     , testCase "a symbol includes its module, so two modules can use one name" $
         map (\n -> hostSymbol (HostFunction n [] HostUnit)) ["Main.f", "List.f", "Data.List.f"]
             @?= ["l3_host_Main_f", "l3_host_List_f", "l3_host_Data_List_f"]
@@ -836,6 +875,19 @@ tests = testGroup "PortableHostInterface"
 -- | The C for the standard library's arrays and buffers.
 memoryC :: IO ByteString
 memoryC = libraryDir >>= \lib -> C8.readFile (lib </> "Collections" </> "memory.c")
+
+-- | The C for the standard library's files, which are read through arrays.
+fileC :: IO [ByteString]
+fileC = (\memory file -> [memory, file]) <$> memoryC <*> (libraryDir >>= \lib -> C8.readFile (lib </> "System" </> "Linear" </> "file.c"))
+
+-- | With the path, as it's written in a program, of a file that has this in it.
+withTestFile :: ByteString -> (ByteString -> Assertion) -> Assertion
+withTestFile inside f = do
+    temporary <- getTemporaryDirectory
+    bracket (openBinaryTempFile temporary "lang3-test") (\(path, _) -> removeFile path) $ \(path, h) -> do
+        C8.hPut h inside
+        hClose h
+        f (C8.pack (show path))
 
 arrays :: ByteString
 arrays = "import Collections.Array qualified as A\nimport Collections.List (List(..), foldl, length)\nimport Core.Int qualified as I\n"
